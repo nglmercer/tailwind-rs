@@ -63,9 +63,13 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("isolation-auto", "isolation", "auto", 15),
         ("float-right", "float", "right", 16),
         ("float-left", "float", "left", 16),
+        ("float-start", "float", "inline-start", 16),
+        ("float-end", "float", "inline-end", 16),
         ("float-none", "float", "none", 16),
         ("clear-left", "clear", "left", 17),
         ("clear-right", "clear", "right", 17),
+        ("clear-start", "clear", "inline-start", 17),
+        ("clear-end", "clear", "inline-end", 17),
         ("clear-both", "clear", "both", 17),
         ("clear-none", "clear", "none", 17),
         ("box-border", "box-sizing", "border-box", 18),
@@ -134,6 +138,11 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("break-words", "overflow-wrap", "break-word", 136),
         ("break-all", "word-break", "break-all", 136),
         ("break-keep", "word-break", "keep-all", 136),
+        ("align-sub", "vertical-align", "sub", 139),
+        ("align-super", "vertical-align", "super", 139),
+        ("hyphens-none", "hyphens", "none", 139),
+        ("hyphens-manual", "hyphens", "manual", 139),
+        ("hyphens-auto", "hyphens", "auto", 139),
         ("underline", "text-decoration-line", "underline", 140),
         ("overline", "text-decoration-line", "overline", 140),
         ("line-through", "text-decoration-line", "line-through", 140),
@@ -157,6 +166,8 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("bg-repeat", "background-repeat", "repeat", 153),
         ("bg-repeat-x", "background-repeat", "repeat-x", 153),
         ("bg-repeat-y", "background-repeat", "repeat-y", 153),
+        ("bg-repeat-round", "background-repeat", "round", 153),
+        ("bg-repeat-space", "background-repeat", "space", 153),
         ("bg-cover", "background-size", "cover", 154),
         ("bg-contain", "background-size", "contain", 154),
         ("bg-auto", "background-size", "auto", 154),
@@ -205,6 +216,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("transition-none", "transition-property", "none", 200),
         ("transition-all", "transition-property", "all", 200),
         ("transition", "transition-property", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter", 200),
+        ("transition-colors", "transition-property", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke", 200),
         ("ease-linear", "transition-timing-function", "linear", 202),
         ("ease-in", "transition-timing-function", "cubic-bezier(0.4, 0, 1, 1)", 202),
         ("ease-out", "transition-timing-function", "cubic-bezier(0, 0, 0.2, 1)", 202),
@@ -1916,6 +1928,8 @@ impl UtilityRegistry {
             ("p", SpacingEdge::All),
             ("px", SpacingEdge::X),
             ("py", SpacingEdge::Y),
+            ("ps", SpacingEdge::Start),
+            ("pe", SpacingEdge::End),
             ("pt", SpacingEdge::Top),
             ("pr", SpacingEdge::Right),
             ("pb", SpacingEdge::Bottom),
@@ -1928,6 +1942,8 @@ impl UtilityRegistry {
             ("m", SpacingEdge::All),
             ("mx", SpacingEdge::X),
             ("my", SpacingEdge::Y),
+            ("ms", SpacingEdge::Start),
+            ("me", SpacingEdge::End),
             ("mt", SpacingEdge::Top),
             ("mr", SpacingEdge::Right),
             ("mb", SpacingEdge::Bottom),
@@ -2955,7 +2971,11 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            if value_text.is_some() && !exact_name_match && property != "box-shadow" {
+            if value_text.is_some()
+                && !exact_name_match
+                && property != "box-shadow"
+                && property != "outline-style"
+            {
                 return Err(UtilityError::new(
                     UtilityErrorKind::UnexpectedValue,
                     family,
@@ -2986,6 +3006,36 @@ pub fn resolve(
                         modifier: resolved_modifier,
                     });
                 }
+            }
+            if property == "outline-style" && value_text.is_some() && !exact_name_match {
+                let value = required_value(utility.value(), family)?;
+                ensure_no_modifier(utility.modifier(), family)?;
+                if let Some(style) = border_style_value(value) {
+                    resolved_value = Some(ResolvedValue::Keyword(style.to_owned()));
+                    return Ok(ResolvedUtility {
+                        selector: escape_class_selector(candidate.raw()),
+                        declarations: vec![
+                            CssDeclaration::new("outline-style", style).with_important(important)
+                        ],
+                        order: definition.order(),
+                        value: resolved_value,
+                        modifier: resolved_modifier,
+                    });
+                }
+                if border_value_is_width(value) {
+                    let width = border_width_value(value, family)?;
+                    resolved_value = Some(ResolvedValue::Length(width.clone()));
+                    return Ok(ResolvedUtility {
+                        selector: escape_class_selector(candidate.raw()),
+                        declarations: vec![
+                            CssDeclaration::new("outline-width", width).with_important(important)
+                        ],
+                        order: definition.order(),
+                        value: resolved_value,
+                        modifier: resolved_modifier,
+                    });
+                }
+                return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, value_text));
             }
             let mut rendered_value = static_theme_value(utility.raw(), property, value, theme);
             if value_text.is_some() && !exact_name_match {
@@ -3535,12 +3585,20 @@ pub fn resolve(
             let ValueAst::Named(value) = value else {
                 return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, value_text));
             };
-            if value.parse::<u16>().is_err() {
+            if value != "full" && value.parse::<u16>().is_err() {
                 return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(value)));
             }
             let property = if *row { "grid-row" } else { "grid-column" };
-            let rendered = format!("span {value} / span {value}");
-            resolved_value = Some(ResolvedValue::Integer(value.to_owned()));
+            let rendered = if value == "full" {
+                "1 / -1".to_owned()
+            } else {
+                format!("span {value} / span {value}")
+            };
+            resolved_value = Some(if value == "full" {
+                ResolvedValue::Keyword(value.to_owned())
+            } else {
+                ResolvedValue::Integer(value.to_owned())
+            });
             vec![CssDeclaration::new(property, rendered).with_important(important)]
         }
         UtilityDefinition::GridLine { row, start, .. } => {
@@ -4903,7 +4961,13 @@ fn size_value(
         ValueAst::Named(key) => {
             let token = match dimension {
                 Dimension::Width | Dimension::MinWidth | Dimension::MaxWidth => {
-                    theme.width(key).or_else(|| theme.spacing(key))
+                    theme.width(key).or_else(|| theme.spacing(key)).or_else(|| {
+                        (family == "max-w")
+                            .then(|| {
+                                key.strip_prefix("screen-").and_then(|key| theme.breakpoint(key))
+                            })
+                            .flatten()
+                    })
                 }
                 Dimension::Height | Dimension::MinHeight | Dimension::MaxHeight => {
                     theme.height(key).or_else(|| theme.spacing(key))
@@ -5953,6 +6017,36 @@ mod tests {
             .emitted_properties
             .iter()
             .any(|property| property.0 == "border-radius"));
+    }
+
+    #[test]
+    fn resolves_layout_coverage_gap_utilities() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, property, value) in [
+            ("float-start", "float", "inline-start"),
+            ("clear-end", "clear", "inline-end"),
+            ("ms-4", "margin-inline-start", "1rem"),
+            ("pe-4", "padding-inline-end", "1rem"),
+            ("col-span-full", "grid-column", "1 / -1"),
+            ("row-span-full", "grid-row", "1 / -1"),
+            ("w-dvw", "width", "100dvw"),
+            ("h-svh", "height", "100svh"),
+            ("w-fit", "width", "fit-content"),
+            ("max-w-prose", "max-width", "65ch"),
+            ("max-w-screen-sm", "max-width", "640px"),
+            ("align-sub", "vertical-align", "sub"),
+            ("hyphens-auto", "hyphens", "auto"),
+            ("bg-repeat-space", "background-repeat", "space"),
+            ("outline-2", "outline-width", "2px"),
+            ("outline-dashed", "outline-style", "dashed"),
+            ("transition-colors", "transition-property", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke"),
+        ] {
+            let resolved = resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                .expect("coverage utility resolves");
+            assert_eq!(resolved.declarations()[0].property(), property, "{candidate}");
+            assert_eq!(resolved.declarations()[0].value(), value, "{candidate}");
+        }
     }
 
     #[test]

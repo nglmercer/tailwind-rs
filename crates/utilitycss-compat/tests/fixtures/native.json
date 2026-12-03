@@ -383,5 +383,90 @@
     "profile": "native",
     "candidate": "shadow-[0_1px_4px_#000]",
     "expected_css": ".shadow-\\[0_1px_4px_\\#000\\]{--tw-shadow:0 1px 4px #000;--tw-shadow-colored:0 1px 4px var(--tw-shadow-color);box-shadow:var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), var(--tw-shadow,0 0 #0000);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "float-start",
+    "expected_css": ".float-start{float:inline-start;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "clear-end",
+    "expected_css": ".clear-end{clear:inline-end;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "ms-4",
+    "expected_css": ".ms-4{margin-inline-start:1rem;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "pe-4",
+    "expected_css": ".pe-4{padding-inline-end:1rem;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "col-span-full",
+    "expected_css": ".col-span-full{grid-column:1 / -1;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "row-span-full",
+    "expected_css": ".row-span-full{grid-row:1 / -1;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "w-dvw",
+    "expected_css": ".w-dvw{width:100dvw;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "h-svh",
+    "expected_css": ".h-svh{height:100svh;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "w-fit",
+    "expected_css": ".w-fit{width:fit-content;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "max-w-prose",
+    "expected_css": ".max-w-prose{max-width:65ch;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "align-sub",
+    "expected_css": ".align-sub{vertical-align:sub;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "hyphens-auto",
+    "expected_css": ".hyphens-auto{hyphens:auto;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-repeat-space",
+    "expected_css": ".bg-repeat-space{background-repeat:space;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "outline-2",
+    "expected_css": ".outline-2{outline-width:2px;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "outline-dashed",
+    "expected_css": ".outline-dashed{outline-style:dashed;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "transition-colors",
+    "expected_css": ".transition-colors{transition-property:color, background-color, border-color, outline-color, text-decoration-color, fill, stroke;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "max-w-screen-sm",
+    "expected_css": ".max-w-screen-sm{max-width:640px;}"
   }
 ]

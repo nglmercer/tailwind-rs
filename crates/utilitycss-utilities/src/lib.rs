@@ -4383,24 +4383,10 @@ fn shadow_colored_custom_property(shadow: &str) -> Option<String> {
     let mut colored = String::with_capacity(shadow.len() + 24);
     let mut cursor = 0;
     let mut replaced = false;
-    while cursor < shadow.len() {
-        let found = shadow[cursor..].char_indices().find_map(|(offset, _)| {
-            let tail = shadow.get(cursor + offset..)?;
-            let rgb_function =
-                tail.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("rgb("))
-                    || tail.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("rgba("));
-            if rgb_function {
-                Some((offset, cursor + offset + tail.find('(')? + 1))
-            } else {
-                None
-            }
-        });
-        let Some((relative, open_end)) = found else { break };
-        let function_start = cursor + relative;
-        let close = matching_parenthesis(shadow, open_end)?;
-        colored.push_str(&shadow[cursor..function_start]);
+    while let Some((start, end)) = next_shadow_color(shadow, cursor) {
+        colored.push_str(&shadow[cursor..start]);
         colored.push_str("var(--tw-shadow-color)");
-        cursor = close + 1;
+        cursor = end;
         replaced = true;
     }
     if !replaced {
@@ -4408,6 +4394,96 @@ fn shadow_colored_custom_property(shadow: &str) -> Option<String> {
     }
     colored.push_str(&shadow[cursor..]);
     Some(colored)
+}
+
+fn next_shadow_color(shadow: &str, cursor: usize) -> Option<(usize, usize)> {
+    let bytes = shadow.as_bytes();
+    let mut index = cursor;
+    let mut parentheses = 0_u32;
+    let mut quote = None;
+    while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+                continue;
+            }
+            if bytes[index] == active_quote {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match bytes[index] {
+            b'\'' | b'"' => {
+                quote = Some(bytes[index]);
+                index += 1;
+                continue;
+            }
+            b'\\' => {
+                index += 2;
+                continue;
+            }
+            b'(' => parentheses = parentheses.saturating_add(1),
+            b')' => parentheses = parentheses.saturating_sub(1),
+            b'#' if parentheses == 0 && shadow_color_boundary(shadow, index) => {
+                if let Some(end) = hex_shadow_color_end(shadow, index) {
+                    return Some((index, end));
+                }
+            }
+            _ if parentheses == 0 => {
+                if let Some(end) = rgb_shadow_color_end(shadow, index) {
+                    return Some((index, end));
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn shadow_color_boundary(shadow: &str, index: usize) -> bool {
+    shadow[..index]
+        .chars()
+        .next_back()
+        .is_none_or(|character| character.is_whitespace() || character == ',')
+}
+
+fn hex_shadow_color_end(shadow: &str, start: usize) -> Option<usize> {
+    let bytes = shadow.as_bytes();
+    let mut end = start + 1;
+    while end < bytes.len() && bytes[end].is_ascii_hexdigit() {
+        end += 1;
+    }
+    let digits = end - start - 1;
+    if !matches!(digits, 3 | 4 | 6 | 8) {
+        return None;
+    }
+    if end < bytes.len()
+        && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(end)
+}
+
+fn rgb_shadow_color_end(shadow: &str, start: usize) -> Option<usize> {
+    let tail = shadow.get(start..)?;
+    let function_len = if tail.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("rgba(")) {
+        5
+    } else if tail.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("rgb(")) {
+        4
+    } else {
+        return None;
+    };
+    if start > 0
+        && shadow[..start].chars().next_back().is_some_and(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+        })
+    {
+        return None;
+    }
+    matching_parenthesis(shadow, start + function_len).map(|close| close + 1)
 }
 
 fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
@@ -6315,6 +6391,15 @@ mod tests {
         )
         .expect("typed custom-property shadow color resolves");
         assert_eq!(typed.declarations()[0].value(), "var(--edge)");
+
+        let hex = resolve(
+            &parse("shadow-[0_1px_4px_#000]").expect("hex shadow is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("hex shadow resolves");
+        assert_eq!(hex.declarations()[0].value(), "0 1px 4px #000");
+        assert_eq!(hex.declarations()[1].value(), "0 1px 4px var(--tw-shadow-color)");
     }
 
     #[test]

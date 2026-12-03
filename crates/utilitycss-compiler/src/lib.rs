@@ -1925,6 +1925,41 @@ fn container_rule_bases(base: CssRule, theme: &Theme) -> Vec<(CssRule, u16)> {
     rules
 }
 
+fn selector_list_items(selector: &str) -> Vec<&str> {
+    let bytes = selector.as_bytes();
+    let (mut items, mut start, mut index, mut parentheses, mut brackets) =
+        (Vec::new(), 0, 0, 0_u32, 0_u32);
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'(' if brackets == 0 => {
+                parentheses += 1;
+                index += 1;
+            }
+            b')' if parentheses > 0 => {
+                parentheses -= 1;
+                index += 1;
+            }
+            b'[' => {
+                brackets += 1;
+                index += 1;
+            }
+            b']' if brackets > 0 => {
+                brackets -= 1;
+                index += 1;
+            }
+            b',' if parentheses == 0 && brackets == 0 => {
+                items.push(selector[start..index].trim());
+                index += 1;
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+    items.push(selector[start..].trim());
+    items
+}
+
 fn lower_candidate_rules(
     candidate: &utilitycss_syntax::CandidateAst<'_>,
     utility: ResolvedUtility,
@@ -1948,10 +1983,12 @@ fn lower_candidate_rules(
         let relational_suffix = &utility_selector[subject_end..];
         let selector = if relational_suffix.is_empty() {
             selector.to_owned()
-        } else if selector.contains(',') {
-            format!(":is({selector}){relational_suffix}")
         } else {
-            format!("{selector}{relational_suffix}")
+            selector_list_items(selector)
+                .into_iter()
+                .map(|item| format!("{item}{relational_suffix}"))
+                .collect::<Vec<_>>()
+                .join(",")
         };
         base.with_selector(selector).unwrap_or(base)
     } else {
@@ -2453,6 +2490,30 @@ mod tests {
 
         assert!(output.diagnostics.is_empty());
         assert_eq!(output.rules[0].selector(), Some(".button > :not(:last-child) ~ *"));
+
+        let stateful = [ApplyCandidate::new(
+            "data-[state=open]:divide-red-500",
+            Span::new(14, 45).expect("span"),
+        )];
+        let output = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".button",
+            candidates: &stateful,
+        });
+        assert_eq!(
+            output.rules[0].selector(),
+            Some(".button[data-state=open] > :not(:last-child) ~ *")
+        );
+
+        let grouped = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".list, #featured",
+            candidates: &candidates,
+        });
+        assert_eq!(
+            grouped.rules[0].selector(),
+            Some(".list > :not(:last-child) ~ *,#featured > :not(:last-child) ~ *")
+        );
     }
 
     #[test]

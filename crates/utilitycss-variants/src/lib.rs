@@ -694,20 +694,27 @@ fn apply_one(
                 if attribute.is_empty() {
                     return Err(VariantError::new(VariantErrorKind::InvalidValue, name, None));
                 }
-                return Ok(rule.map_selectors(|selector| format!("{selector}[data-{attribute}]")));
+                return Ok(rule.map_selectors(|selector| {
+                    append_subject_suffix(selector, &format!("[data-{attribute}]"))
+                }));
             }
             if let Some(attribute) = name.strip_prefix("aria-") {
                 let attribute = safe_selector(attribute, name)?;
                 if attribute.is_empty() {
                     return Err(VariantError::new(VariantErrorKind::InvalidValue, name, None));
                 }
-                return Ok(
-                    rule.map_selectors(|selector| format!("{selector}[aria-{attribute}=\"true\"]"))
-                );
+                return Ok(rule.map_selectors(|selector| {
+                    append_subject_suffix(selector, &format!("[aria-{attribute}=\"true\"]"))
+                }));
             }
             Err(VariantError::new(VariantErrorKind::UnknownVariant, name, None))
         }
     }
+}
+
+fn append_subject_suffix(selector: &str, suffix: &str) -> String {
+    let subject_end = selector_subject_end(selector);
+    format!("{}{}{}", &selector[..subject_end], suffix, &selector[subject_end..])
 }
 
 fn apply_definition(
@@ -721,10 +728,7 @@ fn apply_definition(
             if !suffix.starts_with(':') {
                 return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(suffix)));
             }
-            Ok(rule.map_selectors(|selector| {
-                let subject_end = selector_subject_end(selector);
-                format!("{}{}{}", &selector[..subject_end], suffix, &selector[subject_end..])
-            }))
+            Ok(rule.map_selectors(|selector| append_subject_suffix(selector, suffix)))
         }
         VariantDefinition::Media { name, prelude, .. } => {
             if name.is_empty()
@@ -768,7 +772,8 @@ fn apply_attribute(
     if content.is_empty() {
         return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(content)));
     }
-    Ok(rule.map_selectors(|selector| format!("{selector}[{name}-{content}]")))
+    Ok(rule
+        .map_selectors(|selector| append_subject_suffix(selector, &format!("[{name}-{content}]"))))
 }
 
 fn apply_relational_variant(

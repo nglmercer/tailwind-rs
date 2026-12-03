@@ -385,8 +385,6 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("leading-normal", "line-height", "1.5", 123),
         ("leading-relaxed", "line-height", "1.625", 123),
         ("leading-loose", "line-height", "2", 123),
-        ("box-decoration-clone", "box-decoration-break", "clone", 136),
-        ("box-decoration-slice", "box-decoration-break", "slice", 136),
     ] {
         registry.register(name, UtilityDefinition::static_declaration(property, value, order));
     }
@@ -466,6 +464,18 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             134,
         ),
     );
+    for (name, value) in [("box-decoration-clone", "clone"), ("box-decoration-slice", "slice")] {
+        registry.register(
+            name,
+            UtilityDefinition::composite(
+                vec![
+                    ("-webkit-box-decoration-break".to_owned(), value.to_owned()),
+                    ("box-decoration-break".to_owned(), value.to_owned()),
+                ],
+                136,
+            ),
+        );
+    }
     registry.register("line-clamp", UtilityDefinition::line_clamp(137));
 
     registry.register(

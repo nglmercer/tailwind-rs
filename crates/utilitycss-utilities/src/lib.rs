@@ -1969,7 +1969,7 @@ impl UtilityRegistry {
             ("border-b", SpacingEdge::Bottom),
             ("border-l", SpacingEdge::Left),
         ] {
-            registry.register(family, UtilityDefinition::BorderWidth { edge, order: 43 });
+            registry.register(family, UtilityDefinition::BorderWidth { edge, order: 161 });
         }
         for (family, edge) in [("space-x", SpacingEdge::X), ("space-y", SpacingEdge::Y)] {
             registry.register(family, UtilityDefinition::Space { edge, order: 23 });
@@ -4444,8 +4444,8 @@ fn valid_length_value(value: &str, non_negative: bool) -> bool {
     const UNITS: &[&str] = &[
         "cap", "ch", "em", "ex", "ic", "lh", "rem", "rlh", "vb", "vi", "vh", "vw", "vmin", "vmax",
         "svb", "svi", "svh", "svw", "svmin", "svmax", "lvb", "lvi", "lvh", "lvw", "lvmin", "lvmax",
-        "dvb", "dvi", "dvh", "dvw", "dvmin", "dvmax", "px",
-        "cm", "mm", "q", "in", "pc", "pt", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+        "dvb", "dvi", "dvh", "dvw", "dvmin", "dvmax", "px", "cm", "mm", "q", "in", "pc", "pt",
+        "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
     ];
     if value == "0" {
         return true;
@@ -5594,7 +5594,10 @@ mod tests {
         }
         let snap_x = resolve(&parse("snap-x").expect("valid candidate"), &theme, &registry)
             .expect("snap axis resolves");
-        assert_eq!(snap_x.declarations()[0].value(), "x var(--tw-scroll-snap-strictness, mandatory)");
+        assert_eq!(
+            snap_x.declarations()[0].value(),
+            "x var(--tw-scroll-snap-strictness, mandatory)"
+        );
     }
 
     #[test]

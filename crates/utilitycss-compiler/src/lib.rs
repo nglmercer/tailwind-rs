@@ -3033,6 +3033,26 @@ mod tests {
     }
 
     #[test]
+    fn directional_border_styles_override_general_border_styles() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="border-solid border-y-dashed"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(".border-solid{").expect("general style is emitted")
+                < css.find(".border-y-dashed{").expect("directional style is emitted"),
+            "directional border style must cascade after the general style: {css}"
+        );
+    }
+
+    #[test]
     fn not_sr_only_overrides_sr_only_when_both_are_present() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

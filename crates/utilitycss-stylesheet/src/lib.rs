@@ -10,7 +10,9 @@
 use std::fmt;
 
 use cssparser::{Parser, ParserInput};
-use utilitycss_compiler::{ApplyCandidate, Compiler, CompositionInput};
+use utilitycss_compiler::{
+    composable_custom_property_reset_rule, ApplyCandidate, Compiler, CompositionInput,
+};
 use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{validate_source_len, SourceId, Span};
@@ -61,13 +63,27 @@ impl StylesheetInput {
 pub struct StylesheetOutput {
     css: String,
     diagnostics: Vec<Diagnostic>,
+    uses_composable_reset: bool,
 }
 
 impl StylesheetOutput {
     /// Creates a stylesheet result.
     #[must_use]
     pub fn new(css: String, diagnostics: Vec<Diagnostic>) -> Self {
-        Self { css, diagnostics }
+        Self { css, diagnostics, uses_composable_reset: false }
+    }
+
+    /// Records whether the output includes a composable custom-property reset.
+    #[must_use]
+    pub const fn with_composable_reset(mut self, uses_composable_reset: bool) -> Self {
+        self.uses_composable_reset = uses_composable_reset;
+        self
+    }
+
+    /// Returns whether the output includes a composable custom-property reset.
+    #[must_use]
+    pub const fn uses_composable_reset(&self) -> bool {
+        self.uses_composable_reset
     }
 
     /// Returns transformed CSS.
@@ -128,7 +144,14 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         return StylesheetOutput::new(content, diagnostics);
     }
 
-    let mut transformer = Transformer { compiler, source, content: &content, diagnostics };
+    let mut transformer = Transformer {
+        compiler,
+        source,
+        content: &content,
+        diagnostics,
+        uses_filter_custom_properties: false,
+        uses_transform_custom_properties: false,
+    };
     let document = match parse_nodes(&mut transformer, 0, content.len(), ScopeKind::Root) {
         Ok(nodes) => nodes,
         Err(error) => {
@@ -144,8 +167,41 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             return StylesheetOutput::new(content, diagnostics);
         }
     };
-    let css = serialize_nodes(&document, mode, 0, &mut CssSerializationContext { mode });
-    StylesheetOutput::new(css, transformer.diagnostics)
+    let mut css = serialize_nodes(&document, mode, 0, &mut CssSerializationContext { mode });
+    if transformer.uses_filter_custom_properties || transformer.uses_transform_custom_properties {
+        let reset_rule = composable_custom_property_reset_rule(
+            transformer.uses_filter_custom_properties,
+            transformer.uses_transform_custom_properties,
+        );
+        transformer
+            .diagnostics
+            .extend(transformer.compiler.browser_support_diagnostics(&reset_rule));
+        let mut reset_document = CssDocument::new();
+        reset_document.push(reset_rule);
+        let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
+        let prefix_len = leading_charset_prefix_len(&css);
+        let (charset_prefix, stylesheet_body) = css.split_at(prefix_len);
+        css = format!(
+            "{charset_prefix}@layer utilitycss-reset;{separator}{stylesheet_body}{separator}{}",
+            reset_document.to_css(mode)
+        );
+    }
+    StylesheetOutput::new(css, transformer.diagnostics).with_composable_reset(
+        transformer.uses_filter_custom_properties || transformer.uses_transform_custom_properties,
+    )
+}
+
+fn leading_charset_prefix_len(css: &str) -> usize {
+    let bom_len = if css.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    let rest = &css[bom_len..];
+    if rest.len() >= "@charset".len()
+        && rest.as_bytes()[.."@charset".len()].eq_ignore_ascii_case(b"@charset")
+    {
+        if let Some(end) = rest.as_bytes().iter().position(|byte| *byte == b';') {
+            return bom_len + end + 1;
+        }
+    }
+    bom_len
 }
 
 struct Transformer<'a> {
@@ -153,6 +209,8 @@ struct Transformer<'a> {
     source: SourceId,
     content: &'a str,
     diagnostics: Vec<Diagnostic>,
+    uses_filter_custom_properties: bool,
+    uses_transform_custom_properties: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -790,6 +848,10 @@ fn transform_style_body(
                             selector,
                             candidates: &parsed.candidates,
                         });
+                        transformer.uses_filter_custom_properties |=
+                            output.uses_filter_custom_properties;
+                        transformer.uses_transform_custom_properties |=
+                            output.uses_transform_custom_properties;
                         transformer.diagnostics.extend(output.diagnostics);
                         let mut declarations = Vec::new();
                         for rule in output.rules {
@@ -1128,7 +1190,7 @@ fn span_for_offset(content: &str, offset: usize) -> Span {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
-    use utilitycss_compiler::{Compiler, CompilerConfig};
+    use utilitycss_compiler::{BrowserTarget, Compiler, CompilerConfig};
     use utilitycss_span::{SourceId, Span};
 
     use super::{transform_stylesheet, StylesheetInput};
@@ -1181,6 +1243,47 @@ mod tests {
         assert!(output.css().contains(".group:hover .item{color:#fff;}"));
         assert!(output.css().contains(".item[data-state=open]{padding:1rem;}"));
         assert!(output.css().contains(".item>*{border-radius:0.25rem;}"));
+    }
+
+    #[test]
+    fn composable_transform_apply_emits_a_custom_property_reset() {
+        let output = transform("@layer components { .button { @apply translate-x-4; } }");
+
+        assert!(output.diagnostics().is_empty());
+        assert!(output.css().starts_with("@layer utilitycss-reset;"));
+        assert!(
+            output.css().find("@layer utilitycss-reset;").expect("layer order is declared")
+                < output.css().find("@layer components").expect("authored layer is emitted")
+        );
+        assert!(output.css().contains("--tw-translate-x:1rem"));
+
+        let encoded = transform("\u{feff}@charset \"utf-8\";.button { @apply translate-x-4; }");
+        assert!(encoded.css().starts_with("\u{feff}@charset \"utf-8\";@layer utilitycss-reset;"));
+
+        let imported = transform("@import \"base.css\";.button { @apply translate-x-4; }");
+        assert!(
+            imported.css().find("@import").expect("import is preserved")
+                < imported.css().find(".button").expect("button rule is emitted")
+        );
+        assert!(
+            imported.css().find(".button").expect("button rule is emitted")
+                < imported.css().find("@layer utilitycss-reset{").expect("reset block is emitted")
+        );
+    }
+
+    #[test]
+    fn composable_apply_reset_reports_browser_support() {
+        let mut compiler =
+            Compiler::new(CompilerConfig::new().with_browser_target(BrowserTarget::Safari15));
+        let output = transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(SourceId::new("styles.css"), ".button { @apply translate-x-4; }"),
+        );
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "browser.unsupported-feature"));
     }
 
     #[test]

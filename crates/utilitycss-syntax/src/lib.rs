@@ -752,7 +752,20 @@ fn is_fraction_part(value: &str) -> bool {
 }
 
 fn is_fraction_utility_family(family: &str) -> bool {
-    matches!(family, "w" | "h" | "min-w" | "max-w" | "min-h" | "max-h" | "size" | "basis")
+    matches!(
+        family,
+        "w" | "h"
+            | "min-w"
+            | "max-w"
+            | "min-h"
+            | "max-h"
+            | "size"
+            | "basis"
+            | "translate"
+            | "translate-x"
+            | "translate-y"
+            | "translate-z"
+    )
 }
 
 fn split_utility(segment: &str) -> Result<(&str, Option<ValueAst<'_>>), ParseError> {
@@ -926,8 +939,15 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "inset-y",
     "translate-x",
     "translate-y",
+    "translate-z",
+    "rotate-x",
+    "rotate-y",
+    "rotate-z",
     "scale-x",
     "scale-y",
+    "scale-z",
+    "skew-x",
+    "skew-y",
     "max-w",
     "min-w",
     "max-h",
@@ -1305,6 +1325,29 @@ mod tests {
                 value: Some(ValueAst::Arbitrary { raw: "[state=open]", content: "state=open" })
             }
         );
+    }
+
+    #[test]
+    fn parses_transform_axis_families_and_translate_fractions() {
+        for (candidate, family) in [
+            ("translate-z-4", "translate-z"),
+            ("rotate-x-45", "rotate-x"),
+            ("rotate-y-45", "rotate-y"),
+            ("rotate-z-45", "rotate-z"),
+            ("scale-z-105", "scale-z"),
+            ("skew-x-6", "skew-x"),
+            ("skew-y-6", "skew-y"),
+        ] {
+            let parsed = parse(candidate).expect("transform candidate is valid");
+            assert_eq!(parsed.utility().family(), family);
+        }
+        let fraction = parse("translate-x-1/2").expect("translate fraction is valid");
+        assert_eq!(fraction.utility().value().and_then(ValueAst::fraction), Some(("1", "2")));
+        assert!(parse("translate-z-1/2")
+            .expect("translate-z fraction parses")
+            .utility()
+            .value()
+            .is_some());
     }
 
     #[test]

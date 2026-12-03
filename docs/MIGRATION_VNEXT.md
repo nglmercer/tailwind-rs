@@ -15,6 +15,9 @@ This release keeps the initial utilitycss behavior while making the candidate la
 - Interactivity utilities cover cursors, directional scroll margins/padding, scroll-snap alignment,
   and the remaining standard `touch-action` keywords; these are native coverage additions, not a
   byte-for-byte Tailwind compatibility claim.
+- Transform utilities compose through axis-aware translate, rotate, skew, and scale variables;
+  `transform-3d`/`transform-flat` control transform-style behavior. These are capability-parity
+  additions with native semantics, not a byte-for-byte Tailwind compatibility claim.
 - `tailwind-v3-subset` and `tailwind-v4-subset` are explicit compatibility labels, not full
   compatibility promises.
 

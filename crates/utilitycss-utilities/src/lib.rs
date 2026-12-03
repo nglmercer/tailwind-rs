@@ -4341,6 +4341,7 @@ pub fn resolve(
                         family,
                     )?,
                 };
+                rendered_value = inset_shadow_layers(&rendered_value);
                 if unsafe_css_fragment(&rendered_value) {
                     return Err(UtilityError::new(
                         UtilityErrorKind::InvalidDeclaration,
@@ -5114,6 +5115,28 @@ fn rgb_shadow_color_end(shadow: &str, start: usize) -> Option<usize> {
         return None;
     }
     matching_parenthesis(shadow, start + function_len).map(|close| close + 1)
+}
+
+fn inset_shadow_layers(shadow: &str) -> String {
+    let trimmed = shadow.trim();
+    if is_none_shadow(trimmed) || is_css_wide_keyword(trimmed) {
+        return trimmed.to_owned();
+    }
+    top_level_comma_parts(trimmed)
+        .iter()
+        .map(|layer| {
+            let layer = layer.trim();
+            if layer.is_empty()
+                || layer.to_ascii_lowercase().starts_with("inset ")
+                || layer.eq_ignore_ascii_case("inset")
+            {
+                layer.to_owned()
+            } else {
+                format!("inset {layer}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
@@ -7449,14 +7472,19 @@ mod tests {
         assert_eq!(color.declarations()[0].value(), "#ef4444");
         assert_eq!(color.declarations()[1].value(), "var(--tw-inset-shadow-colored)");
 
-        let modified = resolve(
-            &parse("inset-shadow/50").expect("candidate is valid"),
+        let modified =
+            resolve(&parse("inset-shadow/50").expect("candidate is valid"), &theme, &registry)
+                .expect("bare inset shadow accepts opacity modifiers");
+        assert_eq!(modified.declarations()[0].property(), "--tw-inset-shadow");
+        assert!(modified.declarations()[0].value().contains("/ 50%"));
+
+        let arbitrary = resolve(
+            &parse("inset-shadow-[0_2px_4px_#000]").expect("candidate is valid"),
             &theme,
             &registry,
         )
-        .expect("bare inset shadow accepts opacity modifiers");
-        assert_eq!(modified.declarations()[0].property(), "--tw-inset-shadow");
-        assert!(modified.declarations()[0].value().contains("/ 50%"));
+        .expect("arbitrary inset shadow resolves");
+        assert!(arbitrary.declarations()[0].value().starts_with("inset 0 2px 4px"));
     }
 
     #[test]

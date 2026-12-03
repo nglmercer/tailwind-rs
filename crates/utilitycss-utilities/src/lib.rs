@@ -4265,6 +4265,9 @@ fn pixel_length_value(value: ValueAst<'_>, family: &str) -> Result<String, Utili
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { hint: Some("number"), name, .. } => {
+            Ok(format!("calc({} * 1px)", custom_property_reference(name)))
+        }
         ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, .. } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
@@ -5574,7 +5577,31 @@ mod tests {
     }
 
     #[test]
-    fn rejects_function_like_css_smuggling_in_runtime_values() {
+        #[test]
+    fn converts_number_hinted_custom_properties_to_pixel_lengths() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let width = resolve(
+            &parse("outline-width-(number:--width)").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("number-hinted custom property resolves");
+        assert_eq!(width.declarations()[0].value(), "calc(var(--width) * 1px)");
+
+        let offset = resolve(
+            &parse("-outline-offset-(number:--offset)").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("negative number-hinted custom property resolves");
+        assert_eq!(
+            offset.declarations()[0].value(),
+            "calc(-1 * calc(var(--offset) * 1px))"
+        );
+    }
+
+fn rejects_function_like_css_smuggling_in_runtime_values() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();
         for candidate in [

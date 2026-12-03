@@ -4443,7 +4443,8 @@ fn valid_filter_arbitrary_value(kind: FilterKind, value: &str) -> bool {
 fn valid_length_value(value: &str, non_negative: bool) -> bool {
     const UNITS: &[&str] = &[
         "cap", "ch", "em", "ex", "ic", "lh", "rem", "rlh", "vb", "vi", "vh", "vw", "vmin", "vmax",
-        "svb", "svi", "svh", "svw", "lvb", "lvi", "lvh", "lvw", "dvb", "dvi", "dvh", "dvw", "px",
+        "svb", "svi", "svh", "svw", "svmin", "svmax", "lvb", "lvi", "lvh", "lvw", "lvmin", "lvmax",
+        "dvb", "dvi", "dvh", "dvw", "dvmin", "dvmax", "px",
         "cm", "mm", "q", "in", "pc", "pt", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
     ];
     if value == "0" {
@@ -5425,7 +5426,9 @@ fn border_style_value(value: ValueAst<'_>) -> Option<&'static str> {
 fn border_value_is_width(value: ValueAst<'_>) -> bool {
     match value {
         ValueAst::Named(name) => name == "DEFAULT" || name.parse::<u16>().is_ok(),
-        ValueAst::Arbitrary { content, .. } => valid_length_value(content, true),
+        ValueAst::Arbitrary { content, .. } => {
+            matches!(content, "thin" | "medium" | "thick") || valid_length_value(content, true)
+        }
         ValueAst::TypedArbitrary { hint, content, .. } => match hint {
             "length" => true,
             "color" => false,
@@ -5625,6 +5628,11 @@ mod tests {
             resolve(&parse("border-t-[red]").expect("valid candidate"), &theme, &registry)
                 .expect("arbitrary non-length resolves as a color");
         assert_eq!(arbitrary_color.declarations()[0].property(), "border-top-color");
+        for candidate in ["border-t-[thick]", "border-t-[2svmin]"] {
+            let resolved = resolve(&parse(candidate).expect("valid candidate"), &theme, &registry)
+                .expect("valid border width keyword or viewport unit resolves as width");
+            assert_eq!(resolved.declarations()[0].property(), "border-top-width");
+        }
         let typed_color =
             resolve(&parse("border-t-(color:--edge)").expect("valid candidate"), &theme, &registry)
                 .expect("typed custom property color resolves");

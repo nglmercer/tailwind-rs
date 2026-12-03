@@ -643,5 +643,10 @@
     "profile": "native",
     "candidate": "bg-[var(--a),linear-gradient(red,blue)]",
     "expected_css": ".bg-\\[var\\(--a\\)\\,linear-gradient\\(red\\,blue\\)\\]{background-image:var(--a),linear-gradient(red,blue);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-[var(--a,'x('),url(x)]",
+    "expected_css": ".bg-\\[var\\(--a\\,\\'x\\(\\'\\)\\,url\\(x\\)\\]{background-image:var(--a,'x('),url(x);}"
   }
 ]

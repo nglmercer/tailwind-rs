@@ -1915,7 +1915,11 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 "Sets a grid line".to_owned(),
             ),
             UtilityDefinition::Functional { property, namespace, required, negative, .. } => (
-                ValueSchema::new(namespace.clone(), *required, ArbitraryPolicy::Allowed),
+                ValueSchema::new(
+                    namespace.clone(),
+                    *required || !namespace_has_theme_defaults(namespace),
+                    ArbitraryPolicy::Allowed,
+                ),
                 if *negative { NegativePolicy::Allowed } else { NegativePolicy::Unsupported },
                 ArbitraryPolicy::Allowed,
                 vec![CssProperty::new(property)],
@@ -2913,7 +2917,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            if property == "text-shadow" {
+            if family == "text-shadow" && property == "text-shadow" {
                 if let Some(ValueAst::Named(key)) = utility.value() {
                     let color_key = format!("shadow-{key}");
                     if theme.token("text-shadow", key).is_none() {
@@ -4417,6 +4421,37 @@ mod tests {
                 .expect("text-shadow descriptor exists")
                 .value_schema
                 .required
+        );
+    }
+
+    #[test]
+    fn custom_text_shadow_properties_do_not_use_builtin_color_fallback() {
+        let theme = Theme::builder().color("shadow-500", "#123456").build();
+        let mut registry = UtilityRegistry::new();
+        registry.register(
+            "customshadow",
+            UtilityDefinition::functional("text-shadow", ValueNamespace::Raw, true, false, 1),
+        );
+        let resolved = resolve(
+            &parse("customshadow-[0_1px_2px_red]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("custom text-shadow utility resolves independently");
+
+        assert_eq!(resolved.declarations()[0].property(), "text-shadow");
+    }
+
+    #[test]
+    fn raw_functional_descriptor_reports_effective_required_value() {
+        let mut registry = UtilityRegistry::new();
+        registry.register(
+            "optionalraw",
+            UtilityDefinition::functional("display", ValueNamespace::Raw, false, false, 1),
+        );
+
+        assert!(
+            registry.descriptor("optionalraw").expect("descriptor exists").value_schema.required
         );
     }
 

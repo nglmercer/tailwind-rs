@@ -1194,6 +1194,7 @@ mod tests {
         assert_eq!(v3.theme().breakpoint("sm"), Some("640px"));
         assert_eq!(v3.theme().radius("sm"), Some("0.125rem"));
         assert_eq!(v3.theme().token("text-shadow", "sm"), None);
+        assert_eq!(v3.theme().color("light-blue-500"), None);
 
         let override_config = parse_json(
             r##"{

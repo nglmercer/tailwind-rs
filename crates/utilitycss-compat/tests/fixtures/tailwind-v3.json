@@ -6,11 +6,6 @@
   },
   {
     "profile": "tailwind-v3-subset",
-    "candidate": "bg-light-blue-500",
-    "expected_css": ".bg-light-blue-500{background-color:#0ea5e9;}"
-  },
-  {
-    "profile": "tailwind-v3-subset",
     "candidate": "p-5",
     "expected_css": ".p-5{padding:1.25rem;}"
   },

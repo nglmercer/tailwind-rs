@@ -754,6 +754,9 @@ fn apply_attribute(
     value: ValueAst<'_>,
     rule: CssRule,
 ) -> Result<CssRule, VariantError> {
+    if let ValueAst::CustomProperty { raw, .. } = value {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(raw)));
+    }
     let content = decode_arbitrary(value.content()).map_err(|_| {
         VariantError::new(VariantErrorKind::InvalidValue, name, Some(value.content()))
     })?;
@@ -776,6 +779,9 @@ fn apply_relational_variant(
             decode_arbitrary(content).map_err(|_| {
                 VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
             })?
+        }
+        ValueAst::CustomProperty { raw, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(raw)))
         }
         ValueAst::Fraction { numerator, .. } => {
             return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
@@ -851,6 +857,9 @@ fn apply_width_variant(
                 VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
             })?
         }
+        ValueAst::CustomProperty { raw, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(raw)));
+        }
         ValueAst::Fraction { numerator, .. } => {
             return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
         }
@@ -875,6 +884,9 @@ fn apply_container_width_variant(
             decode_arbitrary(content).map_err(|_| {
                 VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
             })?
+        }
+        ValueAst::CustomProperty { raw, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(raw)));
         }
         ValueAst::Fraction { numerator, .. } => {
             return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
@@ -1363,7 +1375,9 @@ fn container_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Them
         }
         match value {
             ValueAst::Named(key) => (name == "cq-max", key),
-            ValueAst::Arbitrary { .. } | ValueAst::TypedArbitrary { .. } => return Some(500),
+            ValueAst::Arbitrary { .. }
+            | ValueAst::TypedArbitrary { .. }
+            | ValueAst::CustomProperty { .. } => return Some(500),
             ValueAst::Fraction { .. } => return None,
         }
     } else if let Some(key) = name.strip_prefix("cq-max-") {
@@ -1430,7 +1444,9 @@ fn container_width_key(
             return None;
         }
         let width = match value {
-            ValueAst::Named(_) | ValueAst::Fraction { .. } => return None,
+            ValueAst::Named(_) | ValueAst::Fraction { .. } | ValueAst::CustomProperty { .. } => {
+                return None;
+            }
             ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
                 decode_arbitrary(content).ok()?
             }

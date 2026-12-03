@@ -10,10 +10,14 @@ arbitrary-property    = "[" , css-property , ":" , css-value , "]" ;
 value                 = identifier
                       | fraction
                       | arbitrary-value
-                      | typed-arbitrary-value ;
+                      | typed-arbitrary-value
+                      | custom-property-value
+                      | typed-custom-property-value ;
 fraction              = digit , { digit } , "/" , digit , { digit } ;
 arbitrary-value       = "[" , balanced-css , "]" ;
 typed-arbitrary-value = "[" , type-hint , ":" , balanced-css , "]" ;
+custom-property-value = "(" , custom-property , ")" ;
+typed-custom-property-value = "(" , type-hint , ":" , custom-property , ")" ;
 modifier              = "/" , value ;
 important             = "!" ;
 identifier            = identifier-character , { identifier-character } ;

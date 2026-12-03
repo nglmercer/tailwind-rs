@@ -375,6 +375,15 @@ pub enum ValueAst<'source> {
         /// The hinted CSS content without the type prefix.
         content: &'source str,
     },
+    /// A custom-property reference such as `(--brand)` or `(length:--size)`.
+    CustomProperty {
+        /// The value including its surrounding parentheses.
+        raw: &'source str,
+        /// Optional type hint such as `color` or `length`.
+        hint: Option<&'source str>,
+        /// Custom property name including the leading `--`.
+        name: &'source str,
+    },
     /// A numeric fraction such as `1/2`.
     Fraction {
         /// Fraction numerator.
@@ -392,32 +401,38 @@ impl<'source> ValueAst<'source> {
             Self::Named(value) => value,
             Self::Arbitrary { raw, .. } => raw,
             Self::TypedArbitrary { raw, .. } => raw,
+            Self::CustomProperty { raw, .. } => raw,
             Self::Fraction { numerator, .. } => numerator,
         }
     }
 
-    /// Returns the value content without arbitrary-value brackets.
+    /// Returns the semantic value content without its outer syntax.
     #[must_use]
     pub const fn content(self) -> &'source str {
         match self {
             Self::Named(value) => value,
             Self::Arbitrary { content, .. } => content,
             Self::TypedArbitrary { content, .. } => content,
+            Self::CustomProperty { name, .. } => name,
             Self::Fraction { numerator, .. } => numerator,
         }
     }
 
-    /// Returns whether this is an arbitrary bracketed value.
+    /// Returns whether this is an arbitrary or custom-property runtime value.
     #[must_use]
     pub const fn is_arbitrary(self) -> bool {
-        matches!(self, Self::Arbitrary { .. } | Self::TypedArbitrary { .. })
+        matches!(
+            self,
+            Self::Arbitrary { .. } | Self::TypedArbitrary { .. } | Self::CustomProperty { .. }
+        )
     }
 
-    /// Returns the type hint for a typed arbitrary value.
+    /// Returns the type hint for a typed arbitrary or custom-property value.
     #[must_use]
     pub const fn type_hint(self) -> Option<&'source str> {
         match self {
             Self::TypedArbitrary { hint, .. } => Some(hint),
+            Self::CustomProperty { hint, .. } => hint,
             _ => None,
         }
     }
@@ -443,6 +458,11 @@ impl<'source> ValueAst<'source> {
                 raw: raw.to_owned(),
                 hint: hint.to_owned(),
                 content: content.to_owned(),
+            },
+            Self::CustomProperty { raw, hint, name } => ValueAstOwned::CustomProperty {
+                raw: raw.to_owned(),
+                hint: hint.map(str::to_owned),
+                name: name.to_owned(),
             },
             Self::Fraction { numerator, denominator } => ValueAstOwned::Fraction {
                 numerator: numerator.to_owned(),
@@ -472,6 +492,15 @@ pub enum ValueAstOwned {
         hint: String,
         /// Inner content.
         content: String,
+    },
+    /// A custom-property reference.
+    CustomProperty {
+        /// Raw parenthesized value.
+        raw: String,
+        /// Optional type hint.
+        hint: Option<String>,
+        /// Custom property name including `--`.
+        name: String,
     },
     /// A numeric fraction.
     Fraction {
@@ -503,6 +532,8 @@ pub enum ParseErrorKind {
     UnexpectedTrailingCharacters,
     /// An arbitrary property did not contain a top-level property/value separator.
     InvalidArbitraryProperty,
+    /// A parenthesized value was not a valid custom-property reference.
+    InvalidCustomProperty,
     /// The input bytes were not valid UTF-8.
     InvalidUtf8,
 }
@@ -519,6 +550,7 @@ impl ParseErrorKind {
             Self::EmptyArbitraryValue => "syntax.empty-arbitrary-value",
             Self::UnexpectedTrailingCharacters => "syntax.unexpected-trailing-characters",
             Self::InvalidArbitraryProperty => "syntax.invalid-arbitrary-property",
+            Self::InvalidCustomProperty => "syntax.invalid-custom-property",
             Self::InvalidUtf8 => "syntax.invalid-utf8",
         };
         DiagnosticCode::new(code)
@@ -574,6 +606,9 @@ impl fmt::Display for ParseError {
             }
             ParseErrorKind::InvalidArbitraryProperty => {
                 "arbitrary property must contain a property and value separated by `:`"
+            }
+            ParseErrorKind::InvalidCustomProperty => {
+                "parenthesized values must reference a custom property such as `(--brand)`"
             }
             ParseErrorKind::InvalidUtf8 => "candidate bytes are not valid UTF-8",
         };
@@ -646,7 +681,9 @@ fn parse_variant(segment: &str) -> Result<VariantAst<'_>, ParseError> {
         return Ok(VariantAst { raw: segment, kind: VariantKind::Arbitrary { selector: content } });
     }
 
-    if let Some(value_start) = find_top_level_sequence(segment, "-[") {
+    if let Some(value_start) =
+        find_top_level_sequence(segment, "-[").or_else(|| find_top_level_sequence(segment, "-("))
+    {
         let name = &segment[..value_start];
         if name.is_empty() {
             return Err(ParseError::new(ParseErrorKind::MissingName, 0));
@@ -987,10 +1024,73 @@ fn parse_value_exact(input: &str, start: usize) -> Result<ValueAst<'_>, ParseErr
         return Ok(ValueAst::Arbitrary { raw: &input[start..=closing], content });
     }
 
+    if first == '(' {
+        let closing = matching_parenthesis(input, start)?;
+        if closing + 1 != input.len() {
+            return Err(ParseError::new(ParseErrorKind::UnexpectedTrailingCharacters, closing + 1));
+        }
+        let content = &input[start + 1..closing];
+        let (hint, name) = match content.split_once(':') {
+            Some((hint, name)) if is_type_hint(hint) => (Some(hint), name),
+            _ => (None, content),
+        };
+        if !valid_custom_property_name(name) {
+            return Err(ParseError::new(ParseErrorKind::InvalidCustomProperty, start));
+        }
+        return Ok(ValueAst::CustomProperty { raw: &input[start..=closing], hint, name });
+    }
+
     if input[start..].contains('[') || input[start..].contains(']') {
         return Err(ParseError::new(ParseErrorKind::UnterminatedArbitraryValue, start));
     }
     Ok(ValueAst::Named(&input[start..]))
+}
+
+fn valid_custom_property_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("--") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest
+            .chars()
+            .all(|character| character.is_alphanumeric() || character == '-' || character == '_')
+}
+
+fn matching_parenthesis(input: &str, open: usize) -> Result<usize, ParseError> {
+    let mut depth = 0_u32;
+    let mut escaped = false;
+    let mut quote = None;
+
+    for (relative, character) in input[open..].char_indices() {
+        let index = open + relative;
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(quote_character) = quote {
+            if character == quote_character {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '(' => depth = depth.saturating_add(1),
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Ok(index);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Err(ParseError::new(ParseErrorKind::UnterminatedArbitraryValue, open))
 }
 
 fn matching_bracket(input: &str, open: usize) -> Result<usize, ParseError> {
@@ -1311,6 +1411,47 @@ mod tests {
         assert!(value.is_arbitrary());
         assert_eq!(value.raw(), "[1fr_2fr]");
         assert_eq!(value.content(), "1fr_2fr");
+    }
+
+    #[test]
+    fn parses_custom_property_values_structurally() {
+        let candidate = parse("bg-(--brand)").expect("custom property value is valid");
+        let value = candidate.utility().value().expect("value is present");
+        assert_eq!(
+            value,
+            ValueAst::CustomProperty { raw: "(--brand)", hint: None, name: "--brand" }
+        );
+        assert_eq!(value.content(), "--brand");
+        assert!(value.is_arbitrary());
+
+        let typed = parse("text-(length:--size)").expect("typed custom property is valid");
+        let value = typed.utility().value().expect("value is present");
+        assert_eq!(
+            value,
+            ValueAst::CustomProperty {
+                raw: "(length:--size)",
+                hint: Some("length"),
+                name: "--size",
+            }
+        );
+        assert_eq!(value.type_hint(), Some("length"));
+        assert!(matches!(
+            typed.to_owned_ast().utility.value.expect("owned value"),
+            crate::ValueAstOwned::CustomProperty { raw, .. } if raw == "(length:--size)"
+        ));
+
+        let variant = parse("min-(length:--width):p-4").expect("variant value is valid");
+        assert!(matches!(
+            variant.variants()[0].kind(),
+            VariantKind::Named {
+                name: "min",
+                value: Some(ValueAst::CustomProperty { name: "--width", .. }),
+            }
+        ));
+
+        for invalid in ["bg-(brand)", "bg-(--brand", "bg-()", "bg-(length:brand)"] {
+            assert!(parse(invalid).is_err(), "{invalid} must be rejected");
+        }
     }
 
     #[test]

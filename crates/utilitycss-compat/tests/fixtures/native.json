@@ -13,5 +13,10 @@
     "profile": "native",
     "candidate": "[content-visibility:auto]",
     "expected_css": ".\\[content-visibility\\:auto\\]{content-visibility:auto;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "p-(--gap)",
+    "expected_css": ".p-\\(--gap\\){padding:var(--gap);}"
   }
 ]

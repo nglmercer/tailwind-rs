@@ -22,7 +22,7 @@
   {
     "profile": "native",
     "candidate": "mask-(--image)",
-    "expected_css": ".mask-\\(--image\\){mask-image:var(--image);}"
+    "expected_css": ".mask-\\(--image\\){mask-image:var(--image);--tw-mask-composite-layers:var(--tw-mask-composite,add);}"
   },
   {
     "profile": "native",

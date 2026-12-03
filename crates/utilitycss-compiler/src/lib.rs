@@ -2599,6 +2599,7 @@ mod tests {
         let css = compiler.build().css().to_owned();
         assert!(css.contains("mask-composite:var(--tw-mask-composite-layers,intersect);"));
         assert!(css.contains("--tw-mask-composite:intersect;"));
+        assert!(css.contains("--tw-mask-composite-layers:var(--tw-mask-composite,add);"));
         assert!(css.contains("--tw-mask-linear-composite:initial;"));
     }
 

@@ -3650,7 +3650,20 @@ pub fn resolve(
                 ));
             }
             resolved_value = Some(resolved_value_for_namespace(value.clone(), namespace));
-            vec![CssDeclaration::new(property.clone(), value).with_important(important)]
+            let declaration =
+                CssDeclaration::new(property.clone(), value).with_important(important);
+            if property == "mask-image" {
+                vec![
+                    declaration,
+                    CssDeclaration::new(
+                        "--tw-mask-composite-layers",
+                        "var(--tw-mask-composite,add)",
+                    )
+                    .with_important(important),
+                ]
+            } else {
+                vec![declaration]
+            }
         }
     };
 
@@ -6400,6 +6413,10 @@ mod tests {
             .declarations()
             .iter()
             .any(|declaration| declaration.property() == "mask-composite"));
+        assert!(custom.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-mask-composite-layers"
+                && declaration.value() == "var(--tw-mask-composite,add)"
+        }));
 
         let add = resolve(&parse("mask-add").expect("candidate is valid"), &theme, &registry)
             .expect("mask composite utility resolves");

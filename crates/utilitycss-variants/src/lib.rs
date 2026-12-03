@@ -1050,52 +1050,112 @@ fn responsive_width_order(width: f32, is_max: bool, theme: &Theme) -> u16 {
     breakpoint_rank_at(first_index)
 }
 
-fn width_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
-    let (direction, named_key, width) = if let Some(value) = value {
+#[derive(Clone, Copy)]
+struct WidthVariant<'a> {
+    is_max: bool,
+    named_key: Option<&'a str>,
+    width: f32,
+}
+
+fn width_variant<'a>(
+    name: &'a str,
+    value: Option<ValueAst<'a>>,
+    theme: &Theme,
+) -> Option<WidthVariant<'a>> {
+    if let Some(value) = value {
         if !matches!(name, "min" | "max") {
             return None;
         }
-        let width = match value {
+        let (named_key, width) = match value {
             ValueAst::Named(key) => {
-                return theme.breakpoint(key).and_then(|configured| {
-                    breakpoint_width_px(configured).map(|width| {
-                        let rank = if name == "min" {
-                            breakpoint_rank(key, theme)
-                        } else {
-                            inverse_breakpoint_rank(key, theme)
-                        };
-                        rank.unwrap_or_else(|| responsive_width_order(width, name == "max", theme))
-                    })
-                })
+                let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+                (Some(key), width)
             }
             ValueAst::Arbitrary { content, .. } => {
-                decode_arbitrary(content).ok().and_then(|decoded| breakpoint_width_px(&decoded))
+                let width = decode_arbitrary(content)
+                    .ok()
+                    .and_then(|decoded| breakpoint_width_px(&decoded))?;
+                (None, width)
             }
             ValueAst::TypedArbitrary { hint: "length", content, .. } => {
-                decode_arbitrary(content).ok().and_then(|decoded| breakpoint_width_px(&decoded))
+                let width = decode_arbitrary(content)
+                    .ok()
+                    .and_then(|decoded| breakpoint_width_px(&decoded))?;
+                (None, width)
             }
-            _ => None,
-        }?;
-        (name, None, width)
-    } else if let Some(key) = name.strip_prefix("min-") {
+            _ => return None,
+        };
+        return Some(WidthVariant { is_max: name == "max", named_key, width });
+    }
+    if let Some(key) = name.strip_prefix("min-") {
         let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
-        ("min", Some(key), width)
-    } else {
-        let key = name.strip_prefix("max-")?;
+        return Some(WidthVariant { is_max: false, named_key: Some(key), width });
+    }
+    if let Some(key) = name.strip_prefix("max-") {
         let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
-        ("max", Some(key), width)
-    };
-    if let Some(key) = named_key {
-        let rank = if direction == "min" {
-            breakpoint_rank(key, theme)
-        } else {
+        return Some(WidthVariant { is_max: true, named_key: Some(key), width });
+    }
+    let width = theme.breakpoint(name).and_then(breakpoint_width_px)?;
+    Some(WidthVariant { is_max: false, named_key: Some(name), width })
+}
+
+fn rank_width_variant(width_variant: WidthVariant<'_>, theme: &Theme) -> u16 {
+    if let Some(key) = width_variant.named_key {
+        let rank = if width_variant.is_max {
             inverse_breakpoint_rank(key, theme)
+        } else {
+            breakpoint_rank(key, theme)
         };
         if let Some(rank) = rank {
-            return Some(rank);
+            return rank;
         }
     }
-    Some(responsive_width_order(width, direction == "max", theme))
+    responsive_width_order(width_variant.width, width_variant.is_max, theme)
+}
+
+fn width_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
+    width_variant(name, value, theme).map(|width_variant| rank_width_variant(width_variant, theme))
+}
+
+fn ordered_float_bits(value: f32) -> u32 {
+    let bits = value.to_bits();
+    if bits & 0x8000_0000 == 0 {
+        bits | 0x8000_0000
+    } else {
+        !bits
+    }
+}
+
+/// Returns a deterministic tie-breaker that orders width variants by their responsive width.
+///
+/// Width-variant ranks interpolate within the compact `u16` variant-ordering space. This
+/// tie-breaker preserves the full parsed-width ordering when two nearby widths occupy the same
+/// compact rank, while retaining the caller's hash as the final tie-breaker for equal widths.
+#[must_use]
+pub fn width_variant_tie_breaker(
+    candidate: &CandidateAst<'_>,
+    theme: &Theme,
+    fallback: u64,
+) -> u64 {
+    let mut selected = None;
+    for variant in candidate.variants() {
+        let VariantKind::Named { name, value } = variant.kind() else {
+            continue;
+        };
+        if let Some(width_variant) = width_variant(name, value, theme) {
+            let rank = rank_width_variant(width_variant, theme);
+            if selected.is_none_or(|(selected_rank, _)| rank >= selected_rank) {
+                selected = Some((rank, width_variant));
+            }
+        }
+    }
+    let compact_fallback = fallback >> 1;
+    let Some((_, width_variant)) = selected else {
+        return compact_fallback;
+    };
+    let ordered = ordered_float_bits(width_variant.width);
+    let directional = if width_variant.is_max { u32::MAX - ordered } else { ordered };
+    (1_u64 << 63) | (u64::from(directional) << 31) | (fallback & 0x7fff_ffff)
 }
 
 fn breakpoint_order(name: &str, theme: &Theme) -> u16 {
@@ -1108,7 +1168,9 @@ mod tests {
     use utilitycss_syntax::parse;
     use utilitycss_theme::Theme;
 
-    use super::{apply, VariantDefinition, VariantErrorKind, VariantRegistry};
+    use super::{
+        apply, width_variant_tie_breaker, VariantDefinition, VariantErrorKind, VariantRegistry,
+    };
 
     fn base_rule() -> CssRule {
         CssRule::style(
@@ -1324,6 +1386,23 @@ mod tests {
             (200, 210, 220, 230)
         );
         assert_eq!(rank("unknown:p-4"), 0);
+    }
+
+    #[test]
+    fn width_variant_tie_breakers_preserve_responsive_specificity() {
+        let theme = Theme::default();
+        let key = |candidate: &str, fallback: u64| {
+            let parsed = parse(candidate).expect("candidate is valid");
+            width_variant_tie_breaker(&parsed, &theme, fallback)
+        };
+
+        assert!(
+            key("motion-reduce:transition-all", u64::MAX)
+                < key("motion-reduce:min-md:transition-none", 0)
+        );
+        assert!(key("min-md:p-4", 42) < key("min-lg:p-4", 42));
+        assert!(key("max-lg:p-4", 42) < key("max-md:p-4", 42));
+        assert!(key("min-[45rem]:p-4", 42) < key("min-[45.1rem]:p-4", 42));
     }
 
     #[test]

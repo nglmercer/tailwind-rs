@@ -20,7 +20,7 @@ use utilitycss_span::{SourceId, Span};
 use utilitycss_syntax::{parse, CandidateAstOwned, GRAMMAR_VERSION};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::{resolve, UtilityErrorKind, UtilityRegistry};
-use utilitycss_variants::{apply, validate_selector, VariantRegistry};
+use utilitycss_variants::{apply, validate_selector, width_variant_tie_breaker, VariantRegistry};
 
 pub use utilitycss_css_ir::{BrowserSupportReport, BrowserTarget, CssFeature};
 
@@ -919,7 +919,8 @@ impl Compiler {
             })?;
 
         let utility_order = utility.order();
-        let tie_breaker = stable_hash(raw.as_bytes());
+        let tie_breaker =
+            width_variant_tie_breaker(&candidate, self.config.theme(), stable_hash(raw.as_bytes()));
         let Some(rule) = utility.into_rule(tie_breaker).with_selector(selector.to_owned()) else {
             return Err(apply_diagnostic(
                 "apply.invalid-selector",
@@ -1069,7 +1070,11 @@ impl Compiler {
             provenance.push(value_provenance(&parsed, value, config));
         }
         let utility_order = utility.order();
-        let tie_breaker = stable_hash(request.candidate.as_bytes());
+        let tie_breaker = width_variant_tie_breaker(
+            &parsed,
+            config.theme(),
+            stable_hash(request.candidate.as_bytes()),
+        );
         let rule = utility.into_rule(tie_breaker);
         let rule = match apply(&parsed, rule, config.theme(), config.variants()) {
             Ok(rule) => rule,
@@ -1619,7 +1624,8 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
         }
     };
     let utility_order = utility.order();
-    let tie_breaker = stable_hash(raw.as_bytes());
+    let tie_breaker =
+        width_variant_tie_breaker(&candidate, config.theme(), stable_hash(raw.as_bytes()));
     let rule = utility.into_rule(tie_breaker);
     let rule = match apply(&candidate, rule, config.theme(), config.variants()) {
         Ok(rule) => rule,
@@ -2040,13 +2046,25 @@ mod tests {
         compiler
             .update_source(SourceInput::new(
                 SourceId::new("src/app.html"),
-                r#"<div class="min-lg:p-6 min-md:p-2 max-lg:m-2 max-md:m-6"></div>"#,
+                r#"<div class="min-lg:p-6 min-md:p-2 max-lg:m-2 max-md:m-6 min-[45.1rem]:w-2 min-[45rem]:w-1 max-[45rem]:h-2 max-[45.1rem]:h-1 motion-reduce:transition-all motion-reduce:min-md:transition-none"></div>"#,
             ))
             .expect("source ID is valid");
 
         let css = compiler.build().css().to_owned();
         assert!(css.find(".min-md\\:p-2").unwrap() < css.find(".min-lg\\:p-6").unwrap());
         assert!(css.find(".max-lg\\:m-2").unwrap() < css.find(".max-md\\:m-6").unwrap());
+        assert!(
+            css.find(".min-\\[45rem\\]\\:w-1").unwrap()
+                < css.find(".min-\\[45\\.1rem\\]\\:w-2").unwrap()
+        );
+        assert!(
+            css.find(".max-\\[45\\.1rem\\]\\:h-1").unwrap()
+                < css.find(".max-\\[45rem\\]\\:h-2").unwrap()
+        );
+        assert!(
+            css.find(".motion-reduce\\:transition-all").unwrap()
+                < css.find(".motion-reduce\\:min-md\\:transition-none").unwrap()
+        );
     }
 
     #[test]

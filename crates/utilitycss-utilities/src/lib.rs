@@ -389,7 +389,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
     registry.register("drop-shadow", UtilityDefinition::drop_shadow(181));
     registry.register(
         "inset-shadow",
-        UtilityDefinition::functional("box-shadow", ValueNamespace::Shadow, false, false, 180),
+        UtilityDefinition::functional("box-shadow", ValueNamespace::InsetShadow, false, false, 180),
     );
     registry.register("ring", UtilityDefinition::ring(false, 181));
     registry.register("ring-offset", UtilityDefinition::ring(true, 181));
@@ -996,6 +996,8 @@ pub enum ValueNamespace {
     LetterSpacing,
     /// Box-shadow tokens.
     Shadow,
+    /// Inset box-shadow tokens.
+    InsetShadow,
     /// Text-shadow tokens.
     TextShadow,
     /// Transition duration tokens.
@@ -1034,6 +1036,7 @@ impl ValueNamespace {
             Self::LineHeight => "line-height",
             Self::LetterSpacing => "letter-spacing",
             Self::Shadow => "shadow",
+            Self::InsetShadow => "inset-shadow",
             Self::TextShadow => "text-shadow",
             Self::Duration => "duration",
             Self::Ease => "ease",
@@ -1190,6 +1193,7 @@ fn modifier_kind_for_namespace(namespace: &ValueNamespace) -> ModifierKind {
         | ValueNamespace::LineHeight
         | ValueNamespace::LetterSpacing
         | ValueNamespace::Shadow
+        | ValueNamespace::InsetShadow
         | ValueNamespace::TextShadow
         | ValueNamespace::Duration
         | ValueNamespace::Ease
@@ -5521,7 +5525,7 @@ fn typed_namespace_accepts(namespace: &ValueNamespace, hint: &str) -> bool {
         | ValueNamespace::Duration
         | ValueNamespace::Ease
         | ValueNamespace::ZIndex => false,
-        ValueNamespace::Shadow => hint == "color",
+        ValueNamespace::Shadow | ValueNamespace::InsetShadow => hint == "color",
         ValueNamespace::FontSize | ValueNamespace::LineHeight => {
             matches!(hint, "length" | "number")
         }
@@ -5842,6 +5846,7 @@ fn resolve_namespace_value(
         ValueNamespace::LineHeight => line_height_value(value, theme, family),
         ValueNamespace::LetterSpacing => named_theme_value(value, theme, "letter-spacing", family),
         ValueNamespace::Shadow => named_theme_value(value, theme, "shadow", family),
+        ValueNamespace::InsetShadow => named_theme_value(value, theme, "inset-shadow", family),
         ValueNamespace::TextShadow => named_theme_value(value, theme, "text-shadow", family),
         ValueNamespace::Duration => named_theme_value(value, theme, "duration", family),
         ValueNamespace::Ease => named_theme_value(value, theme, "ease", family),
@@ -6192,9 +6197,10 @@ fn resolved_value_for_namespace(value: String, namespace: &ValueNamespace) -> Re
         ValueNamespace::FontFamily | ValueNamespace::Ease | ValueNamespace::Keyword => {
             ResolvedValue::Keyword(value)
         }
-        ValueNamespace::Raw | ValueNamespace::Shadow | ValueNamespace::TextShadow => {
-            ResolvedValue::RawCss(value)
-        }
+        ValueNamespace::Raw
+        | ValueNamespace::Shadow
+        | ValueNamespace::InsetShadow
+        | ValueNamespace::TextShadow => ResolvedValue::RawCss(value),
     }
 }
 

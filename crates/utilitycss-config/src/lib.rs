@@ -13,6 +13,12 @@ use utilitycss_utilities::{
 };
 use utilitycss_variants::{VariantDefinition, VariantRegistry};
 
+mod preset_themes;
+
+use preset_themes::{
+    tailwind_v3_theme, tailwind_v3_theme_builder, tailwind_v4_theme, tailwind_v4_theme_builder,
+};
+
 /// A named compatibility profile applied before user extensions.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CompatibilityPreset {
@@ -76,7 +82,7 @@ impl Preset {
             version: "0.1.0".to_owned(),
             utilities: UtilityRegistry::default(),
             variants: VariantRegistry::default(),
-            theme: Theme::default(),
+            theme: tailwind_v4_theme(),
             compatibility: CompatibilityPreset::TailwindV4Subset,
         }
     }
@@ -89,7 +95,7 @@ impl Preset {
             version: "0.1.0".to_owned(),
             utilities: UtilityRegistry::default(),
             variants: VariantRegistry::default(),
-            theme: Theme::default(),
+            theme: tailwind_v3_theme(),
             compatibility: CompatibilityPreset::TailwindV3Subset,
         }
     }
@@ -107,6 +113,24 @@ pub struct ConfigFile {
 }
 
 impl ConfigFile {
+    /// Returns the built-in configuration for a compatibility preset.
+    #[must_use]
+    pub fn for_preset(preset: CompatibilityPreset) -> Self {
+        let preset_data = match preset {
+            CompatibilityPreset::UtilityCss => Preset::native(),
+            CompatibilityPreset::TailwindV4Subset => Preset::tailwind_v4_like(),
+            CompatibilityPreset::TailwindV3Subset => Preset::tailwind_v3_like(),
+        };
+        Self {
+            preset,
+            theme: preset_data.theme,
+            utilities: preset_data.utilities,
+            variants: preset_data.variants,
+            serialization_mode: CssSerializationMode::Minified,
+            browser_target: BrowserTarget::Modern,
+        }
+    }
+
     /// Returns the selected compatibility profile.
     #[must_use]
     pub const fn preset(&self) -> CompatibilityPreset {
@@ -185,14 +209,7 @@ impl ConfigFile {
 
 impl Default for ConfigFile {
     fn default() -> Self {
-        Self {
-            preset: CompatibilityPreset::UtilityCss,
-            theme: Theme::default(),
-            utilities: UtilityRegistry::default(),
-            variants: VariantRegistry::default(),
-            serialization_mode: CssSerializationMode::Minified,
-            browser_target: BrowserTarget::Modern,
-        }
+        Self::for_preset(CompatibilityPreset::UtilityCss)
     }
 }
 
@@ -277,7 +294,11 @@ pub fn parse_json(input: &str) -> Result<ConfigFile, ConfigError> {
         Some(preset) => return Err(ConfigError::InvalidPreset(preset.to_owned())),
     };
 
-    let mut builder = Theme::builder();
+    let mut builder = match preset {
+        CompatibilityPreset::UtilityCss => Theme::builder(),
+        CompatibilityPreset::TailwindV4Subset => tailwind_v4_theme_builder(),
+        CompatibilityPreset::TailwindV3Subset => tailwind_v3_theme_builder(),
+    };
     for (key, value) in raw.theme.colors {
         builder = builder.color(key, value);
     }
@@ -1157,6 +1178,42 @@ mod tests {
         assert_eq!(config.preset(), CompatibilityPreset::TailwindV4Subset);
         assert!(config.utilities().contains("content-center"));
         assert!(config.variants().get("motion-safe").is_some());
+    }
+
+    #[test]
+    fn compatibility_presets_supply_distinct_theme_tokens_and_accept_overrides() {
+        let v4 = parse_json(r#"{"preset":"tailwind-v4-subset"}"#).expect("v4 preset is valid");
+        assert_eq!(v4.theme().color("red-500"), Some("oklch(63.7% 0.237 25.331)"));
+        assert_eq!(v4.theme().breakpoint("sm"), Some("40rem"));
+        assert_eq!(v4.theme().spacing("5"), None);
+        assert_eq!(v4.theme().spacing("px"), Some("1px"));
+        assert_eq!(v4.theme().color("brand-600"), None);
+        assert_eq!(v4.theme().token("text-shadow", "DEFAULT"), None);
+        assert_eq!(v4.theme().radius("full"), Some("calc(infinity * 1px)"));
+        assert_eq!(v4.theme().line_height("5"), None);
+
+        let v3 = parse_json(r#"{"preset":"tailwind-v3-subset"}"#).expect("v3 preset is valid");
+        assert_eq!(v3.theme().color("red-500"), Some("#ef4444"));
+        assert_eq!(v3.theme().breakpoint("sm"), Some("640px"));
+        assert_eq!(v3.theme().radius("sm"), Some("0.125rem"));
+        assert_eq!(v3.theme().token("text-shadow", "sm"), None);
+        assert_eq!(v3.theme().color("light-blue-500"), None);
+        assert_eq!(v3.theme().line_height("5"), Some("1.25rem"));
+        assert_eq!(v3.theme().spacing("5"), Some("1.25rem"));
+
+        let override_config = parse_json(
+            r##"{
+                "preset": "tailwind-v4-subset",
+                "theme": {
+                    "colors": { "red-500": "#ff0000" },
+                    "breakpoints": { "sm": "35rem" }
+                }
+            }"##,
+        )
+        .expect("override configuration is valid");
+        assert_eq!(override_config.theme().color("red-500"), Some("#ff0000"));
+        assert_eq!(override_config.theme().breakpoint("sm"), Some("35rem"));
+        assert_eq!(override_config.theme().color("blue-500"), Some("oklch(62.3% 0.214 259.815)"));
     }
 
     #[test]

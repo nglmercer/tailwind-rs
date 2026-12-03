@@ -85,10 +85,11 @@ Example:
 ```
 
 The accepted preset names are `utilitycss` and the explicitly limited
-`tailwind-v4-subset` and `tailwind-v3-subset`. The latter profiles are compatibility profiles for
-the semantics implemented by this workspace; they MUST NOT be treated as full Tailwind
-compatibility. Utility and variant plugin entries are declarative, deterministic, and validated
-before compilation. The active preset is included in compiler provenance and capability manifests.
+`tailwind-v4-subset` and `tailwind-v3-subset`. The Tailwind-inspired profiles load versioned theme
+baselines before project overrides; they do not alter native grammar, resolver semantics, ordering,
+or compositional CSS output. They MUST NOT be treated as full Tailwind compatibility. Utility and
+variant plugin entries are declarative, deterministic, and validated before compilation. The active
+preset is included in compiler provenance and capability manifests.
 
 `browserTarget` accepts `modern`, `evergreen`, `safari-15`, or `legacy`. The compiler keeps the
 generated CSS deterministic and reports unsupported modern features as structured warnings. The

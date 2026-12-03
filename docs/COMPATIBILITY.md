@@ -17,6 +17,21 @@ A compatibility preset may define:
 - ordering behavior,
 - generated CSS semantics.
 
+## Built-in scoped presets
+
+The `tailwind-v4-subset` and `tailwind-v3-subset` configuration presets supply explicit versioned
+baseline themes: color palettes, version-appropriate spacing behavior (static v3 scale tokens and
+base-driven v4 numeric spacing), breakpoints, sizing keywords, radii, font families/sizes,
+line heights, tracking, shadows, durations, easings, and z-index tokens.
+They do not change the native candidate grammar, utility resolver semantics, cascade ordering,
+or compositional CSS output. User theme configuration is layered over the selected preset and
+overrides individual tokens.
+
+These presets are scoped compatibility profiles, not drop-in Tailwind compatibility. Their
+executable fixtures live in `crates/utilitycss-compat/tests/fixtures/tailwind-v4.json` and
+`crates/utilitycss-compat/tests/fixtures/tailwind-v3.json`; only behavior covered by fixtures or
+other conformance evidence SHOULD be advertised as compatible.
+
 ## Conformance
 
 Any compatibility claim must have fixtures.

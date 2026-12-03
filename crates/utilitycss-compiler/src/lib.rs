@@ -2910,6 +2910,32 @@ mod tests {
     }
 
     #[test]
+    fn safari_target_reports_viewport_units_in_media_preconditions() {
+        let compiler =
+            Compiler::new(CompilerConfig::new().with_browser_target(BrowserTarget::Safari15));
+        let explanation = compiler.explain_candidate("min-[100dvh]:p-4");
+
+        assert!(explanation
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "browser.unsupported-feature"
+                && diagnostic.message.contains("viewport-unit-variants")));
+    }
+
+    #[test]
+    fn safari_target_does_not_require_features_in_negated_supports_fallbacks() {
+        let compiler =
+            Compiler::new(CompilerConfig::new().with_browser_target(BrowserTarget::Safari15));
+        let explanation = compiler.explain_candidate("[@supports(not(height:100dvh))]:p-4");
+
+        assert!(!explanation
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "browser.unsupported-feature"
+                && diagnostic.message.contains("viewport-unit-variants")));
+    }
+
+    #[test]
     fn browser_target_reports_unsupported_features_without_dropping_css() {
         let compiler =
             Compiler::new(CompilerConfig::new().with_browser_target(BrowserTarget::Safari15));

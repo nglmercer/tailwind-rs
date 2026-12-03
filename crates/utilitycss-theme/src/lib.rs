@@ -297,6 +297,12 @@ impl ThemeBuilder {
         Self::with_defaults()
     }
 
+    /// Creates an empty builder for explicit preset construction.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
     fn with_defaults() -> Self {
         let mut builder = Self::default();
         for (key, value) in [
@@ -675,6 +681,15 @@ mod tests {
         assert_eq!(theme.color("red-500"), Some("#ef4444"));
         assert_eq!(theme.breakpoint("md"), Some("768px"));
         assert_eq!(theme.radius("DEFAULT"), Some("0.25rem"));
+    }
+
+    #[test]
+    fn empty_builder_omits_baseline_tokens() {
+        let theme = super::ThemeBuilder::empty().build();
+
+        assert_eq!(theme.color("red-500"), None);
+        assert_eq!(theme.spacing("4"), None);
+        assert_eq!(theme.breakpoint("md"), None);
     }
 
     #[test]

@@ -60,9 +60,10 @@ impl BrowserTarget {
     /// Returns whether this target is expected to support a CSS feature.
     ///
     /// Safari 15 floors are verified against MDN browser-compat-data:
-    /// `oklch()` and unprefixed masking stabilized in 15.4, `color-mix()` in
-    /// 16.2, `light-dark()` in 17.5, `content-visibility` and unprefixed
-    /// `backdrop-filter` in 18.0, and `field-sizing` in 26.2.
+    /// `oklch()`, unprefixed masking, and small/large/dynamic viewport units
+    /// stabilized in 15.4, `color-mix()` in 16.2, `light-dark()` in 17.5,
+    /// `content-visibility` and unprefixed `backdrop-filter` in 18.0, and
+    /// `field-sizing` in 26.2.
     #[must_use]
     pub const fn supports(self, feature: CssFeature) -> bool {
         match self {
@@ -77,6 +78,8 @@ impl BrowserTarget {
                     | CssFeature::BackdropFilter
                     | CssFeature::Masking
                     | CssFeature::ContainerUnits
+                    | CssFeature::ViewportUnitVariants
+                    | CssFeature::CalcKeywords
                     | CssFeature::CascadeLayers
             ),
             Self::Legacy => false,
@@ -103,6 +106,10 @@ pub enum CssFeature {
     Masking,
     /// CSS container query length units such as `cqw` and `cqmin`.
     ContainerUnits,
+    /// Small, large, dynamic, and logical viewport length units such as `svw` and `dvh`.
+    ViewportUnitVariants,
+    /// CSS math constants such as `infinity`, `pi`, and `e` inside `calc()`.
+    CalcKeywords,
     /// CSS cascade layers.
     CascadeLayers,
 }
@@ -120,6 +127,8 @@ impl CssFeature {
             Self::BackdropFilter => "backdrop-filter",
             Self::Masking => "masking",
             Self::ContainerUnits => "container-units",
+            Self::ViewportUnitVariants => "viewport-unit-variants",
+            Self::CalcKeywords => "calc-keywords",
             Self::CascadeLayers => "cascade-layers",
         }
     }
@@ -492,9 +501,12 @@ impl CssRule {
                     features.extend(declaration.required_features());
                 }
             }
-            RuleKind::AtRule { name, children, .. } => {
+            RuleKind::AtRule { name, prelude, children } => {
                 if name.eq_ignore_ascii_case("layer") {
                     features.push(CssFeature::CascadeLayers);
+                }
+                if !is_negated_supports_condition(name, prelude) {
+                    features.extend(scanned_value_features(&prelude.to_ascii_lowercase()));
                 }
                 for child in children {
                     features.extend(child.required_features());
@@ -629,39 +641,187 @@ fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
     if lower_property.starts_with("mask-") || lower_property == "mask" {
         features.push(CssFeature::Masking);
     }
-    if contains_container_unit(&lower_value) {
+    features.extend(scanned_value_features(&lower_value));
+    features
+}
+
+fn strip_wrapping_parentheses(mut value: &str) -> &str {
+    loop {
+        let trimmed = value.trim();
+        if !trimmed.starts_with('(') {
+            return trimmed;
+        }
+        let mut depth = 0_u32;
+        let mut closing = None;
+        for (index, character) in trimmed.char_indices() {
+            match character {
+                '(' => depth = depth.saturating_add(1),
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        closing = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if closing == Some(trimmed.len().saturating_sub(1)) {
+            value = trimmed[1..trimmed.len().saturating_sub(1)].trim();
+        } else {
+            return trimmed;
+        }
+    }
+}
+
+fn is_negated_supports_condition(name: &str, prelude: &str) -> bool {
+    if !name.eq_ignore_ascii_case("supports") {
+        return false;
+    }
+    let lower = prelude.trim_start().to_ascii_lowercase();
+    let condition = strip_wrapping_parentheses(lower.trim_start());
+    let Some(rest) = condition.strip_prefix("not") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    if !rest.starts_with('(') {
+        return false;
+    }
+
+    let mut depth = 0_u32;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(active_quote) = quote {
+            if character == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '(' => depth = depth.saturating_add(1),
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return rest[index + 1..].trim().is_empty();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn scanned_value_features(value: &str) -> Vec<CssFeature> {
+    let value_scan = scan_css_value(value);
+    let mut features = Vec::new();
+    if value_scan.container_units {
         features.push(CssFeature::ContainerUnits);
+    }
+    if value_scan.viewport_unit_variants {
+        features.push(CssFeature::ViewportUnitVariants);
+    }
+    if value_scan.calc_keywords {
+        features.push(CssFeature::CalcKeywords);
     }
     features
 }
 
-fn contains_container_unit(value: &str) -> bool {
-    let mut input = cssparser::ParserInput::new(value);
-    let mut parser = cssparser::Parser::new(&mut input);
-    parser_contains_container_unit(&mut parser)
+#[derive(Clone, Copy, Default)]
+struct CssValueFeatureScan {
+    container_units: bool,
+    viewport_unit_variants: bool,
+    calc_keywords: bool,
 }
 
-fn parser_contains_container_unit(parser: &mut cssparser::Parser<'_, '_>) -> bool {
-    let mut found = false;
+impl CssValueFeatureScan {
+    fn absorb(&mut self, other: Self) {
+        self.container_units |= other.container_units;
+        self.viewport_unit_variants |= other.viewport_unit_variants;
+        self.calc_keywords |= other.calc_keywords;
+    }
+}
+
+fn scan_css_value(value: &str) -> CssValueFeatureScan {
+    let mut input = cssparser::ParserInput::new(value);
+    let mut parser = cssparser::Parser::new(&mut input);
+    scan_css_value_parser(&mut parser, false)
+}
+
+fn scan_css_value_parser(
+    parser: &mut cssparser::Parser<'_, '_>,
+    in_calc: bool,
+) -> CssValueFeatureScan {
+    let mut scan = CssValueFeatureScan::default();
     while let Ok(token) = parser.next() {
         let token = token.clone();
-        if let cssparser::Token::Dimension { ref unit, .. } = token {
-            found |= matches!(unit.as_ref(), "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax");
-        }
-        if matches!(
-            token,
-            cssparser::Token::Function(_)
-                | cssparser::Token::ParenthesisBlock
-                | cssparser::Token::SquareBracketBlock
-                | cssparser::Token::CurlyBracketBlock
-        ) {
-            let nested = parser.parse_nested_block(|nested| {
-                Ok::<bool, cssparser::ParseError<'_, ()>>(parser_contains_container_unit(nested))
-            });
-            found |= nested.unwrap_or(false);
+        match token {
+            cssparser::Token::Dimension { ref unit, .. } => {
+                scan.container_units |=
+                    matches!(unit.as_ref(), "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax");
+                scan.viewport_unit_variants |= matches!(
+                    unit.as_ref(),
+                    "svw"
+                        | "svh"
+                        | "svb"
+                        | "svi"
+                        | "svmax"
+                        | "svmin"
+                        | "lvw"
+                        | "lvh"
+                        | "lvb"
+                        | "lvi"
+                        | "lvmax"
+                        | "lvmin"
+                        | "dvw"
+                        | "dvh"
+                        | "dvb"
+                        | "dvi"
+                        | "dvmax"
+                        | "dvmin"
+                        | "vb"
+                        | "vi"
+                );
+            }
+            cssparser::Token::Ident(ref ident) => {
+                scan.calc_keywords |=
+                    in_calc && matches!(ident.as_ref(), "infinity" | "pi" | "e" | "nan");
+            }
+            cssparser::Token::Function(ref name) => {
+                let nested_in_calc = in_calc || name.as_ref().eq_ignore_ascii_case("calc");
+                if let Ok(nested) = parser.parse_nested_block(|nested| {
+                    Ok::<CssValueFeatureScan, cssparser::ParseError<'_, ()>>(scan_css_value_parser(
+                        nested,
+                        nested_in_calc,
+                    ))
+                }) {
+                    scan.absorb(nested);
+                }
+            }
+            cssparser::Token::ParenthesisBlock
+            | cssparser::Token::SquareBracketBlock
+            | cssparser::Token::CurlyBracketBlock => {
+                if let Ok(nested) = parser.parse_nested_block(|nested| {
+                    Ok::<CssValueFeatureScan, cssparser::ParseError<'_, ()>>(scan_css_value_parser(
+                        nested, in_calc,
+                    ))
+                }) {
+                    scan.absorb(nested);
+                }
+            }
+            _ => {}
         }
     }
-    found
+    scan
 }
 
 fn map_rule_kind<F>(kind: &RuleKind, mapper: &mut F) -> RuleKind
@@ -915,6 +1075,104 @@ mod tests {
     }
 
     #[test]
+    fn modern_viewport_unit_detection_ignores_url_contents() {
+        let compatible_url = CssRule::style(
+            OrderKey::default(),
+            ".icon",
+            vec![CssDeclaration::new("background-image", "url(/icons/2dvh.svg)")],
+        );
+        assert!(compatible_url.browser_support(BrowserTarget::Safari15).unsupported.is_empty());
+
+        let classic_viewport_length = CssRule::style(
+            OrderKey::default(),
+            ".box",
+            vec![CssDeclaration::new("width", "calc(100vw + 100vh)")],
+        );
+        assert!(classic_viewport_length
+            .browser_support(BrowserTarget::Safari15)
+            .unsupported
+            .is_empty());
+
+        let viewport_length = CssRule::style(
+            OrderKey::default(),
+            ".box",
+            vec![CssDeclaration::new("height", "calc(100dvh - 1px)")],
+        );
+        assert_eq!(
+            viewport_length.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ViewportUnitVariants]
+        );
+    }
+
+    #[test]
+    fn negated_supports_fallbacks_do_not_require_the_tested_feature() {
+        let style = CssRule::style(
+            OrderKey::default(),
+            ".box",
+            vec![CssDeclaration::new("padding", "1rem")],
+        );
+        let supports = CssRule::at_rule(
+            OrderKey::default(),
+            "supports",
+            "(not (height: 100dvh))",
+            vec![style],
+        );
+
+        assert!(supports.browser_support(BrowserTarget::Safari15).unsupported.is_empty());
+
+        let positive = CssRule::at_rule(
+            OrderKey::default(),
+            "supports",
+            "(height: 100dvh)",
+            vec![CssRule::style(
+                OrderKey::default(),
+                ".box",
+                vec![CssDeclaration::new("padding", "1rem")],
+            )],
+        );
+        assert_eq!(
+            positive.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ViewportUnitVariants]
+        );
+    }
+
+    #[test]
+    fn at_rule_preconditions_contribute_browser_features() {
+        let style = CssRule::style(
+            OrderKey::default(),
+            ".box",
+            vec![CssDeclaration::new("padding", "1rem")],
+        );
+        let media =
+            CssRule::at_rule(OrderKey::default(), "media", "(min-width: 100dvh)", vec![style]);
+
+        assert_eq!(
+            media.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ViewportUnitVariants]
+        );
+    }
+
+    #[test]
+    fn calc_keyword_detection_is_scoped_to_math_functions() {
+        let font_name = CssRule::style(
+            OrderKey::default(),
+            ".demo",
+            vec![CssDeclaration::new("font-family", "infinity")],
+        );
+        assert!(font_name.browser_support(BrowserTarget::Safari15).unsupported.is_empty());
+
+        let radius = CssRule::style(
+            OrderKey::default(),
+            ".demo",
+            vec![CssDeclaration::new("border-radius", "calc(infinity * 1px)")],
+        );
+        assert_eq!(
+            radius.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::CalcKeywords]
+        );
+    }
+
+    #[test]
     fn safari15_support_matches_safari_15_0_floors() {
         // Floors verified against MDN browser-compat-data for Safari 15.0
         // (September 2021), the 15.x series floor: oklch()/masking 15.4,
@@ -928,6 +1186,10 @@ mod tests {
             CssFeature::FieldSizing,
             CssFeature::BackdropFilter,
             CssFeature::Masking,
+            CssFeature::ContainerUnits,
+            CssFeature::ViewportUnitVariants,
+            CssFeature::CalcKeywords,
+            CssFeature::CascadeLayers,
         ] {
             assert!(!BrowserTarget::Safari15.supports(feature), "{feature:?} is newer than 15.0");
             assert!(BrowserTarget::Modern.supports(feature));

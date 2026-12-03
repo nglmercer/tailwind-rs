@@ -3531,7 +3531,7 @@ fn drop_shadow_function_value(value: &str) -> String {
     let value = value.trim();
     if value.is_empty() {
         " ".to_owned()
-    } else if value.len() >= 12 && value[..12].eq_ignore_ascii_case("drop-shadow(") {
+    } else if value.get(..12).is_some_and(|prefix| prefix.eq_ignore_ascii_case("drop-shadow(")) {
         value.to_owned()
     } else {
         format!("drop-shadow({value})")
@@ -4273,6 +4273,17 @@ mod tests {
             declaration.property() == "--tw-drop-shadow"
                 && declaration.value() == "drop-shadow(0 4px 8px #000)"
         }));
+    }
+
+    #[test]
+    fn multibyte_drop_shadow_values_do_not_panic() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let _ = resolve(
+            &parse("drop-shadow-[0_0_var(--aé)]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        );
     }
 
     #[test]

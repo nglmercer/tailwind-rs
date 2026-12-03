@@ -114,8 +114,9 @@ struct CandidateArgs {
 
 #[derive(Clone, Debug, Args)]
 struct MergeArgs {
-    /// Whitespace-separated class list to merge.
-    classes: String,
+    /// Class list to merge; multiple arguments are joined with spaces.
+    #[arg(required = true)]
+    classes: Vec<String>,
     /// Read declarative JSON or CSS configuration.
     #[arg(long, value_name = "PATH")]
     config: Option<PathBuf>,
@@ -286,7 +287,11 @@ fn run_introspection(command: Command) -> Result<(), CliError> {
             let file = load_config_file(args.config.as_deref())?;
             println!(
                 "{}",
-                utilitycss_merge::merge_classes(&args.classes, file.theme(), file.utilities())
+                utilitycss_merge::merge_classes(
+                    &args.classes.join(" "),
+                    file.theme(),
+                    file.utilities()
+                )
             );
             Ok(())
         }

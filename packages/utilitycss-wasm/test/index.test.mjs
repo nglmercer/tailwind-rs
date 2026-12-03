@@ -37,6 +37,9 @@ test("forwards the WASM compiler surface", () => {
     capabilities() {
       return JSON.stringify({ version: 1 });
     }
+    mergeClasses(classes) {
+      return classes.replace("px-2 p-4", "p-4");
+    }
     removeSource() {
       return true;
     }
@@ -76,6 +79,7 @@ test("forwards the WASM compiler surface", () => {
   assert.equal(JSON.parse(compiler.explain("flex")).status, "Valid");
   assert.equal(JSON.parse(compiler.validate("flex")).valid, true);
   assert.equal(JSON.parse(compiler.capabilities()).version, 1);
+  assert.equal(compiler.mergeClasses("px-2 p-4"), "p-4");
   assert.equal(compiler.removeSource("src/app.html"), true);
   const result = compiler.build();
   assert.equal(result.css, ".flex{display:flex;}");

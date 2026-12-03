@@ -1925,10 +1925,13 @@ dependencies = [
  "utilitycss-css-ir",
  "utilitycss-diagnostics",
  "utilitycss-extractor",
+ "utilitycss-merge",
  "utilitycss-scanner",
  "utilitycss-span",
  "utilitycss-stylesheet",
  "utilitycss-swc",
+ "utilitycss-theme",
+ "utilitycss-utilities",
 ]
 
 [[package]]
@@ -2040,10 +2043,13 @@ dependencies = [
  "utilitycss-css-ir",
  "utilitycss-diagnostics",
  "utilitycss-extractor",
+ "utilitycss-merge",
  "utilitycss-scanner",
  "utilitycss-span",
  "utilitycss-stylesheet",
  "utilitycss-swc",
+ "utilitycss-theme",
+ "utilitycss-utilities",
  "wasm-bindgen",
 ]
 

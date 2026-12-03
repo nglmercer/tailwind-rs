@@ -98,6 +98,24 @@ test("normalizes the native stylesheet transformation result", () => {
   }]);
 });
 
+test("forwards semantic class merging", () => {
+  class MergeNativeCompiler {
+    updateSource() {}
+    removeSource() {
+      return false;
+    }
+    build() {
+      return { css: "", diagnostics: [], stats: {} };
+    }
+    mergeClasses(classes) {
+      return classes === "px-2 p-4" ? "p-4" : classes;
+    }
+  }
+
+  const compiler = createCompiler({ native: MergeNativeCompiler });
+  assert.equal(compiler.mergeClasses("px-2 p-4"), "p-4");
+});
+
 test("dispose releases the native handle and blocks further use", () => {
   const calls = [];
   class FakeNativeCompiler {
@@ -141,6 +159,10 @@ test("dispose releases the native handle and blocks further use", () => {
       calls.push("capabilities");
       return {};
     }
+    mergeClasses() {
+      calls.push("mergeClasses");
+      return "";
+    }
     transformStylesheet() {
       calls.push("transformStylesheet");
       return { css: "", diagnostics: [] };
@@ -160,6 +182,7 @@ test("dispose releases the native handle and blocks further use", () => {
   assert.throws(() => compiler.explain("p-4"), /has been disposed/);
   assert.throws(() => compiler.validate("p-4"), /has been disposed/);
   assert.throws(() => compiler.capabilities(), /has been disposed/);
+  assert.throws(() => compiler.mergeClasses("p-2 p-4"), /has been disposed/);
   assert.throws(() => compiler.transformStylesheet("a.css", "b"), /has been disposed/);
   assert.deepEqual(calls, ["updateSource"]);
 });

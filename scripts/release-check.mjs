@@ -237,8 +237,13 @@ if (commandAvailable("bun", ["--version"])) {
   run("Bun example dependency install", "bun", ["install", "--cwd", exampleDir, "--frozen-lockfile"]);
   runJsTask("Bun example typecheck", "example-typecheck");
   runJsTask("Bun adapter tests", "test:bun");
-  run("Bun fullstack example verify", "bun", [join(exampleDir, "src", "verify.ts")], { cwd: exampleDir });
-  run("Bun fullstack production build", "bun", [join(exampleDir, "src", "production-build.ts")], { cwd: exampleDir });
+  if (npmReady) {
+    run("Bun fullstack example verify", "bun", [join(exampleDir, "src", "verify.ts")], { cwd: exampleDir });
+    run("Bun fullstack production build", "bun", [join(exampleDir, "src", "production-build.ts")], { cwd: exampleDir });
+  } else {
+    skip("Bun fullstack example verify", "clean npm install failed");
+    skip("Bun fullstack production build", "clean npm install failed");
+  }
 } else {
   skip("Bun adapter tests", "Bun is not installed");
   skip("Bun fullstack example verify", "Bun is not installed");

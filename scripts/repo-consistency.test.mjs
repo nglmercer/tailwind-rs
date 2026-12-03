@@ -32,3 +32,13 @@ test("adapter packages declare runtime engines matching the README", () => {
   assert.match(readme, /Node\.js\*\* 20\+/, "README declares the Node floor");
   assert.match(readme, /Bun\*\* 1\.4\+/, "README declares the Bun floor");
 });
+
+test("release check does not fail Bun example smoke when workspace install evidence is unavailable", () => {
+  const source = readFileSync(join(root, "scripts", "release-check.mjs"), "utf8");
+  assert.match(
+    source,
+    /if \(npmReady\) \{[\s\S]*Bun fullstack example verify[\s\S]*\} else \{[\s\S]*skip\("Bun fullstack example verify", "clean npm install failed"\)/,
+    "Bun example smoke checks must be skipped instead of failed when their workspace dependencies were never installed"
+  );
+});
+

@@ -1063,6 +1063,8 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "border-r",
     "border-b",
     "border-l",
+    "rounded-s",
+    "rounded-e",
     "rounded-t",
     "rounded-r",
     "rounded-b",

@@ -1136,6 +1136,10 @@ pub enum SpacingEdge {
     Bottom,
     /// The left side.
     Left,
+    /// The logical inline-start side.
+    Start,
+    /// The logical inline-end side.
+    End,
 }
 
 /// A dimension affected by a sizing utility.
@@ -1825,6 +1829,8 @@ fn spacing_edge_tag(edge: SpacingEdge) -> u8 {
         SpacingEdge::Right => 4,
         SpacingEdge::Bottom => 5,
         SpacingEdge::Left => 6,
+        SpacingEdge::Start => 7,
+        SpacingEdge::End => 8,
     }
 }
 
@@ -1954,16 +1960,20 @@ impl UtilityRegistry {
             .register("border", UtilityDefinition::Color { kind: ColorKind::Border, order: 42 });
         registry.register("rounded", UtilityDefinition::Radius { order: 50 });
         for (family, edge) in [
+            ("rounded-s", SpacingEdge::Start),
+            ("rounded-e", SpacingEdge::End),
             ("rounded-t", SpacingEdge::Top),
             ("rounded-r", SpacingEdge::Right),
             ("rounded-b", SpacingEdge::Bottom),
             ("rounded-l", SpacingEdge::Left),
         ] {
-            registry.register(family, UtilityDefinition::RadiusEdge { edge, order: 50 });
+            registry.register(family, UtilityDefinition::RadiusEdge { edge, order: 51 });
         }
         for (family, edge) in [
             ("border-x", SpacingEdge::X),
             ("border-y", SpacingEdge::Y),
+            ("border-s", SpacingEdge::Start),
+            ("border-e", SpacingEdge::End),
             ("border-t", SpacingEdge::Top),
             ("border-r", SpacingEdge::Right),
             ("border-b", SpacingEdge::Bottom),
@@ -2337,7 +2347,7 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 "Sets border width".to_owned(),
             ),
             UtilityDefinition::RadiusEdge { edge, .. } => (
-                ValueSchema::new(ValueNamespace::Radius, true, ArbitraryPolicy::Allowed),
+                ValueSchema::new(ValueNamespace::Radius, false, ArbitraryPolicy::Allowed),
                 NegativePolicy::Unsupported,
                 ArbitraryPolicy::Allowed,
                 radius_properties(*edge),
@@ -2572,6 +2582,8 @@ fn spacing_properties(margin: bool, edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::Right => vec![CssProperty::new(format!("{property}-right"))],
         SpacingEdge::Bottom => vec![CssProperty::new(format!("{property}-bottom"))],
         SpacingEdge::Left => vec![CssProperty::new(format!("{property}-left"))],
+        SpacingEdge::Start => vec![CssProperty::new(format!("{property}-inline-start"))],
+        SpacingEdge::End => vec![CssProperty::new(format!("{property}-inline-end"))],
     }
 }
 
@@ -2580,7 +2592,12 @@ fn gap_properties(edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::All => "gap",
         SpacingEdge::X => "column-gap",
         SpacingEdge::Y => "row-gap",
-        SpacingEdge::Top | SpacingEdge::Right | SpacingEdge::Bottom | SpacingEdge::Left => "gap",
+        SpacingEdge::Top
+        | SpacingEdge::Right
+        | SpacingEdge::Bottom
+        | SpacingEdge::Left
+        | SpacingEdge::Start
+        | SpacingEdge::End => "gap",
     })]
 }
 
@@ -2593,6 +2610,8 @@ fn border_properties(edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::Right => &["right"],
         SpacingEdge::Bottom => &["bottom"],
         SpacingEdge::Left => &["left"],
+        SpacingEdge::Start => &["inline-start"],
+        SpacingEdge::End => &["inline-end"],
     };
     let mut properties = Vec::new();
     for component in ["width", "color", "style"] {
@@ -2633,6 +2652,16 @@ fn radius_properties(edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::Left => vec![
             CssProperty::new("border-top-left-radius"),
             CssProperty::new("border-bottom-left-radius"),
+        ],
+        SpacingEdge::Start => vec![
+            CssProperty::new("border-start-start-radius"),
+            CssProperty::new("border-end-start-radius"),
+            CssProperty::new("border-radius"),
+        ],
+        SpacingEdge::End => vec![
+            CssProperty::new("border-start-end-radius"),
+            CssProperty::new("border-end-end-radius"),
+            CssProperty::new("border-radius"),
         ],
     }
 }
@@ -3340,10 +3369,22 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
-            let value = radius_value(value, theme, family)?;
-            resolved_value = Some(ResolvedValue::Length(value.clone()));
-            radius_declarations(*edge, value, important)
+            let legacy_value = if matches!(edge, SpacingEdge::Start | SpacingEdge::End) {
+                legacy_logical_radius_key(family, utility.value())
+                    .and_then(|key| theme.radius(&key))
+            } else {
+                None
+            };
+            if let Some(value) = legacy_value {
+                resolved_order = 50;
+                let value = validated_theme_value(value, family)?;
+                resolved_value = Some(ResolvedValue::Length(value.clone()));
+                vec![CssDeclaration::new("border-radius", value).with_important(important)]
+            } else {
+                let value = directional_radius_value(utility.value(), theme, family, value_text)?;
+                resolved_value = Some(ResolvedValue::Length(value.clone()));
+                radius_declarations(*edge, value, important)
+            }
         }
         UtilityDefinition::Space { edge, .. } => {
             if utility.modifier().is_some() {
@@ -4737,6 +4778,36 @@ fn color_value(
     }
 }
 
+fn legacy_logical_radius_key(family: &str, value: Option<ValueAst<'_>>) -> Option<String> {
+    let side = family.strip_prefix("rounded-")?;
+    if !matches!(side, "s" | "e") {
+        return None;
+    }
+    match value {
+        None => Some(side.to_owned()),
+        Some(ValueAst::Named(value)) => Some(format!("{side}-{value}")),
+        Some(_) => None,
+    }
+}
+
+fn directional_radius_value(
+    value: Option<ValueAst<'_>>,
+    theme: &Theme,
+    family: &str,
+    value_text: Option<&str>,
+) -> Result<String, UtilityError> {
+    match value {
+        Some(value) => radius_value(value, theme, family),
+        None => theme
+            .radius("DEFAULT")
+            .map(|value| validated_theme_value(value, family))
+            .transpose()?
+            .ok_or_else(|| {
+                UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, value_text)
+            }),
+    }
+}
+
 fn radius_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
     match value {
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
@@ -5377,6 +5448,11 @@ fn spacing_declarations(
         SpacingEdge::Left => {
             declarations.push(CssDeclaration::new(format!("{property}-left"), value.clone()))
         }
+        SpacingEdge::Start => declarations
+            .push(CssDeclaration::new(format!("{property}-inline-start"), value.clone())),
+        SpacingEdge::End => {
+            declarations.push(CssDeclaration::new(format!("{property}-inline-end"), value.clone()))
+        }
     }
     declarations.into_iter().map(|declaration| declaration.with_important(important)).collect()
 }
@@ -5386,7 +5462,12 @@ fn gap_declarations(edge: SpacingEdge, value: String, important: bool) -> Vec<Cs
         SpacingEdge::All => "gap",
         SpacingEdge::X => "column-gap",
         SpacingEdge::Y => "row-gap",
-        SpacingEdge::Top | SpacingEdge::Right | SpacingEdge::Bottom | SpacingEdge::Left => "gap",
+        SpacingEdge::Top
+        | SpacingEdge::Right
+        | SpacingEdge::Bottom
+        | SpacingEdge::Left
+        | SpacingEdge::Start
+        | SpacingEdge::End => "gap",
     };
     vec![CssDeclaration::new(property, value).with_important(important)]
 }
@@ -5455,6 +5536,8 @@ fn border_side_declarations(
         SpacingEdge::Right => &["right"],
         SpacingEdge::Bottom => &["bottom"],
         SpacingEdge::Left => &["left"],
+        SpacingEdge::Start => &["inline-start"],
+        SpacingEdge::End => &["inline-end"],
     };
     sides
         .iter()
@@ -5488,6 +5571,8 @@ fn radius_declarations(edge: SpacingEdge, value: String, important: bool) -> Vec
         SpacingEdge::Right => vec!["border-top-right-radius", "border-bottom-right-radius"],
         SpacingEdge::Bottom => vec!["border-bottom-left-radius", "border-bottom-right-radius"],
         SpacingEdge::Left => vec!["border-top-left-radius", "border-bottom-left-radius"],
+        SpacingEdge::Start => vec!["border-start-start-radius", "border-end-start-radius"],
+        SpacingEdge::End => vec!["border-start-end-radius", "border-end-end-radius"],
     };
     properties
         .into_iter()
@@ -5643,6 +5728,66 @@ mod tests {
                 .expect("typed custom property color resolves");
         assert_eq!(typed_color.declarations()[0].property(), "border-top-color");
         assert_eq!(typed_color.declarations()[0].value(), "var(--edge)");
+
+        let logical =
+            resolve(&parse("border-s-dashed").expect("valid candidate"), &theme, &registry)
+                .expect("logical inline-start style resolves");
+        assert_eq!(logical.declarations()[0].property(), "border-inline-start-style");
+        let logical_color =
+            resolve(&parse("border-e-red-500").expect("valid candidate"), &theme, &registry)
+                .expect("logical inline-end color resolves");
+        assert_eq!(logical_color.declarations()[0].property(), "border-inline-end-color");
+    }
+
+    #[test]
+    fn resolves_logical_and_default_directional_radius() {
+        let registry = UtilityRegistry::new();
+        let theme = Theme::default();
+
+        let start = resolve(&parse("rounded-s-lg").expect("valid candidate"), &theme, &registry)
+            .expect("logical radius resolves");
+        assert_eq!(start.declarations()[0].property(), "border-start-start-radius");
+        assert_eq!(start.declarations()[1].property(), "border-end-start-radius");
+        let end = resolve(&parse("rounded-e-sm").expect("valid candidate"), &theme, &registry)
+            .expect("logical end radius resolves");
+        assert_eq!(end.declarations()[0].property(), "border-start-end-radius");
+        assert_eq!(end.declarations()[1].property(), "border-end-end-radius");
+        let default = resolve(&parse("rounded-t").expect("valid candidate"), &theme, &registry)
+            .expect("bare directional radius uses the default radius");
+        assert_eq!(
+            default.declarations()[0].value(),
+            theme.radius("DEFAULT").expect("default radius")
+        );
+        assert_eq!(start.order(), 51);
+        assert!(
+            !registry
+                .descriptor("rounded-s")
+                .expect("logical radius descriptor exists")
+                .value_schema
+                .required
+        );
+    }
+
+    #[test]
+    fn exact_legacy_logical_radius_theme_tokens_keep_all_corner_semantics() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder().radius("s", "7px").radius("e-lg", "9px").build();
+
+        let bare = resolve(&parse("rounded-s").expect("valid candidate"), &theme, &registry)
+            .expect("legacy bare token resolves");
+        assert_eq!(bare.declarations()[0].property(), "border-radius");
+        assert_eq!(bare.declarations()[0].value(), "7px");
+        let nested = resolve(&parse("rounded-e-lg").expect("valid candidate"), &theme, &registry)
+            .expect("legacy compound token resolves");
+        assert_eq!(nested.declarations()[0].property(), "border-radius");
+        assert_eq!(nested.declarations()[0].value(), "9px");
+        assert_eq!(nested.order(), 50);
+        assert!(registry
+            .descriptor("rounded-e")
+            .expect("logical radius descriptor exists")
+            .emitted_properties
+            .iter()
+            .any(|property| property.0 == "border-radius"));
     }
 
     #[test]

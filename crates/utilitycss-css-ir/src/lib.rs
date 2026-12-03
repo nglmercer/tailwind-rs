@@ -144,12 +144,22 @@ impl BrowserSupportReport {
     }
 }
 
+/// Per-unit container-query width ordering slots.
+///
+/// Index 0 stores lower-bound constraints and index 1 stores inverted upper-bound constraints.
+/// Keeping unit families separate avoids letting an unrelated constraint mask same-unit ordering.
+pub type ContainerWidthOrder = [[u32; 16]; 2];
+
+/// Zero value for candidates without container-width constraints.
+pub const CONTAINER_WIDTH_ORDER_ZERO: ContainerWidthOrder = [[0; 16]; 2];
+
 /// A stable ordering key assigned before CSS serialization.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct OrderKey {
     layer: u16,
     variant: u16,
     width_order: u64,
+    container_width_order: ContainerWidthOrder,
     utility: u16,
     modifier: u16,
     tie_breaker: u64,
@@ -159,7 +169,15 @@ impl OrderKey {
     /// Creates an ordering key from explicit semantic ordering components.
     #[must_use]
     pub const fn new(layer: u16, variant: u16, utility: u16, tie_breaker: u64) -> Self {
-        Self { layer, variant, width_order: 0, utility, modifier: 0, tie_breaker }
+        Self {
+            layer,
+            variant,
+            width_order: 0,
+            container_width_order: CONTAINER_WIDTH_ORDER_ZERO,
+            utility,
+            modifier: 0,
+            tie_breaker,
+        }
     }
 
     /// Returns the layer ordering component.
@@ -184,6 +202,16 @@ impl OrderKey {
     #[must_use]
     pub const fn with_width_order(mut self, width_order: u64) -> Self {
         self.width_order = width_order;
+        self
+    }
+
+    /// Returns a copy with an explicit container-width ordering component.
+    #[must_use]
+    pub const fn with_container_width_order(
+        mut self,
+        container_width_order: ContainerWidthOrder,
+    ) -> Self {
+        self.container_width_order = container_width_order;
         self
     }
 
@@ -219,6 +247,7 @@ impl OrderKey {
             layer: self.layer,
             variant_order: self.variant as u32,
             width_order: self.width_order,
+            container_width_order: self.container_width_order,
             utility_order: self.utility as u32,
             modifier_order: self.modifier,
             candidate_tiebreaker: self.tie_breaker,
@@ -235,6 +264,8 @@ pub struct RuleOrderKey {
     pub variant_order: u32,
     /// Responsive-width interval order.
     pub width_order: u64,
+    /// Container-query width constraint order.
+    pub container_width_order: ContainerWidthOrder,
     /// Utility order.
     pub utility_order: u32,
     /// Modifier order.
@@ -257,6 +288,7 @@ impl RuleOrderKey {
             layer,
             variant_order,
             width_order: 0,
+            container_width_order: CONTAINER_WIDTH_ORDER_ZERO,
             utility_order,
             modifier_order,
             candidate_tiebreaker,
@@ -270,6 +302,16 @@ impl RuleOrderKey {
         self
     }
 
+    /// Returns a copy with an explicit container-width ordering component.
+    #[must_use]
+    pub const fn with_container_width_order(
+        mut self,
+        container_width_order: ContainerWidthOrder,
+    ) -> Self {
+        self.container_width_order = container_width_order;
+        self
+    }
+
     /// Converts this key to the compact CSS IR key when all ranks fit in `u16`.
     #[must_use]
     pub const fn compact(self) -> Option<OrderKey> {
@@ -280,6 +322,7 @@ impl RuleOrderKey {
             layer: self.layer,
             variant: self.variant_order as u16,
             width_order: self.width_order,
+            container_width_order: self.container_width_order,
             utility: self.utility_order as u16,
             modifier: self.modifier_order,
             tie_breaker: self.candidate_tiebreaker,

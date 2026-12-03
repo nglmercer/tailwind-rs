@@ -20,7 +20,10 @@ use utilitycss_span::{SourceId, Span};
 use utilitycss_syntax::{parse, CandidateAstOwned, GRAMMAR_VERSION};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::{resolve, UtilityErrorKind, UtilityRegistry};
-use utilitycss_variants::{apply, validate_selector, width_variant_ordering, VariantRegistry};
+use utilitycss_variants::{
+    apply, container_width_constraint_ordering, validate_selector, width_variant_ordering,
+    VariantRegistry,
+};
 
 pub use utilitycss_css_ir::{BrowserSupportReport, BrowserTarget, CssFeature};
 
@@ -956,6 +959,8 @@ impl Compiler {
         let utility_order = utility.order();
         let width_order =
             width_variant_ordering(&candidate, self.config.theme(), self.config.variants());
+        let container_width_order =
+            container_width_constraint_ordering(&candidate, self.config.theme());
         let tie_breaker = stable_hash(raw.as_bytes());
         let Some(rule) = utility.into_rule(tie_breaker).with_selector(selector.to_owned()) else {
             return Err(apply_diagnostic(
@@ -980,7 +985,8 @@ impl Compiler {
         let variant_order = self.config.variants().order(&candidate, self.config.theme());
         Ok(rule.with_order(
             OrderKey::new(0, variant_order, utility_order, tie_breaker)
-                .with_width_order(width_order),
+                .with_width_order(width_order)
+                .with_container_width_order(container_width_order),
         ))
     }
 
@@ -1126,6 +1132,7 @@ impl Compiler {
         }
         let utility_order = utility.order();
         let width_order = width_variant_ordering(&parsed, config.theme(), config.variants());
+        let container_width_order = container_width_constraint_ordering(&parsed, config.theme());
         let tie_breaker = stable_hash(request.candidate.as_bytes());
         let rule = utility.into_rule(tie_breaker);
         let rule = match apply(&parsed, rule, config.theme(), config.variants()) {
@@ -1155,7 +1162,8 @@ impl Compiler {
         let variant_order = config.variants().order(&parsed, config.theme());
         let ordered_rule = rule.with_order(
             OrderKey::new(0, variant_order, utility_order, tie_breaker)
-                .with_width_order(width_order),
+                .with_width_order(width_order)
+                .with_container_width_order(container_width_order),
         );
         let browser_report = ordered_rule.browser_support(config.browser_target());
         let diagnostics = browser_diagnostics(&browser_report);
@@ -1840,6 +1848,7 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
     };
     let utility_order = utility.order();
     let width_order = width_variant_ordering(&candidate, config.theme(), config.variants());
+    let container_width_order = container_width_constraint_ordering(&candidate, config.theme());
     let tie_breaker = stable_hash(raw.as_bytes());
     let rule = utility.into_rule(tie_breaker);
     let rule = match apply(&candidate, rule, config.theme(), config.variants()) {
@@ -1853,7 +1862,9 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
     };
     let variant_order = config.variants().order(&candidate, config.theme());
     let rule = rule.with_order(
-        OrderKey::new(0, variant_order, utility_order, tie_breaker).with_width_order(width_order),
+        OrderKey::new(0, variant_order, utility_order, tie_breaker)
+            .with_width_order(width_order)
+            .with_container_width_order(container_width_order),
     );
     let browser_report = rule.browser_support(config.browser_target());
     CandidateCacheEntry { rule: Some(rule), diagnostics: browser_diagnostics(&browser_report) }
@@ -2256,6 +2267,24 @@ mod tests {
     }
 
     #[test]
+    fn container_variants_emit_container_queries_in_width_order() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="container-type-inline-size cq-lg:p-6 cq-md:p-2 cq-max-lg:m-2 cq-max-md:m-6"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("container-type:inline-size"));
+        assert!(css.contains("@container (min-width: 768px)"));
+        assert!(css.find(r".cq-md\:p-2").unwrap() < css.find(r".cq-lg\:p-6").unwrap());
+        assert!(css.find(r".cq-max-lg\:m-2").unwrap() < css.find(r".cq-max-md\:m-6").unwrap());
+    }
+
+    #[test]
     fn width_variants_cascade_from_outer_to_inner_widths() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
@@ -2282,6 +2311,93 @@ mod tests {
             css.find(".motion-reduce\\:transition-all").unwrap()
                 < css.find(".motion-reduce\\:min-md\\:transition-none").unwrap()
         );
+    }
+
+    #[test]
+    fn container_constraints_are_ordered_independently_from_viewport_widths() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="md:p-6 cq-sm:md:p-2 p-6 cq-[40vw]:m-2 cq-[500px]:p-2 cq-[600px]:p-6 cq-lg:cq-[500px]:m-4"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.find(r".md\:p-6").unwrap() < css.find(r".cq-sm\:md\:p-2").unwrap());
+        assert!(css.find(r".p-6").unwrap() < css.find(r".cq-\[40vw\]\:m-2").unwrap());
+        assert!(
+            css.find(r".cq-\[500px\]\:p-2").unwrap() < css.find(r".cq-\[600px\]\:p-6").unwrap()
+        );
+        assert!(
+            css.find(r".cq-\[600px\]\:p-6").unwrap()
+                < css.find(r".cq-lg\:cq-\[500px\]\:m-4").unwrap()
+        );
+    }
+
+    #[test]
+    fn arbitrary_container_lengths_are_not_theme_keys() {
+        let theme = utilitycss_theme::Theme::builder()
+            .breakpoint("wide", "40rem")
+            .breakpoint("480px", "800px")
+            .build();
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_theme(theme)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="cq-wide:cq-[500px]:p-2 cq-wide:cq-[600px]:p-6 cq-[480px]:m-2 cq-[600px]:m-6"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(r".cq-wide\:cq-\[500px\]\:p-2").unwrap()
+                < css.find(r".cq-wide\:cq-\[600px\]\:p-6").unwrap()
+        );
+        assert!(
+            css.find(r".cq-\[480px\]\:m-2").unwrap() < css.find(r".cq-\[600px\]\:m-6").unwrap()
+        );
+    }
+
+    #[test]
+    fn exact_theme_breakpoints_take_precedence_over_relational_prefixes() {
+        let theme = utilitycss_theme::Theme::builder().breakpoint("in-tablet", "700px").build();
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_theme(theme)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="in-tablet:p-2"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("@media (min-width: 700px)"));
+    }
+
+    #[test]
+    fn compact_container_variants_take_precedence_over_theme_names() {
+        let theme = utilitycss_theme::Theme::builder().breakpoint("cq-sm", "100px").build();
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_theme(theme)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="cq-sm:w-2"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("@container (min-width: 640px)"));
+        assert!(!css.contains("@media (min-width: 100px)"));
     }
 
     #[test]

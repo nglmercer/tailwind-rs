@@ -6,7 +6,7 @@
 use std::{cmp::Ordering, collections::BTreeMap, error::Error, fmt};
 
 use serde::Serialize;
-use utilitycss_css_ir::CssRule;
+use utilitycss_css_ir::{ContainerWidthOrder, CssRule, CONTAINER_WIDTH_ORDER_ZERO};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{SourceId, Span};
 use utilitycss_syntax::{decode_arbitrary, CandidateAst, ValueAst, VariantAst, VariantKind};
@@ -419,7 +419,9 @@ impl VariantRegistry {
             .map(|variant| match variant.kind() {
                 VariantKind::Named { name, value } => self.get(name).map_or_else(
                     || {
-                        if theme.breakpoint(name).is_some() {
+                        if let Some(order) = container_variant_order(name, value, theme) {
+                            order
+                        } else if theme.breakpoint(name).is_some() {
                             breakpoint_order(name, theme)
                         } else if let Some(order) = width_variant_order(name, value, theme) {
                             order
@@ -430,6 +432,8 @@ impl VariantRegistry {
                             || name.starts_with("in-")
                             || name.starts_with("min-")
                             || name.starts_with("max-")
+                            || name.starts_with("cq-")
+                            || matches!(name, "cq" | "cq-max")
                         {
                             500
                         } else {
@@ -647,11 +651,20 @@ fn apply_one(
                 if matches!(name, "min" | "max") {
                     return apply_width_variant(name, value, rule, theme);
                 }
+                if matches!(name, "cq" | "cq-max") {
+                    return apply_container_width_variant(name, value, rule, theme);
+                }
                 return Err(VariantError::new(
                     VariantErrorKind::InvalidValue,
                     name,
                     Some(value.content()),
                 ));
+            }
+            if let Some(breakpoint) = name.strip_prefix("cq-max-") {
+                return apply_named_container_width_variant("cq-max", breakpoint, rule, theme);
+            }
+            if let Some(breakpoint) = name.strip_prefix("cq-") {
+                return apply_named_container_width_variant("cq", breakpoint, rule, theme);
             }
             if let Some(breakpoint) = theme.breakpoint(name) {
                 let breakpoint = safe_selector(breakpoint, name)?;
@@ -843,6 +856,55 @@ fn apply_width_variant(
         }
     };
     apply_width_fragment(name, &width, rule)
+}
+
+fn apply_container_width_variant(
+    name: &str,
+    value: ValueAst<'_>,
+    rule: CssRule,
+    theme: &Theme,
+) -> Result<CssRule, VariantError> {
+    if let Some(hint) = value.type_hint() {
+        if hint != "length" {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(hint)));
+        }
+    }
+    let width = match value {
+        ValueAst::Named(key) => resolve_width_value(name, key, theme)?,
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            decode_arbitrary(content).map_err(|_| {
+                VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
+            })?
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
+        }
+    };
+    apply_container_width_fragment(name, &width, rule)
+}
+
+fn apply_named_container_width_variant(
+    name: &str,
+    key: &str,
+    rule: CssRule,
+    theme: &Theme,
+) -> Result<CssRule, VariantError> {
+    let width = resolve_width_value(name, key, theme)?;
+    apply_container_width_fragment(name, &width, rule)
+}
+
+fn apply_container_width_fragment(
+    name: &str,
+    width: &str,
+    rule: CssRule,
+) -> Result<CssRule, VariantError> {
+    let width = safe_selector(width, name)?;
+    if width.is_empty() {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(width)));
+    }
+    let prelude =
+        if name == "cq" { format!("(min-width: {width})") } else { format!("(width < {width})") };
+    Ok(CssRule::at_rule(rule.order(), "container", prelude, vec![rule]))
 }
 
 fn apply_named_width_variant(
@@ -1265,6 +1327,9 @@ fn width_variant<'a>(
         };
         return Some(WidthVariant { is_max: name == "max", named_key, width });
     }
+    if name.starts_with("cq-") {
+        return None;
+    }
     if let Some(width) = theme.breakpoint(name).and_then(breakpoint_width_px) {
         return Some(WidthVariant { is_max: false, named_key: Some(name), width });
     }
@@ -1291,6 +1356,27 @@ fn rank_width_variant(width_variant: WidthVariant<'_>, theme: &Theme) -> u16 {
     responsive_width_order(width_variant.width, width_variant.is_max, theme)
 }
 
+fn container_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
+    let (is_max, key) = if let Some(value) = value {
+        if !matches!(name, "cq" | "cq-max") {
+            return None;
+        }
+        match value {
+            ValueAst::Named(key) => (name == "cq-max", key),
+            ValueAst::Arbitrary { .. } | ValueAst::TypedArbitrary { .. } => return Some(500),
+            ValueAst::Fraction { .. } => return None,
+        }
+    } else if let Some(key) = name.strip_prefix("cq-max-") {
+        (true, key)
+    } else {
+        let key = name.strip_prefix("cq-")?;
+        (false, key)
+    };
+    let rank =
+        if is_max { inverse_breakpoint_rank(key, theme) } else { breakpoint_rank(key, theme) };
+    rank.or(Some(500))
+}
+
 fn width_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
     width_variant(name, value, theme).map(|width_variant| rank_width_variant(width_variant, theme))
 }
@@ -1302,6 +1388,92 @@ fn ordered_float_bits(value: f32) -> u32 {
     } else {
         !bits
     }
+}
+
+/// Returns the conservative container-width interval ordering component for a candidate.
+///
+/// Lengths keep their unit dimension instead of being reduced to pixels: equal units order by
+/// magnitude, while different units remain in separate slots because their used values can depend
+/// on the queried container. Shared constraints in one unit therefore cannot mask ordering in
+/// another unit. Unparseable lengths still receive a nonzero key so unconstrained base rules sort
+/// first.
+#[must_use]
+pub fn container_width_constraint_ordering(
+    candidate: &CandidateAst<'_>,
+    theme: &Theme,
+) -> ContainerWidthOrder {
+    let mut ordering = CONTAINER_WIDTH_ORDER_ZERO;
+    for variant in candidate.variants() {
+        let VariantKind::Named { name, value } = variant.kind() else {
+            continue;
+        };
+        let Some((is_max, unit, magnitude)) = container_width_key(name, value, theme) else {
+            continue;
+        };
+        if is_max {
+            let inverted = ((1_u32 << 28) - 1).saturating_sub(magnitude);
+            ordering[1][unit] = ordering[1][unit].max(inverted);
+        } else {
+            ordering[0][unit] = ordering[0][unit].max(magnitude);
+        }
+    }
+    ordering
+}
+
+fn container_width_key(
+    name: &str,
+    value: Option<ValueAst<'_>>,
+    theme: &Theme,
+) -> Option<(bool, usize, u32)> {
+    let (is_max, width, theme_key) = if let Some(value) = value {
+        if !matches!(name, "cq" | "cq-max") {
+            return None;
+        }
+        let width = match value {
+            ValueAst::Named(_) | ValueAst::Fraction { .. } => return None,
+            ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+                decode_arbitrary(content).ok()?
+            }
+        };
+        (name == "cq-max", width, false)
+    } else if let Some(key) = name.strip_prefix("cq-max-") {
+        (true, key.to_owned(), true)
+    } else {
+        let key = name.strip_prefix("cq-")?;
+        (false, key.to_owned(), true)
+    };
+    let width = if theme_key { theme.breakpoint(&width).unwrap_or(&width) } else { &width };
+    let (unit, magnitude) = container_length_key(width);
+    Some((is_max, unit, magnitude))
+}
+
+fn container_length_key(value: &str) -> (usize, u32) {
+    let trimmed = value.trim();
+    let split = trimmed
+        .char_indices()
+        .find(|(_, character)| !character.is_ascii_digit() && !matches!(character, '.' | '+' | '-'))
+        .map_or(trimmed.len(), |(index, _)| index);
+    let (number, unit) = trimmed.split_at(split);
+    let magnitude = number.parse::<f32>().ok().filter(|value| value.is_finite());
+    let unit_rank = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "px" => 0,
+        "rem" => 1,
+        "em" => 2,
+        "vw" | "svw" | "lvw" | "dvw" => 3,
+        "vh" | "svh" | "lvh" | "dvh" => 4,
+        "cqw" => 5,
+        "cqh" => 6,
+        "cqi" => 7,
+        "cqb" => 8,
+        "cqmin" => 9,
+        "cqmax" => 10,
+        "%" => 11,
+        _ => 15,
+    };
+    let Some(magnitude) = magnitude else {
+        return (15, 1);
+    };
+    (unit_rank, ordered_float_bits(magnitude) >> 4)
 }
 
 /// Returns the responsive-width interval ordering component for a candidate.
@@ -1395,6 +1567,22 @@ mod tests {
         let data_rule = apply(&data, base_rule(), &Theme::default(), &VariantRegistry::new())
             .expect("attribute selector is safe");
         assert_eq!(data_rule.selector(), Some(".hover\\:bg-red-500[data-state=open]"));
+    }
+
+    #[test]
+    fn applies_container_width_variants() {
+        for (candidate, expected) in [
+            ("cq-md:p-4", "@container (min-width: 768px){.hover\\:bg-red-500{color:red;}}"),
+            ("cq-max-md:p-4", "@container (width < 768px){.hover\\:bg-red-500{color:red;}}"),
+            ("cq-[30rem]:p-4", "@container (min-width: 30rem){.hover\\:bg-red-500{color:red;}}"),
+        ] {
+            let parsed = parse(candidate).expect("container variant is valid");
+            let rule = apply(&parsed, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("container variant resolves");
+            let mut document = utilitycss_css_ir::CssDocument::new();
+            document.push(rule);
+            assert_eq!(document.to_css(CssSerializationMode::Minified), expected);
+        }
     }
 
     #[test]
@@ -1599,6 +1787,13 @@ mod tests {
             width_variant_ordering(&parsed, &prefixed_theme, &VariantRegistry::new())
         };
         assert!(prefixed_key("sm:p-4") < prefixed_key("max-sm:p-4"));
+    }
+
+    #[test]
+    fn exact_cq_theme_breakpoint_contributes_to_width_ordering() {
+        let theme = Theme::builder().breakpoint("cq", "100px").build();
+        let candidate = parse("cq:p-2").expect("candidate is valid");
+        assert_ne!(width_variant_ordering(&candidate, &theme, &VariantRegistry::new()), 0);
     }
 
     #[test]

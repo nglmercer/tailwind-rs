@@ -20,7 +20,7 @@ use utilitycss_span::{SourceId, Span};
 use utilitycss_syntax::{parse, CandidateAstOwned, GRAMMAR_VERSION};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::{resolve, UtilityErrorKind, UtilityRegistry};
-use utilitycss_variants::{apply, validate_selector, VariantRegistry};
+use utilitycss_variants::{apply, validate_selector, width_variant_ordering, VariantRegistry};
 
 pub use utilitycss_css_ir::{BrowserSupportReport, BrowserTarget, CssFeature};
 
@@ -919,6 +919,8 @@ impl Compiler {
             })?;
 
         let utility_order = utility.order();
+        let width_order =
+            width_variant_ordering(&candidate, self.config.theme(), self.config.variants());
         let tie_breaker = stable_hash(raw.as_bytes());
         let Some(rule) = utility.into_rule(tie_breaker).with_selector(selector.to_owned()) else {
             return Err(apply_diagnostic(
@@ -941,7 +943,10 @@ impl Compiler {
             },
         )?;
         let variant_order = self.config.variants().order(&candidate, self.config.theme());
-        Ok(rule.with_order(OrderKey::new(0, variant_order, utility_order, tie_breaker)))
+        Ok(rule.with_order(
+            OrderKey::new(0, variant_order, utility_order, tie_breaker)
+                .with_width_order(width_order),
+        ))
     }
 
     /// Compiles all candidates in one explicit composition batch.
@@ -1069,6 +1074,7 @@ impl Compiler {
             provenance.push(value_provenance(&parsed, value, config));
         }
         let utility_order = utility.order();
+        let width_order = width_variant_ordering(&parsed, config.theme(), config.variants());
         let tie_breaker = stable_hash(request.candidate.as_bytes());
         let rule = utility.into_rule(tie_breaker);
         let rule = match apply(&parsed, rule, config.theme(), config.variants()) {
@@ -1096,8 +1102,10 @@ impl Compiler {
             }
         };
         let variant_order = config.variants().order(&parsed, config.theme());
-        let ordered_rule =
-            rule.with_order(OrderKey::new(0, variant_order, utility_order, tie_breaker));
+        let ordered_rule = rule.with_order(
+            OrderKey::new(0, variant_order, utility_order, tie_breaker)
+                .with_width_order(width_order),
+        );
         let browser_report = ordered_rule.browser_support(config.browser_target());
         let diagnostics = browser_diagnostics(&browser_report);
         let status = if browser_report.is_supported() {
@@ -1619,6 +1627,7 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
         }
     };
     let utility_order = utility.order();
+    let width_order = width_variant_ordering(&candidate, config.theme(), config.variants());
     let tie_breaker = stable_hash(raw.as_bytes());
     let rule = utility.into_rule(tie_breaker);
     let rule = match apply(&candidate, rule, config.theme(), config.variants()) {
@@ -1631,7 +1640,9 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
         }
     };
     let variant_order = config.variants().order(&candidate, config.theme());
-    let rule = rule.with_order(OrderKey::new(0, variant_order, utility_order, tie_breaker));
+    let rule = rule.with_order(
+        OrderKey::new(0, variant_order, utility_order, tie_breaker).with_width_order(width_order),
+    );
     let browser_report = rule.browser_support(config.browser_target());
     CandidateCacheEntry { rule: Some(rule), diagnostics: browser_diagnostics(&browser_report) }
 }
@@ -2030,6 +2041,59 @@ mod tests {
         assert!(output.css().contains("@media (min-width: 768px){"));
         assert_eq!(output.css().matches(".p-4{").count(), 1);
         assert!(output.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn width_variants_cascade_from_outer_to_inner_widths() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="min-lg:p-6 min-md:p-2 max-lg:m-2 max-md:m-6 min-[45.1rem]:w-2 min-[45rem]:w-1 max-[45rem]:h-2 max-[45.1rem]:h-1 motion-reduce:transition-all motion-reduce:min-md:transition-none"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.find(".min-md\\:p-2").unwrap() < css.find(".min-lg\\:p-6").unwrap());
+        assert!(css.find(".max-lg\\:m-2").unwrap() < css.find(".max-md\\:m-6").unwrap());
+        assert!(
+            css.find(".min-\\[45rem\\]\\:w-1").unwrap()
+                < css.find(".min-\\[45\\.1rem\\]\\:w-2").unwrap()
+        );
+        assert!(
+            css.find(".max-\\[45\\.1rem\\]\\:h-1").unwrap()
+                < css.find(".max-\\[45rem\\]\\:h-2").unwrap()
+        );
+        assert!(
+            css.find(".motion-reduce\\:transition-all").unwrap()
+                < css.find(".motion-reduce\\:min-md\\:transition-none").unwrap()
+        );
+    }
+
+    #[test]
+    fn compound_and_calc_widths_cascade_by_effective_interval() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="md:max-lg:grid md:flex min-[calc(49rem)]:p-6 min-md:p-2 min-[769px]:size-4 min-[calc(770px)]:w-8"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.find(".md\\:flex").unwrap() < css.find(".md\\:max-lg\\:grid").unwrap());
+        assert!(
+            css.find(".min-md\\:p-2").unwrap()
+                < css.find(".min-\\[calc\\(49rem\\)\\]\\:p-6").unwrap()
+        );
+        assert!(
+            css.find(".min-\\[769px\\]\\:size-4").unwrap()
+                < css.find(".min-\\[calc\\(770px\\)\\]\\:w-8").unwrap()
+        );
     }
 
     #[test]

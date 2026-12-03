@@ -262,6 +262,10 @@ impl VariantRegistry {
             ("placeholder", "::placeholder", 151),
             ("file", "::file-selector-button", 152),
             ("backdrop", "::backdrop", 153),
+            ("enabled", ":enabled", 158),
+            ("user-valid", ":user-valid", 159),
+            ("user-invalid", ":user-invalid", 160),
+            ("details-content", "::details-content", 161),
         ] {
             registry.register(name, VariantDefinition::pseudo(suffix, order));
         }
@@ -299,15 +303,18 @@ impl VariantRegistry {
             ("contrast-more", "media", "(prefers-contrast: more)", 315),
             ("contrast-less", "media", "(prefers-contrast: less)", 316),
             ("forced-colors", "media", "(forced-colors: active)", 317),
+            ("noscript", "media", "(scripting: none)", 318),
         ] {
             registry.register(name, VariantDefinition::media(at_name, prelude, order));
         }
         registry.register("rtl", VariantDefinition::selector("[dir=\"rtl\"] &", 320));
         registry.register("ltr", VariantDefinition::selector("[dir=\"ltr\"] &", 321));
+        registry.register("inert", VariantDefinition::selector("&:is([inert], [inert] *)", 322));
         registry.register(
             "supports-grid",
             VariantDefinition::at_rule("supports", "(display: grid)", 330),
         );
+        registry.register("starting", VariantDefinition::at_rule("starting-style", "", 331));
         registry
     }
 
@@ -410,9 +417,27 @@ impl VariantRegistry {
             .variants()
             .iter()
             .map(|variant| match variant.kind() {
-                VariantKind::Named { name, .. } => self
-                    .get(name)
-                    .map_or_else(|| breakpoint_order(name, theme), VariantDefinition::order),
+                VariantKind::Named { name, value } => self.get(name).map_or_else(
+                    || {
+                        if theme.breakpoint(name).is_some() {
+                            breakpoint_order(name, theme)
+                        } else if let Some(order) = width_variant_order(name, value, theme) {
+                            order
+                        } else if (value.is_some()
+                            && matches!(name, "has" | "not" | "in" | "min" | "max"))
+                            || name.starts_with("has-")
+                            || name.starts_with("not-")
+                            || name.starts_with("in-")
+                            || name.starts_with("min-")
+                            || name.starts_with("max-")
+                        {
+                            500
+                        } else {
+                            breakpoint_order(name, theme)
+                        }
+                    },
+                    VariantDefinition::order,
+                ),
                 VariantKind::Arbitrary { .. } | VariantKind::ArbitraryAtRule { .. } => 500,
             })
             .max()
@@ -616,11 +641,39 @@ fn apply_one(
                     let prelude = safe_selector(&prelude, name)?;
                     return Ok(CssRule::at_rule(rule.order(), "supports", prelude, vec![rule]));
                 }
+                if matches!(name, "has" | "not" | "in") {
+                    return apply_relational_variant(name, value, rule, registry);
+                }
+                if matches!(name, "min" | "max") {
+                    return apply_width_variant(name, value, rule, theme);
+                }
                 return Err(VariantError::new(
                     VariantErrorKind::InvalidValue,
                     name,
                     Some(value.content()),
                 ));
+            }
+            if let Some(breakpoint) = theme.breakpoint(name) {
+                let breakpoint = safe_selector(breakpoint, name)?;
+                return Ok(CssRule::at_rule(
+                    rule.order(),
+                    "media",
+                    format!("(min-width: {breakpoint})"),
+                    vec![rule],
+                ));
+            }
+            for prefix in ["has", "not", "in"] {
+                if let Some(inner) =
+                    name.strip_prefix(prefix).and_then(|rest| rest.strip_prefix('-'))
+                {
+                    return apply_named_relational_variant(prefix, inner, rule, registry);
+                }
+            }
+            if let Some(breakpoint) = name.strip_prefix("min-") {
+                return apply_named_width_variant("min", breakpoint, rule, theme);
+            }
+            if let Some(breakpoint) = name.strip_prefix("max-") {
+                return apply_named_width_variant("max", breakpoint, rule, theme);
             }
             if let Some(attribute) = name.strip_prefix("data-") {
                 let attribute = safe_selector(attribute, name)?;
@@ -637,15 +690,6 @@ fn apply_one(
                 return Ok(
                     rule.map_selectors(|selector| format!("{selector}[aria-{attribute}=\"true\"]"))
                 );
-            }
-            if let Some(breakpoint) = theme.breakpoint(name) {
-                let breakpoint = safe_selector(breakpoint, name)?;
-                return Ok(CssRule::at_rule(
-                    rule.order(),
-                    "media",
-                    format!("(min-width: {breakpoint})"),
-                    vec![rule],
-                ));
             }
             Err(VariantError::new(VariantErrorKind::UnknownVariant, name, None))
         }
@@ -707,6 +751,127 @@ fn apply_attribute(
     Ok(rule.map_selectors(|selector| format!("{selector}[{name}-{content}]")))
 }
 
+fn apply_relational_variant(
+    name: &str,
+    value: ValueAst<'_>,
+    rule: CssRule,
+    registry: &VariantRegistry,
+) -> Result<CssRule, VariantError> {
+    let fragment = match value {
+        ValueAst::Named(named) => named_pseudo_fragment(name, named, registry)?,
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            decode_arbitrary(content).map_err(|_| {
+                VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
+            })?
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
+        }
+    };
+    apply_relational_fragment(name, &fragment, rule)
+}
+
+fn apply_named_relational_variant(
+    name: &str,
+    inner: &str,
+    rule: CssRule,
+    registry: &VariantRegistry,
+) -> Result<CssRule, VariantError> {
+    let fragment = named_pseudo_fragment(name, inner, registry)?;
+    apply_relational_fragment(name, &fragment, rule)
+}
+
+fn named_pseudo_fragment(
+    name: &str,
+    inner: &str,
+    registry: &VariantRegistry,
+) -> Result<String, VariantError> {
+    match registry.get(inner) {
+        Some(VariantDefinition::Pseudo { suffix, .. }) => Ok(suffix.clone()),
+        _ => Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(inner))),
+    }
+}
+
+fn apply_relational_fragment(
+    name: &str,
+    fragment: &str,
+    rule: CssRule,
+) -> Result<CssRule, VariantError> {
+    let fragment = safe_selector(fragment, name)?;
+    if fragment.is_empty() {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(fragment)));
+    }
+    let pattern = match name {
+        "has" => format!("&:has({})", descendant_subject(fragment)),
+        "not" => format!("&:not({fragment})"),
+        "in" => format!(":where({}) &", descendant_subject(fragment)),
+        _ => unreachable!("caller only dispatches relational variant names"),
+    };
+    Ok(rule.map_selectors(|selector| apply_selector(&pattern, selector)))
+}
+
+fn descendant_subject(fragment: &str) -> String {
+    if fragment.contains('&') {
+        fragment.replace('&', "*")
+    } else if fragment.starts_with(':') {
+        format!("*{fragment}")
+    } else {
+        fragment.to_owned()
+    }
+}
+
+fn apply_width_variant(
+    name: &str,
+    value: ValueAst<'_>,
+    rule: CssRule,
+    theme: &Theme,
+) -> Result<CssRule, VariantError> {
+    if let Some(hint) = value.type_hint() {
+        if hint != "length" {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(hint)));
+        }
+    }
+    let width = match value {
+        ValueAst::Named(key) => resolve_width_value(name, key, theme)?,
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            decode_arbitrary(content).map_err(|_| {
+                VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
+            })?
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
+        }
+    };
+    apply_width_fragment(name, &width, rule)
+}
+
+fn apply_named_width_variant(
+    name: &str,
+    key: &str,
+    rule: CssRule,
+    theme: &Theme,
+) -> Result<CssRule, VariantError> {
+    let width = resolve_width_value(name, key, theme)?;
+    apply_width_fragment(name, &width, rule)
+}
+
+fn resolve_width_value(name: &str, key: &str, theme: &Theme) -> Result<String, VariantError> {
+    theme
+        .breakpoint(key)
+        .map(str::to_owned)
+        .ok_or_else(|| VariantError::new(VariantErrorKind::UnknownVariant, name, Some(key)))
+}
+
+fn apply_width_fragment(name: &str, width: &str, rule: CssRule) -> Result<CssRule, VariantError> {
+    let width = safe_selector(width, name)?;
+    if width.is_empty() {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(width)));
+    }
+    let prelude =
+        if name == "min" { format!("(min-width: {width})") } else { format!("(width < {width})") };
+    Ok(CssRule::at_rule(rule.order(), "media", prelude, vec![rule]))
+}
+
 fn safe_selector<'a>(selector: &'a str, name: &str) -> Result<&'a str, VariantError> {
     let contains_style_close = selector
         .as_bytes()
@@ -758,13 +923,191 @@ const BREAKPOINT_RANK_BASE: u16 = 200;
 /// Rank spacing between adjacent configured breakpoints.
 const BREAKPOINT_RANK_STEP: u16 = 10;
 
+#[derive(Clone, Copy)]
+struct CalcValue {
+    magnitude: f32,
+    length_dimension: i8,
+}
+
+impl CalcValue {
+    fn length(magnitude: f32) -> Self {
+        Self { magnitude, length_dimension: 1 }
+    }
+
+    fn number(magnitude: f32) -> Self {
+        Self { magnitude, length_dimension: 0 }
+    }
+}
+
+struct CalcParser<'a> {
+    input: &'a [u8],
+    position: usize,
+}
+
+impl<'a> CalcParser<'a> {
+    fn new(input: &'a str) -> Self {
+        Self { input: input.as_bytes(), position: 0 }
+    }
+
+    fn parse(mut self) -> Option<CalcValue> {
+        let value = self.expression()?;
+        self.whitespace();
+        (self.position == self.input.len()).then_some(value)
+    }
+
+    fn whitespace(&mut self) {
+        while self.input.get(self.position).is_some_and(u8::is_ascii_whitespace) {
+            self.position += 1;
+        }
+    }
+
+    fn consume(&mut self, byte: u8) -> bool {
+        self.whitespace();
+        if self.input.get(self.position) == Some(&byte) {
+            self.position += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expression(&mut self) -> Option<CalcValue> {
+        let mut value = self.term()?;
+        loop {
+            if self.consume(b'+') {
+                let right = self.term()?;
+                if value.length_dimension != right.length_dimension {
+                    return None;
+                }
+                value.magnitude += right.magnitude;
+            } else if self.consume(b'-') {
+                let right = self.term()?;
+                if value.length_dimension != right.length_dimension {
+                    return None;
+                }
+                value.magnitude -= right.magnitude;
+            } else {
+                return Some(value);
+            }
+        }
+    }
+
+    fn term(&mut self) -> Option<CalcValue> {
+        let mut value = self.factor()?;
+        loop {
+            if self.consume(b'*') {
+                let right = self.factor()?;
+                let dimension = value.length_dimension + right.length_dimension;
+                if dimension > 1 {
+                    return None;
+                }
+                value = CalcValue {
+                    magnitude: value.magnitude * right.magnitude,
+                    length_dimension: dimension,
+                };
+            } else if self.consume(b'/') {
+                let right = self.factor()?;
+                if right.magnitude == 0.0 || right.length_dimension != 0 {
+                    return None;
+                }
+                value.magnitude /= right.magnitude;
+            } else {
+                return Some(value);
+            }
+        }
+    }
+
+    fn factor(&mut self) -> Option<CalcValue> {
+        self.whitespace();
+        if self.consume(b'(') {
+            let value = self.expression()?;
+            return self.consume(b')').then_some(value);
+        }
+        if self
+            .input
+            .get(self.position..)
+            .is_some_and(|rest| rest.len() >= 5 && rest[..5].eq_ignore_ascii_case(b"calc("))
+        {
+            self.position += 5;
+            let value = self.expression()?;
+            return self.consume(b')').then_some(value);
+        }
+        let negative = if self.consume(b'-') {
+            true
+        } else {
+            self.consume(b'+');
+            false
+        };
+        let start = self.position;
+        while self
+            .input
+            .get(self.position)
+            .is_some_and(|byte| byte.is_ascii_digit() || *byte == b'.')
+        {
+            self.position += 1;
+        }
+        if self.input.get(self.position) == Some(&b'e')
+            || self.input.get(self.position) == Some(&b'E')
+        {
+            let exponent = self.position;
+            self.position += 1;
+            if matches!(self.input.get(self.position), Some(b'+') | Some(b'-')) {
+                self.position += 1;
+            }
+            let digits = self.position;
+            while self.input.get(self.position).is_some_and(u8::is_ascii_digit) {
+                self.position += 1;
+            }
+            if self.position == digits {
+                self.position = exponent;
+            }
+        }
+        let number = std::str::from_utf8(&self.input[start..self.position]).ok()?;
+        if number.is_empty() {
+            return None;
+        }
+        let mut magnitude: f32 = number.parse().ok()?;
+        if negative {
+            magnitude = -magnitude;
+        }
+        let unit_start = self.position;
+        while self.input.get(self.position).is_some_and(u8::is_ascii_alphabetic) {
+            self.position += 1;
+        }
+        let unit = std::str::from_utf8(&self.input[unit_start..self.position]).ok()?;
+        if unit.is_empty() {
+            return Some(CalcValue::number(magnitude));
+        }
+        if unit.eq_ignore_ascii_case("px") {
+            Some(CalcValue::length(magnitude))
+        } else if unit.eq_ignore_ascii_case("rem") || unit.eq_ignore_ascii_case("em") {
+            Some(CalcValue::length(magnitude * 16.0))
+        } else {
+            None
+        }
+    }
+}
+
+fn parse_calc_length(value: &str) -> Option<f32> {
+    if !value.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("calc(")) {
+        return None;
+    }
+    let inner = value.get(5..)?.strip_suffix(')')?;
+    let parsed = CalcParser::new(inner).parse()?;
+    (parsed.length_dimension == 1 && parsed.magnitude.is_finite()).then_some(parsed.magnitude)
+}
+
 /// Parses a breakpoint value into min-width pixels.
 ///
 /// `px` values are used directly, `rem`/`em` scale by the conventional 16px
-/// root, and unitless numbers are read as pixels. Anything else returns `None`
-/// so the breakpoint sorts deterministically after all parseable values.
+/// root, unitless numbers are read as pixels, and statically evaluable `calc()`
+/// length expressions are reduced. Anything else returns `None` so the
+/// breakpoint sorts deterministically after all parseable values.
 fn breakpoint_width_px(value: &str) -> Option<f32> {
     let trimmed = value.trim();
+    if trimmed.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("calc(")) {
+        return parse_calc_length(trimmed);
+    }
     let split = trimmed
         .char_indices()
         .find(|(_, character)| !character.is_ascii_digit() && !matches!(character, '.' | '+' | '-'))
@@ -788,18 +1131,10 @@ fn breakpoint_width_px(value: &str) -> Option<f32> {
     Some(magnitude * scale)
 }
 
-/// Returns the deterministic ordering rank for a theme breakpoint.
-///
-/// Configured breakpoints rank by ascending min-width value so custom
-/// breakpoints interleave correctly with the built-in set. Equal widths break
-/// ties by name, and unparseable values sort after all parseable ones, also by
-/// name. Returns `None` when `name` is not a configured breakpoint.
-#[must_use]
-pub fn breakpoint_rank(name: &str, theme: &Theme) -> Option<u16> {
-    let tokens = theme.namespace("breakpoint")?;
-    if !tokens.contains_key(name) {
-        return None;
-    }
+fn ordered_breakpoints(theme: &Theme) -> Vec<(&str, Option<f32>)> {
+    let Some(tokens) = theme.namespace("breakpoint") else {
+        return Vec::new();
+    };
     let mut ordered: Vec<(&str, Option<f32>)> =
         tokens.iter().map(|(key, value)| (key.as_str(), breakpoint_width_px(value))).collect();
     ordered.sort_by(|left, right| {
@@ -813,9 +1148,203 @@ pub fn breakpoint_rank(name: &str, theme: &Theme) -> Option<u16> {
         }
         .then_with(|| left.0.cmp(right.0))
     });
-    ordered.iter().position(|(key, _)| *key == name).map(|index| {
-        BREAKPOINT_RANK_BASE.saturating_add((index as u16).saturating_mul(BREAKPOINT_RANK_STEP))
-    })
+    ordered
+}
+
+fn breakpoint_rank_at(index: usize) -> u16 {
+    BREAKPOINT_RANK_BASE.saturating_add((index as u16).saturating_mul(BREAKPOINT_RANK_STEP))
+}
+
+/// Returns the deterministic ordering rank for a theme breakpoint.
+///
+/// Configured breakpoints rank by ascending min-width value so custom
+/// breakpoints interleave correctly with the built-in set. Equal widths break
+/// ties by name, and unparseable values sort after all parseable ones, also by
+/// name. Returns `None` when `name` is not a configured breakpoint.
+#[must_use]
+pub fn breakpoint_rank(name: &str, theme: &Theme) -> Option<u16> {
+    let ordered = ordered_breakpoints(theme);
+    if !ordered.iter().any(|(key, _)| *key == name) {
+        return None;
+    }
+    ordered.iter().position(|(key, _)| *key == name).map(breakpoint_rank_at)
+}
+
+fn inverse_breakpoint_rank(name: &str, theme: &Theme) -> Option<u16> {
+    let ordered = ordered_breakpoints(theme);
+    let parseable: Vec<&str> =
+        ordered.iter().filter_map(|(key, width)| width.map(|_| *key)).collect();
+    let position = parseable.iter().position(|key| *key == name)?;
+    Some(breakpoint_rank_at(parseable.len().saturating_sub(1).saturating_sub(position)))
+}
+
+fn responsive_width_order(width: f32, is_max: bool, theme: &Theme) -> u16 {
+    let ordered = ordered_breakpoints(theme);
+    let parseable_count = ordered.iter().filter(|(_, width)| width.is_some()).count();
+    let mut parseable: Vec<(usize, f32)> = ordered
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (_, width))| {
+            width.map(|width| {
+                if is_max {
+                    (parseable_count.saturating_sub(1).saturating_sub(index), -width)
+                } else {
+                    (index, width)
+                }
+            })
+        })
+        .collect();
+    if is_max {
+        parseable.sort_by(|left, right| {
+            left.1.partial_cmp(&right.1).unwrap_or(Ordering::Equal).then(left.0.cmp(&right.0))
+        });
+    }
+    let coordinate = if is_max { -width } else { width };
+    let Some(&(first_index, first_width)) = parseable.first() else {
+        return 500;
+    };
+    let &(last_index, last_width) = parseable.last().expect("parseable breakpoints are non-empty");
+    if coordinate < first_width {
+        return breakpoint_rank_at(first_index).saturating_sub(1);
+    }
+    if coordinate > last_width {
+        return breakpoint_rank_at(last_index).saturating_add(1);
+    }
+    for (lower, upper) in parseable.iter().zip(parseable.iter().skip(1)) {
+        if coordinate == lower.1 {
+            return breakpoint_rank_at(lower.0);
+        }
+        if coordinate == upper.1 {
+            return breakpoint_rank_at(upper.0);
+        }
+        if coordinate > lower.1 && coordinate < upper.1 {
+            let lower_rank = breakpoint_rank_at(lower.0);
+            let ratio = (coordinate - lower.1) / (upper.1 - lower.1);
+            let offset = ((ratio * f32::from(BREAKPOINT_RANK_STEP)).round() as u16)
+                .clamp(1, BREAKPOINT_RANK_STEP - 1);
+            return lower_rank.saturating_add(offset);
+        }
+    }
+    breakpoint_rank_at(first_index)
+}
+
+#[derive(Clone, Copy)]
+struct WidthVariant<'a> {
+    is_max: bool,
+    named_key: Option<&'a str>,
+    width: f32,
+}
+
+fn width_variant<'a>(
+    name: &'a str,
+    value: Option<ValueAst<'a>>,
+    theme: &Theme,
+) -> Option<WidthVariant<'a>> {
+    if let Some(value) = value {
+        if !matches!(name, "min" | "max") {
+            return None;
+        }
+        let (named_key, width) = match value {
+            ValueAst::Named(key) => {
+                let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+                (Some(key), width)
+            }
+            ValueAst::Arbitrary { content, .. } => {
+                let width = decode_arbitrary(content)
+                    .ok()
+                    .and_then(|decoded| breakpoint_width_px(&decoded))?;
+                (None, width)
+            }
+            ValueAst::TypedArbitrary { hint: "length", content, .. } => {
+                let width = decode_arbitrary(content)
+                    .ok()
+                    .and_then(|decoded| breakpoint_width_px(&decoded))?;
+                (None, width)
+            }
+            _ => return None,
+        };
+        return Some(WidthVariant { is_max: name == "max", named_key, width });
+    }
+    if let Some(width) = theme.breakpoint(name).and_then(breakpoint_width_px) {
+        return Some(WidthVariant { is_max: false, named_key: Some(name), width });
+    }
+    if let Some(key) = name.strip_prefix("min-") {
+        let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+        return Some(WidthVariant { is_max: false, named_key: Some(key), width });
+    }
+    let key = name.strip_prefix("max-")?;
+    let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+    Some(WidthVariant { is_max: true, named_key: Some(key), width })
+}
+
+fn rank_width_variant(width_variant: WidthVariant<'_>, theme: &Theme) -> u16 {
+    if let Some(key) = width_variant.named_key {
+        let rank = if width_variant.is_max {
+            inverse_breakpoint_rank(key, theme)
+        } else {
+            breakpoint_rank(key, theme)
+        };
+        if let Some(rank) = rank {
+            return rank;
+        }
+    }
+    responsive_width_order(width_variant.width, width_variant.is_max, theme)
+}
+
+fn width_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
+    width_variant(name, value, theme).map(|width_variant| rank_width_variant(width_variant, theme))
+}
+
+fn ordered_float_bits(value: f32) -> u32 {
+    let bits = value.to_bits();
+    if bits & 0x8000_0000 == 0 {
+        bits | 0x8000_0000
+    } else {
+        !bits
+    }
+}
+
+/// Returns the responsive-width interval ordering component for a candidate.
+///
+/// Width variants describe an effective interval after the whole variant chain is combined. The
+/// ordering key sorts broader intervals before narrower intervals: ascending lower bounds first,
+/// then descending upper bounds. Zero means the candidate has no statically evaluable width
+/// constraint, which sorts before every width-constrained candidate at the same variant rank.
+#[must_use]
+pub fn width_variant_ordering(
+    candidate: &CandidateAst<'_>,
+    theme: &Theme,
+    registry: &VariantRegistry,
+) -> u64 {
+    let mut lower = None;
+    let mut upper = None;
+    for variant in candidate.variants() {
+        let VariantKind::Named { name, value } = variant.kind() else {
+            continue;
+        };
+        if registry.get(name).is_some() {
+            continue;
+        }
+        if let Some(width_variant) = width_variant(name, value, theme) {
+            if width_variant.is_max {
+                upper =
+                    Some(upper.map_or(width_variant.width, |current: f32| {
+                        current.min(width_variant.width)
+                    }));
+            } else {
+                lower =
+                    Some(lower.map_or(width_variant.width, |current: f32| {
+                        current.max(width_variant.width)
+                    }));
+            }
+        }
+    }
+    if lower.is_none() && upper.is_none() {
+        return 0;
+    }
+    let lower_key = lower.map_or(0, ordered_float_bits);
+    let upper_key = upper.map_or(0, |width| u32::MAX - ordered_float_bits(width));
+    (u64::from(lower_key) << 32) | u64::from(upper_key)
 }
 
 fn breakpoint_order(name: &str, theme: &Theme) -> u16 {
@@ -828,7 +1357,9 @@ mod tests {
     use utilitycss_syntax::parse;
     use utilitycss_theme::Theme;
 
-    use super::{apply, VariantDefinition, VariantErrorKind, VariantRegistry};
+    use super::{
+        apply, width_variant_ordering, VariantDefinition, VariantErrorKind, VariantRegistry,
+    };
 
     fn base_rule() -> CssRule {
         CssRule::style(
@@ -864,6 +1395,65 @@ mod tests {
         let data_rule = apply(&data, base_rule(), &Theme::default(), &VariantRegistry::new())
             .expect("attribute selector is safe");
         assert_eq!(data_rule.selector(), Some(".hover\\:bg-red-500[data-state=open]"));
+    }
+
+    #[test]
+    fn applies_relational_and_width_variants() {
+        let has = parse("has-[img]:p-4").expect("has variant is valid");
+        let has_rule = apply(&has, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("has selector is safe");
+        assert_eq!(has_rule.selector(), Some(".hover\\:bg-red-500:has(img)"));
+
+        let not = parse("not-disabled:p-4").expect("not variant is valid");
+        let not_rule = apply(&not, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("registered pseudo variant can be negated");
+        assert_eq!(not_rule.selector(), Some(".hover\\:bg-red-500:not(:disabled)"));
+
+        let inside = parse("in-focus:p-4").expect("in variant is valid");
+        let in_rule = apply(&inside, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("registered pseudo variant can match an ancestor");
+        assert_eq!(in_rule.selector(), Some(":where(*:focus) .hover\\:bg-red-500"));
+
+        let has_focus = parse("has-focus:p-4").expect("named has variant is valid");
+        let has_focus_rule =
+            apply(&has_focus, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("named has variant matches descendants");
+        assert_eq!(has_focus_rule.selector(), Some(".hover\\:bg-red-500:has(*:focus)"));
+
+        for (candidate, expected) in [
+            ("min-md:p-4", "@media (min-width: 768px)"),
+            ("max-md:p-4", "@media (width < 768px)"),
+            ("min-[37.5rem]:p-4", "@media (min-width: 37.5rem)"),
+        ] {
+            let parsed = parse(candidate).expect("width variant is valid");
+            let rule = apply(&parsed, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("width variant resolves");
+            let mut document = utilitycss_css_ir::CssDocument::new();
+            document.push(rule);
+            assert!(document.to_css(CssSerializationMode::Minified).contains(expected));
+        }
+    }
+
+    #[test]
+    fn applies_state_and_starting_style_variants() {
+        for (candidate, expected) in [
+            ("enabled:p-4", ":enabled"),
+            ("user-valid:p-4", ":user-valid"),
+            ("user-invalid:p-4", ":user-invalid"),
+            ("details-content:p-4", "::details-content"),
+        ] {
+            let parsed = parse(candidate).expect("state variant is valid");
+            let rule = apply(&parsed, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("state variant resolves");
+            assert!(rule.selector().is_some_and(|selector| selector.ends_with(expected)));
+        }
+
+        let starting = parse("starting:p-4").expect("starting variant is valid");
+        let rule = apply(&starting, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("starting-style wrapper resolves");
+        let mut document = utilitycss_css_ir::CssDocument::new();
+        document.push(rule);
+        assert!(document.to_css(CssSerializationMode::Minified).contains("@starting-style{"));
     }
 
     #[test]
@@ -918,6 +1508,20 @@ mod tests {
     }
 
     #[test]
+    fn exact_custom_breakpoints_take_precedence_over_width_prefixes() {
+        let theme = Theme::builder().breakpoint("max-content", "40rem").build();
+        let candidate = parse("max-content:grid").expect("candidate is valid");
+        let rule = apply(&candidate, base_rule(), &theme, &VariantRegistry::new())
+            .expect("exact custom breakpoint resolves");
+        let mut document = utilitycss_css_ir::CssDocument::new();
+        document.push(rule);
+        assert_eq!(
+            document.to_css(CssSerializationMode::Minified),
+            "@media (min-width: 40rem){.hover\\:bg-red-500{color:red;}}"
+        );
+    }
+
+    #[test]
     fn custom_breakpoints_rank_by_min_width_value() {
         let theme = Theme::builder()
             .breakpoint("xs", "320px")
@@ -942,6 +1546,22 @@ mod tests {
     }
 
     #[test]
+    fn width_variants_rank_by_responsive_width() {
+        let theme = Theme::default();
+        let registry = VariantRegistry::new();
+        let rank = |candidate: &str| {
+            let parsed = parse(candidate).expect("candidate is valid");
+            registry.order(&parsed, &theme)
+        };
+
+        assert!(rank("min-md:p-4") < rank("min-lg:p-4"));
+        assert!(rank("max-lg:p-4") < rank("max-md:p-4"));
+        assert!(rank("min-[37.5rem]:p-4") < rank("min-[45rem]:p-4"));
+        assert!(rank("min-[45rem]:p-4") < rank("min-[46rem]:p-4"));
+        assert!(rank("max-[40rem]:p-4") < rank("max-[37.5rem]:p-4"));
+    }
+
+    #[test]
     fn default_breakpoints_keep_historical_ranks() {
         let theme = Theme::default();
         let registry = VariantRegistry::new();
@@ -955,6 +1575,39 @@ mod tests {
             (200, 210, 220, 230)
         );
         assert_eq!(rank("unknown:p-4"), 0);
+    }
+
+    #[test]
+    fn width_variant_orderings_preserve_responsive_specificity() {
+        let theme = Theme::default();
+        let key = |candidate: &str| {
+            let parsed = parse(candidate).expect("candidate is valid");
+            width_variant_ordering(&parsed, &theme, &VariantRegistry::new())
+        };
+
+        assert!(key("motion-reduce:transition-all") < key("motion-reduce:min-md:transition-none"));
+        assert!(key("min-md:p-4") < key("min-lg:p-4"));
+        assert!(key("max-lg:p-4") < key("max-md:p-4"));
+        assert!(key("min-[45rem]:p-4") < key("min-[45.1rem]:p-4"));
+        assert!(key("md:flex") < key("md:max-lg:grid"));
+        assert_eq!(super::breakpoint_width_px("calc(45rem + 8px)"), Some(728.0));
+        assert!(key("min-[calc(45rem_+_8px)]:p-4") < key("min-[calc(46rem)]:p-4"));
+
+        let prefixed_theme = Theme::builder().breakpoint("max-sm", "700px").build();
+        let prefixed_key = |candidate: &str| {
+            let parsed = parse(candidate).expect("candidate is valid");
+            width_variant_ordering(&parsed, &prefixed_theme, &VariantRegistry::new())
+        };
+        assert!(prefixed_key("sm:p-4") < prefixed_key("max-sm:p-4"));
+    }
+
+    #[test]
+    fn exact_variant_override_removes_theme_width_ordering() {
+        let theme = Theme::default();
+        let mut registry = VariantRegistry::new();
+        registry.register("md", VariantDefinition::media("media", "(scripting: none)", 210));
+        let parsed = parse("md:p-4").expect("candidate is valid");
+        assert_eq!(width_variant_ordering(&parsed, &theme, &registry), 0);
     }
 
     #[test]

@@ -219,6 +219,16 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("touch-none", "touch-action", "none", 224),
         ("touch-pan-x", "touch-action", "pan-x", 224),
         ("touch-pan-y", "touch-action", "pan-y", 224),
+        ("touch-pan-left", "touch-action", "pan-left", 224),
+        ("touch-pan-right", "touch-action", "pan-right", 224),
+        ("touch-pan-up", "touch-action", "pan-up", 224),
+        ("touch-pan-down", "touch-action", "pan-down", 224),
+        ("touch-pinch-zoom", "touch-action", "pinch-zoom", 224),
+        ("touch-manipulation", "touch-action", "manipulation", 224),
+        ("snap-start", "scroll-snap-align", "start", 225),
+        ("snap-end", "scroll-snap-align", "end", 225),
+        ("snap-center", "scroll-snap-align", "center", 225),
+        ("snap-align-none", "scroll-snap-align", "none", 225),
         ("appearance-none", "appearance", "none", 225),
         ("appearance-auto", "appearance", "auto", 225),
         ("bg-inherit", "background-color", "inherit", 40),
@@ -315,9 +325,22 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("skew", "skew", ValueNamespace::Raw, false, 195),
         ("delay", "transition-delay", ValueNamespace::Duration, false, 203),
         ("duration", "transition-duration", ValueNamespace::Duration, false, 204),
+        ("cursor", "cursor", ValueNamespace::Raw, false, 225),
         ("will-change", "will-change", ValueNamespace::Raw, false, 226),
-        ("scroll-m", "scroll-margin", ValueNamespace::Spacing, false, 227),
+        ("scroll-m", "scroll-margin", ValueNamespace::Spacing, true, 227),
+        ("scroll-mx", "scroll-margin-inline", ValueNamespace::Spacing, true, 227),
+        ("scroll-my", "scroll-margin-block", ValueNamespace::Spacing, true, 227),
+        ("scroll-mt", "scroll-margin-top", ValueNamespace::Spacing, true, 227),
+        ("scroll-mr", "scroll-margin-right", ValueNamespace::Spacing, true, 227),
+        ("scroll-mb", "scroll-margin-bottom", ValueNamespace::Spacing, true, 227),
+        ("scroll-ml", "scroll-margin-left", ValueNamespace::Spacing, true, 227),
         ("scroll-p", "scroll-padding", ValueNamespace::Spacing, false, 228),
+        ("scroll-px", "scroll-padding-inline", ValueNamespace::Spacing, false, 228),
+        ("scroll-py", "scroll-padding-block", ValueNamespace::Spacing, false, 228),
+        ("scroll-pt", "scroll-padding-top", ValueNamespace::Spacing, false, 228),
+        ("scroll-pr", "scroll-padding-right", ValueNamespace::Spacing, false, 228),
+        ("scroll-pb", "scroll-padding-bottom", ValueNamespace::Spacing, false, 228),
+        ("scroll-pl", "scroll-padding-left", ValueNamespace::Spacing, false, 228),
         ("fill", "fill", ValueNamespace::Color, false, 229),
         ("stroke", "stroke", ValueNamespace::Color, false, 229),
         ("accent", "accent-color", ValueNamespace::Color, false, 229),
@@ -3504,6 +3527,30 @@ mod tests {
             let resolved =
                 resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
                     .expect("extended utility is registered");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+        }
+    }
+
+    #[test]
+    fn resolves_interactivity_and_directional_scroll_utilities() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, property, expected) in [
+            ("cursor-pointer", "cursor", "pointer"),
+            ("touch-pinch-zoom", "touch-action", "pinch-zoom"),
+            ("snap-center", "scroll-snap-align", "center"),
+            ("scroll-mx-4", "scroll-margin-inline", "1rem"),
+            ("-scroll-mt-4", "scroll-margin-top", "-1rem"),
+            ("scroll-py-8", "scroll-padding-block", "2rem"),
+            ("scroll-pl-2", "scroll-padding-left", "0.5rem"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("interactivity utility is registered");
             assert!(resolved
                 .declarations()
                 .iter()

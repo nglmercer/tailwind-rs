@@ -1929,8 +1929,24 @@ fn selector_list_items(selector: &str) -> Vec<&str> {
     let bytes = selector.as_bytes();
     let (mut items, mut start, mut index, mut parentheses, mut brackets) =
         (Vec::new(), 0, 0, 0_u32, 0_u32);
+    let mut quote = None;
     while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+            } else {
+                if bytes[index] == active_quote {
+                    quote = None;
+                }
+                index += 1;
+            }
+            continue;
+        }
         match bytes[index] {
+            b'\'' | b'"' if parentheses > 0 || brackets > 0 => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
             b'\\' => index += 2,
             b'(' if brackets == 0 => {
                 parentheses += 1;
@@ -2543,6 +2559,18 @@ mod tests {
             grouped_hover.rules[0].selector(),
             Some(
                 ".list[data-state=open] > :not(:last-child) ~ *,.grid[data-state=open] > :not(:last-child) ~ *"
+            )
+        );
+
+        let quoted = compiler.compose(CompositionInput {
+            source: &source,
+            selector: r#".list[data-value="["], .grid"#,
+            candidates: &stateful,
+        });
+        assert_eq!(
+            quoted.rules[0].selector(),
+            Some(
+                r#".list[data-value="["][data-state=open] > :not(:last-child) ~ *,.grid[data-state=open] > :not(:last-child) ~ *"#
             )
         );
     }

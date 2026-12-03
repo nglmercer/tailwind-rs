@@ -26,8 +26,24 @@ pub fn selector_subject_end(selector: &str) -> usize {
     let mut index = 0;
     let mut parentheses = 0_u32;
     let mut brackets = 0_u32;
+    let mut quote = None;
     while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+            } else {
+                if bytes[index] == active_quote {
+                    quote = None;
+                }
+                index += 1;
+            }
+            continue;
+        }
         match bytes[index] {
+            b'\'' | b'"' if parentheses > 0 || brackets > 0 => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
             b'\\' => {
                 index += 1;
                 if index < bytes.len() {
@@ -1664,6 +1680,7 @@ mod tests {
         assert_eq!(selector_subject_end(".p-4"), 4);
         assert_eq!(selector_subject_end(r".\32 xl\:p-4 > *"), 12);
         assert_eq!(selector_subject_end(".x:not(.a .b) > *"), 13);
+        assert_eq!(selector_subject_end(r#".x[data-value="["] > *"#), 18);
     }
 
     #[test]

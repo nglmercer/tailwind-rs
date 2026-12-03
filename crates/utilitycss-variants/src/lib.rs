@@ -716,8 +716,24 @@ fn selector_list_items(selector: &str) -> Vec<&str> {
     let bytes = selector.as_bytes();
     let (mut items, mut start, mut index, mut parentheses, mut brackets) =
         (Vec::new(), 0, 0, 0_u32, 0_u32);
+    let mut quote = None;
     while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+            } else {
+                if bytes[index] == active_quote {
+                    quote = None;
+                }
+                index += 1;
+            }
+            continue;
+        }
         match bytes[index] {
+            b'\'' | b'"' if parentheses > 0 || brackets > 0 => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
             b'\\' => index += 2,
             b'(' if brackets == 0 => {
                 parentheses += 1;

@@ -18,5 +18,15 @@
     "profile": "native",
     "candidate": "p-(--gap)",
     "expected_css": ".p-\\(--gap\\){padding:var(--gap);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "mask-(--image)",
+    "expected_css": ".mask-\\(--image\\){mask-image:var(--image);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "mask-clip-border",
+    "expected_css": ".mask-clip-border{mask-clip:border-box;}"
   }
 ]

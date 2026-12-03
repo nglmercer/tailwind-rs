@@ -945,6 +945,7 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "pointer-events",
     "will-change",
     "contain-intrinsic",
+    "mask-clip",
     "mask-composite",
     "mask-mode",
     "mask-origin",
@@ -1325,11 +1326,14 @@ pub fn decode_arbitrary(input: &str) -> Result<String, DecodeError> {
     let mut output = String::with_capacity(input.len());
     let mut quote = None;
     let mut escaped = false;
-    let mut url_parentheses = 0_u32;
+    let mut url_depth = None;
     let mut parentheses = 0_u32;
 
     for character in input.chars() {
         if escaped {
+            if matches!(character, ';' | '{' | '}') {
+                output.push('\\');
+            }
             output.push(character);
             escaped = false;
             continue;
@@ -1350,7 +1354,7 @@ pub fn decode_arbitrary(input: &str) -> Result<String, DecodeError> {
                 quote = Some(character);
                 output.push(character);
             }
-            '_' if url_parentheses == 0 => output.push(' '),
+            '_' if url_depth.is_none() => output.push(' '),
             '(' => {
                 let is_url = output
                     .trim_end_matches(|character: char| character.is_ascii_whitespace())
@@ -1358,16 +1362,16 @@ pub fn decode_arbitrary(input: &str) -> Result<String, DecodeError> {
                     .next()
                     .is_some_and(|name| name.eq_ignore_ascii_case("url"));
                 parentheses = parentheses.saturating_add(1);
-                if is_url {
-                    url_parentheses = url_parentheses.saturating_add(1);
+                if is_url && url_depth.is_none() {
+                    url_depth = Some(parentheses);
                 }
                 output.push(character);
             }
             ')' => {
-                parentheses = parentheses.saturating_sub(1);
-                if url_parentheses > 0 && parentheses < url_parentheses {
-                    url_parentheses = url_parentheses.saturating_sub(1);
+                if url_depth == Some(parentheses) {
+                    url_depth = None;
                 }
+                parentheses = parentheses.saturating_sub(1);
                 output.push(character);
             }
             _ => output.push(character),

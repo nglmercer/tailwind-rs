@@ -417,7 +417,9 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("from", "--tw-gradient-from", ValueNamespace::Color, false, 157),
         ("via", "--tw-gradient-stops", ValueNamespace::Color, false, 158),
         ("to", "--tw-gradient-to", ValueNamespace::Color, false, 159),
+        ("mask", "mask-image", ValueNamespace::Raw, false, 230),
         ("mask-type", "mask-type", ValueNamespace::Raw, false, 230),
+        ("mask-clip", "mask-clip", ValueNamespace::Raw, false, 230),
         ("mask-mode", "mask-mode", ValueNamespace::Raw, false, 230),
         ("mask-composite", "mask-composite", ValueNamespace::Raw, false, 230),
         ("mask-origin", "mask-origin", ValueNamespace::Raw, false, 230),
@@ -427,7 +429,13 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
     ] {
         registry.register(
             name,
-            UtilityDefinition::functional(property, namespace, true, negative, order),
+            UtilityDefinition::functional(
+                property,
+                namespace,
+                name != "mask-repeat",
+                negative,
+                order,
+            ),
         );
     }
     registry.register(
@@ -509,6 +517,46 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("content-evenly", "align-content", "space-evenly", 63),
         ("content-baseline", "align-content", "baseline", 63),
         ("content-stretch", "align-content", "stretch", 63),
+        ("mask-none", "mask-image", "none", 230),
+        ("mask-clip-border", "mask-clip", "border-box", 230),
+        ("mask-clip-padding", "mask-clip", "padding-box", 230),
+        ("mask-clip-content", "mask-clip", "content-box", 230),
+        ("mask-clip-fill", "mask-clip", "fill-box", 230),
+        ("mask-clip-stroke", "mask-clip", "stroke-box", 230),
+        ("mask-clip-view", "mask-clip", "view-box", 230),
+        ("mask-origin-border", "mask-origin", "border-box", 230),
+        ("mask-origin-padding", "mask-origin", "padding-box", 230),
+        ("mask-origin-content", "mask-origin", "content-box", 230),
+        ("mask-origin-fill", "mask-origin", "fill-box", 230),
+        ("mask-origin-stroke", "mask-origin", "stroke-box", 230),
+        ("mask-origin-view", "mask-origin", "view-box", 230),
+        ("mask-add", "mask-composite", "add", 230),
+        ("mask-subtract", "mask-composite", "subtract", 230),
+        ("mask-intersect", "mask-composite", "intersect", 230),
+        ("mask-exclude", "mask-composite", "exclude", 230),
+        ("mask-alpha", "mask-mode", "alpha", 230),
+        ("mask-luminance", "mask-mode", "luminance", 230),
+        ("mask-match", "mask-mode", "match-source", 230),
+        ("mask-type-alpha", "mask-type", "alpha", 230),
+        ("mask-type-luminance", "mask-type", "luminance", 230),
+        ("mask-auto", "mask-size", "auto", 230),
+        ("mask-cover", "mask-size", "cover", 230),
+        ("mask-contain", "mask-size", "contain", 230),
+        ("mask-top", "mask-position", "top", 230),
+        ("mask-top-left", "mask-position", "left top", 230),
+        ("mask-top-right", "mask-position", "right top", 230),
+        ("mask-bottom", "mask-position", "bottom", 230),
+        ("mask-bottom-left", "mask-position", "left bottom", 230),
+        ("mask-bottom-right", "mask-position", "right bottom", 230),
+        ("mask-left", "mask-position", "left", 230),
+        ("mask-right", "mask-position", "right", 230),
+        ("mask-center", "mask-position", "center", 230),
+        ("mask-no-repeat", "mask-repeat", "no-repeat", 230),
+        ("mask-repeat-x", "mask-repeat", "repeat-x", 230),
+        ("mask-repeat-y", "mask-repeat", "repeat-y", 230),
+        ("mask-repeat-round", "mask-repeat", "round", 230),
+        ("mask-repeat-space", "mask-repeat", "space", 230),
+        ("mask-no-clip", "mask-clip", "no-clip", 230),
         ("fill-none", "fill", "none", 229),
         ("stroke-none", "stroke", "none", 229),
         ("stroke-0", "stroke-width", "0", 229),
@@ -3350,9 +3398,22 @@ pub fn resolve(
                 value
             } else if namespace_has_theme_defaults(namespace) {
                 ValueAst::Named("DEFAULT")
+            } else if family == "mask-repeat" {
+                ValueAst::Named("repeat")
             } else {
                 return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
             };
+            if property == "mask-image" {
+                if let ValueAst::Named(key) = value {
+                    if key != "none" && !is_css_wide_keyword(key) {
+                        return Err(UtilityError::new(
+                            UtilityErrorKind::InvalidValue,
+                            family,
+                            Some(key),
+                        ));
+                    }
+                }
+            }
             let mut value = match resolve_namespace_value(value, theme, namespace, family) {
                 Ok(value) => value,
                 Err(_) if !has_explicit_value => {
@@ -4129,9 +4190,17 @@ fn safe_arbitrary(content: &str, family: &str) -> Result<String, UtilityError> {
             Some(content),
         ));
     }
-    decode_arbitrary(content).map_err(|_| {
+    let decoded = decode_arbitrary(content).map_err(|_| {
         UtilityError::new(UtilityErrorKind::InvalidArbitraryValue, family, Some(content))
-    })
+    })?;
+    if unsafe_css_fragment(&decoded) {
+        return Err(UtilityError::new(
+            UtilityErrorKind::InvalidArbitraryValue,
+            family,
+            Some(content),
+        ));
+    }
+    Ok(decoded)
 }
 
 fn fraction_percentage(
@@ -5693,6 +5762,60 @@ mod tests {
         )
         .expect("user-registered compound custom property resolves");
         assert_eq!(custom.declarations()[0].value(), "var(--value)");
+    }
+
+    #[test]
+    fn mask_regressions_preserve_repeat_images_and_decoding() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for candidate in ["mask-repeat", "mask-repeat-(--repeat)", "mask-repeat-[no-repeat,repeat]"]
+        {
+            assert!(resolve(&parse(candidate).unwrap(), &theme, &registry).is_ok(), "{candidate}");
+        }
+        assert!(resolve(&parse("mask-circle").unwrap(), &theme, &registry).is_err());
+        let image = resolve(
+            &parse("mask-[image-set(url(mask.png)_1x,url(mask@2x.png)_2x)]").unwrap(),
+            &theme,
+            &registry,
+        )
+        .unwrap();
+        assert!(image.declarations()[0].value().contains("url(mask.png) 1x"));
+    }
+
+    #[test]
+    fn accepts_escaped_semicolons_inside_mask_urls() {
+        let resolved = resolve(
+            &parse(r"mask-[url(mask\;small.png)]").unwrap(),
+            &Theme::default(),
+            &UtilityRegistry::default(),
+        )
+        .unwrap();
+        assert!(resolved.declarations()[0].value().contains(r"mask\;small.png"));
+    }
+
+    #[test]
+    fn resolves_mask_image_and_clip_utilities() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, property, expected) in [
+            ("mask-none", "mask-image", "none"),
+            ("mask-add", "mask-composite", "add"),
+            ("mask-alpha", "mask-mode", "alpha"),
+            ("mask-cover", "mask-size", "cover"),
+            ("mask-top-left", "mask-position", "left top"),
+            ("mask-no-repeat", "mask-repeat", "no-repeat"),
+            ("mask-no-clip", "mask-clip", "no-clip"),
+            ("mask-[url(mask.png)]", "mask-image", "url(mask.png)"),
+            ("mask-(--image)", "mask-image", "var(--image)"),
+            ("mask-clip-border", "mask-clip", "border-box"),
+            ("mask-clip-(--clip)", "mask-clip", "var(--clip)"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("mask utility resolves");
+            assert_eq!(resolved.declarations()[0].property(), property);
+            assert_eq!(resolved.declarations()[0].value(), expected);
+        }
     }
 
     #[test]

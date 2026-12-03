@@ -290,6 +290,11 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         );
     }
 
+    registry.register(
+        "container",
+        UtilityDefinition::composite(vec![("width".to_owned(), "100%".to_owned())], 9),
+    );
+
     for (family, kind) in [
         ("blur", FilterKind::Blur),
         ("brightness", FilterKind::Brightness),

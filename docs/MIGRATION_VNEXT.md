@@ -28,6 +28,8 @@ This release keeps the initial utilitycss behavior while making the candidate la
   custom properties. `ring` uses a 3px default width; numeric ring and ring-offset widths are
   pixel lengths, while color modifiers use `color-mix`. This is capability parity with native
   deterministic output, not byte-for-byte Tailwind compatibility.
+- The composite `container` utility emits `width: 100%` plus deterministic ascending breakpoint
+  `max-width` media rules from the active theme. Centering and padding remain explicit utilities.
 - Container-query variants use the native `cq-*` grammar: `cq-md` and `cq-[30rem]` emit minimum-width
   `@container` rules, while `cq-max-md` and `cq-max-[30rem]` emit modern maximum-width range rules.
   `container-type-inline-size`, `container-type-size`, and `container-type-normal` define query containers.

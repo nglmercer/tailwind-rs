@@ -1225,6 +1225,33 @@ fn ordered_breakpoints(theme: &Theme) -> Vec<(&str, Option<f32>)> {
     ordered
 }
 
+/// Returns theme breakpoint names and values in ascending min-width order.
+///
+/// Values that cannot be statically compared sort after comparable lengths in deterministic
+/// name order.
+#[must_use]
+pub fn ordered_theme_breakpoints(theme: &Theme) -> Vec<(&str, &str)> {
+    let Some(tokens) = theme.namespace("breakpoint") else {
+        return Vec::new();
+    };
+    let mut ordered: Vec<(&str, &str, Option<f32>)> = tokens
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str(), breakpoint_width_px(value)))
+        .collect();
+    ordered.sort_by(|left, right| {
+        match (left.2, right.2) {
+            (Some(left_px), Some(right_px)) => {
+                left_px.partial_cmp(&right_px).unwrap_or(Ordering::Equal)
+            }
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+        .then_with(|| left.0.cmp(right.0))
+    });
+    ordered.into_iter().map(|(name, value, _)| (name, value)).collect()
+}
+
 fn breakpoint_rank_at(index: usize) -> u16 {
     BREAKPOINT_RANK_BASE.saturating_add((index as u16).saturating_mul(BREAKPOINT_RANK_STEP))
 }

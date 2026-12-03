@@ -1263,6 +1263,15 @@ mod tests {
     }
 
     #[test]
+    fn container_apply_emits_base_declarations_and_media_rules() {
+        let output = transform(".button { @apply container; }");
+
+        assert!(output.diagnostics().is_empty());
+        assert!(output.css().contains(".button{width:100%;}"));
+        assert!(output.css().contains("@media (min-width: 640px){.button{max-width:640px;}}"));
+    }
+
+    #[test]
     fn composable_transform_apply_emits_a_custom_property_reset() {
         let output = transform("@layer components { .button { @apply translate-x-4; } }");
 

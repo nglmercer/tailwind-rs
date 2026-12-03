@@ -3080,14 +3080,7 @@ fn valid_number_or_percentage_value(value: &str) -> bool {
 }
 
 fn valid_perspective_value(value: &str) -> bool {
-    if value == "none" || is_css_function_value(value) || value.parse::<f64>() == Ok(0.0) {
-        return true;
-    }
-    numeric_with_unit(
-        &value.to_ascii_lowercase(),
-        &["px", "rem", "em", "vh", "vw", "svh", "svw", "lvh", "lvw", "dvh", "dvw"],
-    )
-    .is_some_and(|distance| distance >= 0.0)
+    value == "none" || valid_length_value(value, true)
 }
 
 fn numeric_with_unit(value: &str, units: &[&str]) -> Option<f64> {
@@ -4488,6 +4481,9 @@ mod tests {
             ("perspective-none", "none"),
             ("perspective-normal", "500px"),
             ("perspective-[20rem]", "20rem"),
+            ("perspective-[50vmin]", "50vmin"),
+            ("perspective-[10cm]", "10cm"),
+            ("perspective-[30cqw]", "30cqw"),
         ] {
             let resolved =
                 resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)

@@ -314,6 +314,9 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("decoration", "text-decoration-thickness", ValueNamespace::Raw, false, 142),
         ("underline-offset", "text-underline-offset", ValueNamespace::Raw, false, 143),
         ("border-spacing", "border-spacing", ValueNamespace::Spacing, false, 162),
+        ("outline-width", "outline-width", ValueNamespace::PixelLength, false, 170),
+        ("outline-offset", "outline-offset", ValueNamespace::PixelLength, true, 171),
+        ("stroke-width", "stroke-width", ValueNamespace::PixelLength, false, 229),
         ("opacity", "opacity", ValueNamespace::Percentage, false, 183),
         ("mix-blend", "mix-blend-mode", ValueNamespace::Raw, false, 184),
         ("bg-blend", "background-blend-mode", ValueNamespace::Raw, false, 185),
@@ -613,6 +616,8 @@ pub enum ValueNamespace {
     Number,
     /// CSS length values.
     Length,
+    /// Numeric lengths rendered in pixels.
+    PixelLength,
     /// Percentage values.
     Percentage,
     /// Integer values.
@@ -642,6 +647,7 @@ impl ValueNamespace {
             Self::ZIndex => "z-index",
             Self::Number => "number",
             Self::Length => "length",
+            Self::PixelLength => "pixel-length",
             Self::Percentage => "percentage",
             Self::Integer => "integer",
             Self::Keyword => "keyword",
@@ -775,9 +781,10 @@ impl ModifierSchema {
 
 fn modifier_kind_for_namespace(namespace: &ValueNamespace) -> ModifierKind {
     match namespace {
-        ValueNamespace::Number | ValueNamespace::Integer | ValueNamespace::Length => {
-            ModifierKind::Numeric
-        }
+        ValueNamespace::Number
+        | ValueNamespace::Integer
+        | ValueNamespace::Length
+        | ValueNamespace::PixelLength => ModifierKind::Numeric,
         ValueNamespace::Percentage => ModifierKind::Percentage,
         ValueNamespace::Raw | ValueNamespace::Keyword => ModifierKind::Arbitrary,
         ValueNamespace::Spacing
@@ -2762,6 +2769,7 @@ fn typed_namespace_accepts(namespace: &ValueNamespace, hint: &str) -> bool {
         ValueNamespace::LetterSpacing => hint == "length",
         ValueNamespace::Number => hint == "number",
         ValueNamespace::Length => hint == "length",
+        ValueNamespace::PixelLength => matches!(hint, "length" | "number"),
         ValueNamespace::Percentage => hint == "percentage",
         ValueNamespace::Integer => hint == "number",
     }
@@ -3010,6 +3018,7 @@ fn resolve_namespace_value(
                 Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
             }
         },
+        ValueNamespace::PixelLength => pixel_length_value(value, family),
         ValueNamespace::Number
         | ValueNamespace::Percentage
         | ValueNamespace::Integer
@@ -3049,6 +3058,29 @@ fn named_theme_value(
         }
         ValueAst::Fraction { numerator, .. } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
+        }
+    }
+}
+
+fn pixel_length_value(value: ValueAst<'_>, family: &str) -> Result<String, UtilityError> {
+    match value {
+        ValueAst::Named(value) if value.parse::<f64>().is_ok() => Ok(format!("{value}px")),
+        ValueAst::TypedArbitrary { hint: "number", content, .. } => {
+            let content = safe_arbitrary(content, family)?;
+            if content.parse::<f64>().is_ok() {
+                Ok(format!("{content}px"))
+            } else {
+                Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(&content)))
+            }
+        }
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            safe_arbitrary(content, family)
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
+        }
+        ValueAst::Named(value) => {
+            Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(value)))
         }
     }
 }
@@ -3200,7 +3232,7 @@ fn resolved_value_for_namespace(value: String, namespace: &ValueNamespace) -> Re
         }
         ValueNamespace::Duration => ResolvedValue::Time(value),
         ValueNamespace::Number => ResolvedValue::Number(value),
-        ValueNamespace::Length => ResolvedValue::Length(value),
+        ValueNamespace::Length | ValueNamespace::PixelLength => ResolvedValue::Length(value),
         ValueNamespace::Integer | ValueNamespace::ZIndex => ResolvedValue::Integer(value),
         ValueNamespace::Percentage => ResolvedValue::Percentage(value),
         ValueNamespace::FontFamily | ValueNamespace::Ease | ValueNamespace::Keyword => {
@@ -3686,6 +3718,9 @@ mod tests {
             ("gap-x-4", "column-gap", "1rem"),
             ("leading-4", "line-height", "1rem"),
             ("indent-4", "text-indent", "1rem"),
+            ("outline-width-2", "outline-width", "2px"),
+            ("outline-offset-2", "outline-offset", "2px"),
+            ("stroke-width-2", "stroke-width", "2px"),
             ("box-decoration-clone", "box-decoration-break", "clone"),
         ] {
             let resolved =

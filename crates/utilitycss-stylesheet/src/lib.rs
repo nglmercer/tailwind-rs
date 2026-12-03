@@ -872,8 +872,14 @@ fn transform_style_body(
                         transformer.diagnostics.extend(output.diagnostics);
                         let mut declarations = Vec::new();
                         for rule in output.rules {
-                            let rule =
-                                if parsed.important { rule.with_important(true) } else { rule };
+                            let is_keyframes = rule
+                                .at_rule_name()
+                                .is_some_and(|name| name.eq_ignore_ascii_case("keyframes"));
+                            let rule = if parsed.important && !is_keyframes {
+                                rule.with_important(true)
+                            } else {
+                                rule
+                            };
                             if rule.selector() == Some(selector) {
                                 if let Some(rule_declarations) = rule.declarations() {
                                     declarations.extend(rule_declarations.iter().cloned());
@@ -1378,6 +1384,15 @@ mod tests {
         assert_eq!(output.diagnostics().len(), 0);
         assert!(output.css().contains("width:42rem!important;"));
         assert!(output.css().contains("padding:1rem!important;"));
+    }
+
+    #[test]
+    fn important_apply_does_not_invalidate_generated_keyframes() {
+        let output = transform(".card { @apply animate-spin !important; }");
+
+        assert_eq!(output.diagnostics().len(), 0);
+        assert!(output.css().contains("animation:spin 1s linear infinite!important"));
+        assert!(!output.css().contains("rotate(360deg)!important"));
     }
 
     #[test]

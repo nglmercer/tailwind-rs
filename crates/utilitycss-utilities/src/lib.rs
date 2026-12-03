@@ -3335,8 +3335,10 @@ fn negate(value: String) -> String {
         value
     } else if value.starts_with("calc(") {
         format!("calc(-1 * {value})")
-    } else {
+    } else if value.as_bytes().first().is_some_and(|byte| byte.is_ascii_digit() || *byte == b'.') {
         format!("-{value}")
+    } else {
+        format!("calc(-1 * {value})")
     }
 }
 
@@ -3732,6 +3734,14 @@ mod tests {
                 .any(|declaration| declaration.property() == property
                     && declaration.value() == expected));
         }
+
+        let negative_offset = resolve(
+            &parse("-outline-offset-[var(--offset)]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("negative arbitrary outline offset is registered");
+        assert_eq!(negative_offset.declarations()[0].value(), "calc(-1 * var(--offset))");
 
         let gap = resolve(&parse("gap-4").expect("candidate is valid"), &theme, &registry)
             .expect("gap is registered");

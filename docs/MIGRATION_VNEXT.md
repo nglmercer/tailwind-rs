@@ -27,8 +27,10 @@ This release keeps the initial utilitycss behavior while making the candidate la
   `container-type-inline-size`, `container-type-size`, and `container-type-normal` define query containers.
   Container lengths are element-dependent, so container constraints are ordered as an independent
   specificity dimension rather than being reduced to viewport pixels.
-- `tailwind-v3-subset` and `tailwind-v4-subset` are explicit compatibility labels, not full
-  compatibility promises.
+- `tailwind-v3-subset` and `tailwind-v4-subset` now supply distinct versioned baseline themes
+  (including their palettes and breakpoints) before project overrides. They remain explicit scoped
+  compatibility labels with executable fixtures, not full compatibility promises or changes to
+  native resolver semantics.
 
 Consumers that persist parsed candidates SHOULD persist the grammar version alongside the raw
 candidate. Consumers that persist generated capability data SHOULD regenerate it from the active

@@ -1,0 +1,32 @@
+[
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "bg-blue-500",
+    "expected_css": ".bg-blue-500{background-color:oklch(62.3% 0.214 259.815);}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "bg-transparent",
+    "expected_css": ".bg-transparent{background-color:transparent;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "p-5",
+    "expected_css": ".p-5{padding:1.25rem;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "sm:p-5",
+    "expected_css": "@media (min-width: 40rem){.sm\\:p-5{padding:1.25rem;}}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "rounded-xl",
+    "expected_css": ".rounded-xl{border-radius:0.75rem;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "font-sans",
+    "expected_css": ".font-sans{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';}"
+  }
+]

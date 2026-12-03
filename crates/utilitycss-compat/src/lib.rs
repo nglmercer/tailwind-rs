@@ -7,7 +7,7 @@
 #![deny(missing_docs)]
 
 use serde::{Deserialize, Serialize};
-use utilitycss_compiler::{ExplainRequest, ResolutionStatus};
+use utilitycss_compiler::{CompilerConfig, ExplainRequest, ResolutionStatus};
 
 pub use utilitycss_compiler::CompatibilityProfile;
 pub use utilitycss_config::{CompatibilityPreset, Preset};
@@ -77,6 +77,22 @@ pub struct CompatibilityReport {
     pub failed: usize,
     /// Results in fixture input order.
     pub cases: Vec<CompatibilityCaseResult>,
+}
+
+/// Builds compiler configuration for a named compatibility preset.
+///
+/// The preset supplies its documented baseline theme while retaining the native utility and
+/// variant registries; callers may layer their own extensions on the returned configuration.
+#[must_use]
+pub fn compiler_config_for_preset(preset: CompatibilityPreset) -> CompilerConfig {
+    let file = utilitycss_config::ConfigFile::for_preset(preset);
+    CompilerConfig::new()
+        .with_theme(file.theme().clone())
+        .with_utility_registry(file.utilities().clone())
+        .with_variant_registry(file.variants().clone())
+        .with_preset_name(file.preset().name())
+        .with_browser_target(file.browser_target())
+        .with_serialization_mode(file.serialization_mode())
 }
 
 /// Converts a portable profile name to the compiler profile enum.

@@ -12,7 +12,7 @@
       "MANIFEST.json"
     ]
   },
-  "file_count": 269,
+  "file_count": 275,
   "files": [
     ".cargo/config.toml",
     ".github/SECURITY.md",
@@ -39,6 +39,8 @@
     "crates/utilitycss-compat/src/lib.rs",
     "crates/utilitycss-compat/tests/conformance.rs",
     "crates/utilitycss-compat/tests/fixtures/native.json",
+    "crates/utilitycss-compat/tests/fixtures/tailwind-v3.json",
+    "crates/utilitycss-compat/tests/fixtures/tailwind-v4.json",
     "crates/utilitycss-compiler/Cargo.toml",
     "crates/utilitycss-compiler/src/lib.rs",
     "crates/utilitycss-compiler/tests/conformance.rs",
@@ -49,6 +51,7 @@
     "crates/utilitycss-compiler/tests/fixtures/variants.json",
     "crates/utilitycss-config/Cargo.toml",
     "crates/utilitycss-config/src/lib.rs",
+    "crates/utilitycss-config/src/preset_themes.rs",
     "crates/utilitycss-css-ir/Cargo.toml",
     "crates/utilitycss-css-ir/src/lib.rs",
     "crates/utilitycss-css-ir/tests/browser_support.rs",
@@ -201,6 +204,7 @@
     "examples/bun/src/components/navigation/Sidebar.tsx",
     "examples/bun/src/components/navigation/Steps.tsx",
     "examples/bun/src/components/navigation/TabsDemo.tsx",
+    "examples/bun/src/components/tools/Motion.tsx",
     "examples/bun/src/components/ui/Icon.tsx",
     "examples/bun/src/components/ui/Tabs.tsx",
     "examples/bun/src/docs/AppShell.tsx",
@@ -218,6 +222,8 @@
     "examples/bun/src/docs/pages/layout.tsx",
     "examples/bun/src/docs/pages/mockup.tsx",
     "examples/bun/src/docs/pages/navigation.tsx",
+    "examples/bun/src/docs/pages/tools.tsx",
+    "examples/bun/src/hooks/useDialog.ts",
     "examples/bun/src/hooks/useHashRoute.ts",
     "examples/bun/src/index.html",
     "examples/bun/src/lab/CompilerLab.tsx",

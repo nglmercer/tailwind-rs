@@ -1969,7 +1969,7 @@ impl UtilityRegistry {
             ("border-b", SpacingEdge::Bottom),
             ("border-l", SpacingEdge::Left),
         ] {
-            registry.register(family, UtilityDefinition::BorderWidth { edge, order: 161 });
+            registry.register(family, UtilityDefinition::BorderWidth { edge, order: 43 });
         }
         for (family, edge) in [("space-x", SpacingEdge::X), ("space-y", SpacingEdge::Y)] {
             registry.register(family, UtilityDefinition::Space { edge, order: 23 });
@@ -2909,6 +2909,7 @@ pub fn resolve(
     let important = candidate.is_important();
     let mut resolved_value = None;
     let mut resolved_modifier = None;
+    let mut resolved_order = definition.order();
     let declarations = match definition {
         UtilityDefinition::Static { property, value, .. } => {
             if !safe_property(property) || unsafe_css_fragment(value) {
@@ -3309,6 +3310,7 @@ pub fn resolve(
             let value = required_value(utility.value(), family)?;
             if let Some(style) = border_style_value(value) {
                 ensure_no_modifier(utility.modifier(), family)?;
+                resolved_order = 161;
                 resolved_value = Some(ResolvedValue::Keyword(style.to_owned()));
                 border_side_declarations(*edge, "style", style, important)
             } else if border_value_is_width(value) {
@@ -3804,7 +3806,7 @@ pub fn resolve(
     Ok(ResolvedUtility {
         selector,
         declarations,
-        order: definition.order(),
+        order: resolved_order,
         value: resolved_value,
         modifier: resolved_modifier,
     })

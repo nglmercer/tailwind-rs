@@ -6299,7 +6299,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn composes_gradient_directions_and_color_stops() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();

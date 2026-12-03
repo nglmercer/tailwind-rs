@@ -419,7 +419,12 @@ impl VariantRegistry {
             .map(|variant| match variant.kind() {
                 VariantKind::Named { name, value } => self.get(name).map_or_else(
                     || {
-                        if (value.is_some() && matches!(name, "has" | "not" | "in" | "min" | "max"))
+                        if theme.breakpoint(name).is_some() {
+                            breakpoint_order(name, theme)
+                        } else if let Some(order) = width_variant_order(name, value, theme) {
+                            order
+                        } else if (value.is_some()
+                            && matches!(name, "has" | "not" | "in" | "min" | "max"))
                             || name.starts_with("has-")
                             || name.starts_with("not-")
                             || name.starts_with("in-")
@@ -948,18 +953,10 @@ fn breakpoint_width_px(value: &str) -> Option<f32> {
     Some(magnitude * scale)
 }
 
-/// Returns the deterministic ordering rank for a theme breakpoint.
-///
-/// Configured breakpoints rank by ascending min-width value so custom
-/// breakpoints interleave correctly with the built-in set. Equal widths break
-/// ties by name, and unparseable values sort after all parseable ones, also by
-/// name. Returns `None` when `name` is not a configured breakpoint.
-#[must_use]
-pub fn breakpoint_rank(name: &str, theme: &Theme) -> Option<u16> {
-    let tokens = theme.namespace("breakpoint")?;
-    if !tokens.contains_key(name) {
-        return None;
-    }
+fn ordered_breakpoints(theme: &Theme) -> Vec<(&str, Option<f32>)> {
+    let Some(tokens) = theme.namespace("breakpoint") else {
+        return Vec::new();
+    };
     let mut ordered: Vec<(&str, Option<f32>)> =
         tokens.iter().map(|(key, value)| (key.as_str(), breakpoint_width_px(value))).collect();
     ordered.sort_by(|left, right| {
@@ -973,9 +970,132 @@ pub fn breakpoint_rank(name: &str, theme: &Theme) -> Option<u16> {
         }
         .then_with(|| left.0.cmp(right.0))
     });
-    ordered.iter().position(|(key, _)| *key == name).map(|index| {
-        BREAKPOINT_RANK_BASE.saturating_add((index as u16).saturating_mul(BREAKPOINT_RANK_STEP))
-    })
+    ordered
+}
+
+fn breakpoint_rank_at(index: usize) -> u16 {
+    BREAKPOINT_RANK_BASE.saturating_add((index as u16).saturating_mul(BREAKPOINT_RANK_STEP))
+}
+
+/// Returns the deterministic ordering rank for a theme breakpoint.
+///
+/// Configured breakpoints rank by ascending min-width value so custom
+/// breakpoints interleave correctly with the built-in set. Equal widths break
+/// ties by name, and unparseable values sort after all parseable ones, also by
+/// name. Returns `None` when `name` is not a configured breakpoint.
+#[must_use]
+pub fn breakpoint_rank(name: &str, theme: &Theme) -> Option<u16> {
+    let ordered = ordered_breakpoints(theme);
+    if !ordered.iter().any(|(key, _)| *key == name) {
+        return None;
+    }
+    ordered.iter().position(|(key, _)| *key == name).map(breakpoint_rank_at)
+}
+
+fn inverse_breakpoint_rank(name: &str, theme: &Theme) -> Option<u16> {
+    let ordered = ordered_breakpoints(theme);
+    let parseable: Vec<&str> =
+        ordered.iter().filter_map(|(key, width)| width.map(|_| *key)).collect();
+    let position = parseable.iter().position(|key| *key == name)?;
+    Some(breakpoint_rank_at(parseable.len().saturating_sub(1).saturating_sub(position)))
+}
+
+fn responsive_width_order(width: f32, is_max: bool, theme: &Theme) -> u16 {
+    let ordered = ordered_breakpoints(theme);
+    let parseable_count = ordered.iter().filter(|(_, width)| width.is_some()).count();
+    let mut parseable: Vec<(usize, f32)> = ordered
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (_, width))| {
+            width.map(|width| {
+                if is_max {
+                    (parseable_count.saturating_sub(1).saturating_sub(index), -width)
+                } else {
+                    (index, width)
+                }
+            })
+        })
+        .collect();
+    if is_max {
+        parseable.sort_by(|left, right| {
+            left.1.partial_cmp(&right.1).unwrap_or(Ordering::Equal).then(left.0.cmp(&right.0))
+        });
+    }
+    let coordinate = if is_max { -width } else { width };
+    let Some(&(first_index, first_width)) = parseable.first() else {
+        return 500;
+    };
+    let &(last_index, last_width) = parseable.last().expect("parseable breakpoints are non-empty");
+    if coordinate < first_width {
+        return breakpoint_rank_at(first_index).saturating_sub(1);
+    }
+    if coordinate > last_width {
+        return breakpoint_rank_at(last_index).saturating_add(1);
+    }
+    for (lower, upper) in parseable.iter().zip(parseable.iter().skip(1)) {
+        if coordinate == lower.1 {
+            return breakpoint_rank_at(lower.0);
+        }
+        if coordinate == upper.1 {
+            return breakpoint_rank_at(upper.0);
+        }
+        if coordinate > lower.1 && coordinate < upper.1 {
+            let lower_rank = breakpoint_rank_at(lower.0);
+            let ratio = (coordinate - lower.1) / (upper.1 - lower.1);
+            let offset = ((ratio * f32::from(BREAKPOINT_RANK_STEP)).round() as u16)
+                .clamp(1, BREAKPOINT_RANK_STEP - 1);
+            return lower_rank.saturating_add(offset);
+        }
+    }
+    breakpoint_rank_at(first_index)
+}
+
+fn width_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
+    let (direction, named_key, width) = if let Some(value) = value {
+        if !matches!(name, "min" | "max") {
+            return None;
+        }
+        let width = match value {
+            ValueAst::Named(key) => {
+                return theme.breakpoint(key).and_then(|configured| {
+                    breakpoint_width_px(configured).map(|width| {
+                        let rank = if name == "min" {
+                            breakpoint_rank(key, theme)
+                        } else {
+                            inverse_breakpoint_rank(key, theme)
+                        };
+                        rank.unwrap_or_else(|| responsive_width_order(width, name == "max", theme))
+                    })
+                })
+            }
+            ValueAst::Arbitrary { content, .. } => {
+                decode_arbitrary(content).ok().and_then(|decoded| breakpoint_width_px(&decoded))
+            }
+            ValueAst::TypedArbitrary { hint: "length", content, .. } => {
+                decode_arbitrary(content).ok().and_then(|decoded| breakpoint_width_px(&decoded))
+            }
+            _ => None,
+        }?;
+        (name, None, width)
+    } else if let Some(key) = name.strip_prefix("min-") {
+        let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+        ("min", Some(key), width)
+    } else {
+        let key = name.strip_prefix("max-")?;
+        let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+        ("max", Some(key), width)
+    };
+    if let Some(key) = named_key {
+        let rank = if direction == "min" {
+            breakpoint_rank(key, theme)
+        } else {
+            inverse_breakpoint_rank(key, theme)
+        };
+        if let Some(rank) = rank {
+            return Some(rank);
+        }
+    }
+    Some(responsive_width_order(width, direction == "max", theme))
 }
 
 fn breakpoint_order(name: &str, theme: &Theme) -> u16 {
@@ -1172,6 +1292,22 @@ mod tests {
         assert_eq!(rank("lg:p-4"), 240);
         assert_eq!(rank("xl:p-4"), 250);
         assert_eq!(rank("2xl:p-4"), 260);
+    }
+
+    #[test]
+    fn width_variants_rank_by_responsive_width() {
+        let theme = Theme::default();
+        let registry = VariantRegistry::new();
+        let rank = |candidate: &str| {
+            let parsed = parse(candidate).expect("candidate is valid");
+            registry.order(&parsed, &theme)
+        };
+
+        assert!(rank("min-md:p-4") < rank("min-lg:p-4"));
+        assert!(rank("max-lg:p-4") < rank("max-md:p-4"));
+        assert!(rank("min-[37.5rem]:p-4") < rank("min-[45rem]:p-4"));
+        assert!(rank("min-[45rem]:p-4") < rank("min-[46rem]:p-4"));
+        assert!(rank("max-[40rem]:p-4") < rank("max-[37.5rem]:p-4"));
     }
 
     #[test]

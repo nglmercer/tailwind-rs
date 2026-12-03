@@ -2033,6 +2033,23 @@ mod tests {
     }
 
     #[test]
+    fn width_variants_cascade_from_outer_to_inner_widths() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="min-lg:p-6 min-md:p-2 max-lg:m-2 max-md:m-6"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.find(".min-md\\:p-2").unwrap() < css.find(".min-lg\\:p-6").unwrap());
+        assert!(css.find(".max-lg\\:m-2").unwrap() < css.find(".max-md\\:m-6").unwrap());
+    }
+
+    #[test]
     fn incremental_build_matches_a_clean_rebuild() {
         let first_id = SourceId::new("src/first.html");
         let second_id = SourceId::new("src/second.html");

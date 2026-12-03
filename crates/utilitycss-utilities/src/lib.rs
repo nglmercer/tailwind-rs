@@ -5005,7 +5005,10 @@ fn validate_typed_value(
                 matches!(hint, "color" | "length" | "percentage" | "number")
             }
         },
-        UtilityDefinition::Functional { namespace, .. } => typed_namespace_accepts(namespace, hint),
+        UtilityDefinition::Functional { namespace, .. } => {
+            (matches!(family, "from" | "via" | "to") && matches!(hint, "length" | "percentage"))
+                || typed_namespace_accepts(namespace, hint)
+        }
         UtilityDefinition::Static { .. }
         | UtilityDefinition::Composite { .. }
         | UtilityDefinition::AlignItems { .. }
@@ -6368,6 +6371,9 @@ mod tests {
             ("via-30%", "--tw-gradient-via-position", "30%"),
             ("to-90%", "--tw-gradient-to-position", "90%"),
             ("from-[2rem]", "--tw-gradient-from-position", "2rem"),
+            ("from-[percentage:20%]", "--tw-gradient-from-position", "20%"),
+            ("from-(length:--start)", "--tw-gradient-from-position", "var(--start)"),
+            ("to-(percentage:--end)", "--tw-gradient-to-position", "var(--end)"),
         ] {
             let resolved =
                 resolve(&parse(candidate).expect("gradient position is valid"), &theme, &registry)

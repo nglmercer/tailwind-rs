@@ -556,6 +556,21 @@
   },
   {
     "profile": "native",
+    "candidate": "from-[percentage:20%]",
+    "expected_css": ".from-\\[percentage\\:20\\%\\]{--tw-gradient-from-position:20%;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "from-(length:--start)",
+    "expected_css": ".from-\\(length\\:--start\\){--tw-gradient-from-position:var(--start);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "to-(percentage:--end)",
+    "expected_css": ".to-\\(percentage\\:--end\\){--tw-gradient-to-position:var(--end);}"
+  },
+  {
+    "profile": "native",
     "candidate": "bg-linear-45",
     "expected_css": ".bg-linear-45{--tw-gradient-from:transparent;--tw-gradient-via:transparent;--tw-gradient-to:color-mix(in srgb, var(--tw-gradient-from) 0%, transparent);--tw-gradient-from-position:0%;--tw-gradient-via-position:50%;--tw-gradient-to-position:100%;--tw-gradient-via-stops:var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-via-stops);background-image:linear-gradient(45deg, var(--tw-gradient-stops));}"
   },

@@ -2073,6 +2073,36 @@ mod tests {
     }
 
     #[test]
+    fn emits_spacing_base_when_numeric_spacing_fallback_is_used() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="p-5 leading-5 gap-x-5"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(!css.contains(":root{--spacing"));
+        assert!(css.contains("calc(var(--spacing, 0.25rem) * 5)"));
+
+        let mut custom = Compiler::new(
+            CompilerConfig::new()
+                .with_theme(utilitycss_theme::Theme::builder().spacing("DEFAULT", "0.5rem").build())
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        custom
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="p-5"></div>"#,
+            ))
+            .expect("source ID is valid");
+        assert!(custom.build().css().contains("calc(var(--spacing, 0.5rem) * 5)"));
+    }
+
+    #[test]
     fn compound_and_calc_widths_cascade_by_effective_interval() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

@@ -163,8 +163,10 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
         let prefix_len = leading_charset_prefix_len(&css);
         let (charset_prefix, stylesheet_body) = css.split_at(prefix_len);
-        css =
-            format!("{charset_prefix}{}{separator}{stylesheet_body}", reset_document.to_css(mode));
+        css = format!(
+            "{charset_prefix}@layer utilitycss-reset;{separator}{stylesheet_body}{separator}{}",
+            reset_document.to_css(mode)
+        );
     }
     StylesheetOutput::new(css, transformer.diagnostics)
 }
@@ -1228,15 +1230,25 @@ mod tests {
         let output = transform("@layer components { .button { @apply translate-x-4; } }");
 
         assert!(output.diagnostics().is_empty());
-        assert!(output.css().starts_with("@layer utilitycss-reset{"));
+        assert!(output.css().starts_with("@layer utilitycss-reset;"));
         assert!(
-            output.css().find("@layer utilitycss-reset{").expect("reset is emitted")
+            output.css().find("@layer utilitycss-reset;").expect("layer order is declared")
                 < output.css().find("@layer components").expect("authored layer is emitted")
         );
         assert!(output.css().contains("--tw-translate-x:1rem"));
 
         let encoded = transform("\u{feff}@charset \"utf-8\";.button { @apply translate-x-4; }");
-        assert!(encoded.css().starts_with("\u{feff}@charset \"utf-8\";@layer utilitycss-reset{"));
+        assert!(encoded.css().starts_with("\u{feff}@charset \"utf-8\";@layer utilitycss-reset;"));
+
+        let imported = transform("@import \"base.css\";.button { @apply translate-x-4; }");
+        assert!(
+            imported.css().find("@import").expect("import is preserved")
+                < imported.css().find(".button").expect("button rule is emitted")
+        );
+        assert!(
+            imported.css().find(".button").expect("button rule is emitted")
+                < imported.css().find("@layer utilitycss-reset{").expect("reset block is emitted")
+        );
     }
 
     #[test]

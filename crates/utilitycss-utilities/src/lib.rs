@@ -3377,6 +3377,27 @@ pub fn resolve(
                     ));
                 }
             }
+            if *kind == ColorKind::Background
+                && value.type_hint().is_none()
+                && matches!(value, ValueAst::Arbitrary { .. })
+            {
+                let image = safe_arbitrary(value.content(), family)?;
+                if is_background_image_value(&image) {
+                    ensure_no_modifier(utility.modifier(), family)?;
+                    resolved_value = Some(ResolvedValue::RawCss(image.clone()));
+                    return Ok(ResolvedUtility {
+                        selector: escape_class_selector(candidate.raw()),
+                        declarations: vec![declaration_with_dependencies(
+                            "background-image",
+                            image,
+                            important,
+                        )],
+                        order: definition.order(),
+                        value: resolved_value,
+                        modifier: None,
+                    });
+                }
+            }
             if *kind == ColorKind::Text
                 && value.type_hint().is_some_and(|hint| matches!(hint, "length" | "number"))
             {
@@ -4706,6 +4727,25 @@ fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<Stri
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
     }
+}
+
+fn is_background_image_value(value: &str) -> bool {
+    let value = value.trim_start().to_ascii_lowercase();
+    [
+        "url(",
+        "image-set(",
+        "-webkit-image-set(",
+        "linear-gradient(",
+        "radial-gradient(",
+        "conic-gradient(",
+        "repeating-linear-gradient(",
+        "repeating-radial-gradient(",
+        "repeating-conic-gradient(",
+        "cross-fade(",
+        "element(",
+    ]
+    .iter()
+    .any(|prefix| value.starts_with(prefix))
 }
 
 fn custom_property_reference(name: &str) -> String {

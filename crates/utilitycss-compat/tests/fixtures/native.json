@@ -593,5 +593,20 @@
     "profile": "native",
     "candidate": "bg-radial-[circle_at_center]",
     "expected_css": ".bg-radial-\\[circle_at_center\\]{--tw-gradient-from:transparent;--tw-gradient-via:transparent;--tw-gradient-to:color-mix(in srgb, var(--tw-gradient-from) 0%, transparent);--tw-gradient-from-position:0%;--tw-gradient-via-position:50%;--tw-gradient-to-position:100%;--tw-gradient-via-stops:var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-via-stops);background-image:radial-gradient(circle at center, var(--tw-gradient-stops));}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-[url(x)]",
+    "expected_css": ".bg-\\[url\\(x\\)\\]{background-image:url(x);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-[linear-gradient(red,blue)]",
+    "expected_css": ".bg-\\[linear-gradient\\(red\\,blue\\)\\]{background-image:linear-gradient(red,blue);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-[image-set(url(x)_1x)]",
+    "expected_css": ".bg-\\[image-set\\(url\\(x\\)_1x\\)\\]{background-image:image-set(url(x) 1x);}"
   }
 ]

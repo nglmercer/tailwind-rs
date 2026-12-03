@@ -2889,6 +2889,7 @@ pub fn resolve(
                 }
             };
             let value = validated_theme_value(&value, family)?;
+            let value = drop_shadow_function_value(&value);
             resolved_value = Some(ResolvedValue::RawCss(value.clone()));
             vec![
                 CssDeclaration::new("--tw-drop-shadow", value).with_important(important),
@@ -3524,6 +3525,17 @@ fn static_theme_value(raw: &str, property: &str, fallback: &str, theme: &Theme) 
         None
     };
     token.unwrap_or(fallback).to_owned()
+}
+
+fn drop_shadow_function_value(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        " ".to_owned()
+    } else if value.len() >= 12 && value[..12].eq_ignore_ascii_case("drop-shadow(") {
+        value.to_owned()
+    } else {
+        format!("drop-shadow({value})")
+    }
 }
 
 fn validated_theme_value(value: &str, family: &str) -> Result<String, UtilityError> {
@@ -4228,7 +4240,7 @@ mod tests {
         for (candidate, expected) in [
             ("drop-shadow", "drop-shadow(0 1px 2px rgb(0 0 0 / 0.1))"),
             ("drop-shadow-md", "drop-shadow(0 4px 3px rgb(0 0 0 / 0.07))"),
-            ("drop-shadow-none", "drop-shadow(0 0 #0000)"),
+            ("drop-shadow-none", " "),
         ] {
             let resolved =
                 resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
@@ -4244,6 +4256,23 @@ mod tests {
                 .any(|declaration| declaration.property() == "filter"
                     && declaration.value().contains("var(--tw-drop-shadow,)")));
         }
+    }
+
+    #[test]
+    fn wraps_arbitrary_drop_shadow_arguments() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let resolved = resolve(
+            &parse("drop-shadow-[0_4px_8px_#000]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("arbitrary drop-shadow is valid");
+
+        assert!(resolved.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-drop-shadow"
+                && declaration.value() == "drop-shadow(0 4px 8px #000)"
+        }));
     }
 
     #[test]

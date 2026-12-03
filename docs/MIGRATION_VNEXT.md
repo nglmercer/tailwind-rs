@@ -18,6 +18,10 @@ This release keeps the initial utilitycss behavior while making the candidate la
 - Transform utilities compose through axis-aware translate, rotate, skew, and scale variables;
   `transform-3d`/`transform-flat` control transform-style behavior. These are capability-parity
   additions with native semantics, not a byte-for-byte Tailwind compatibility claim.
+- Ring utilities compose widths, colors, offsets, inset behavior, and box shadows through CSS
+  custom properties. `ring` uses a 3px default width; numeric ring and ring-offset widths are
+  pixel lengths, while color modifiers use `color-mix`. This is capability parity with native
+  deterministic output, not byte-for-byte Tailwind compatibility.
 - `tailwind-v3-subset` and `tailwind-v4-subset` are explicit compatibility labels, not full
   compatibility promises.
 

@@ -510,6 +510,8 @@ pub struct CompositionOutput {
     pub uses_filter_custom_properties: bool,
     /// Whether the composed rules use composable transform custom properties.
     pub uses_transform_custom_properties: bool,
+    /// Whether the composed rules use composable ring custom properties.
+    pub uses_ring_custom_properties: bool,
 }
 
 impl CandidateInput {
@@ -833,6 +835,7 @@ impl Compiler {
         let mut document = CssDocument::new();
         let mut uses_filter_custom_properties = false;
         let mut uses_transform_custom_properties = false;
+        let mut uses_ring_custom_properties = false;
         let mut diagnostics = DiagnosticBag::new();
         for (raw, source_ids) in &self.candidate_sources {
             if source_ids.is_empty() {
@@ -856,6 +859,8 @@ impl Compiler {
                     uses_filter_custom_properties || rule_uses_filter_custom_properties(&rule);
                 uses_transform_custom_properties = uses_transform_custom_properties
                     || rule_uses_transform_custom_properties(&rule);
+                uses_ring_custom_properties =
+                    uses_ring_custom_properties || rule_uses_ring_custom_properties(&rule);
                 document.push(rule);
             }
             for diagnostic in entry.diagnostics {
@@ -875,10 +880,14 @@ impl Compiler {
             }
         }
 
-        if uses_filter_custom_properties || uses_transform_custom_properties {
+        if uses_filter_custom_properties
+            || uses_transform_custom_properties
+            || uses_ring_custom_properties
+        {
             let reset = composable_custom_property_reset_rule(
                 uses_filter_custom_properties,
                 uses_transform_custom_properties,
+                uses_ring_custom_properties,
             );
             for diagnostic in
                 browser_diagnostics(&reset.browser_support(self.config.browser_target()))
@@ -994,12 +1003,14 @@ impl Compiler {
         let uses_filter_custom_properties = rules.iter().any(rule_uses_filter_custom_properties);
         let uses_transform_custom_properties =
             rules.iter().any(rule_uses_transform_custom_properties);
+        let uses_ring_custom_properties = rules.iter().any(rule_uses_ring_custom_properties);
         rules.sort_by_key(|rule| rule.order());
         CompositionOutput {
             rules,
             diagnostics,
             uses_filter_custom_properties,
             uses_transform_custom_properties,
+            uses_ring_custom_properties,
         }
     }
 
@@ -1664,6 +1675,31 @@ fn rule_uses_transform_custom_properties(rule: &CssRule) -> bool {
         .is_some_and(|children| children.iter().any(rule_uses_transform_custom_properties))
 }
 
+fn rule_uses_ring_custom_properties(rule: &CssRule) -> bool {
+    rule.declarations().is_some_and(|declarations| {
+        declarations.iter().any(|declaration| {
+            declaration
+                .dependencies()
+                .iter()
+                .any(|dependency| is_ring_custom_property(&dependency.name))
+        })
+    }) || rule
+        .children()
+        .is_some_and(|children| children.iter().any(rule_uses_ring_custom_properties))
+}
+
+fn is_ring_custom_property(name: &str) -> bool {
+    matches!(
+        name,
+        "--tw-ring-inset"
+            | "--tw-ring-offset-width"
+            | "--tw-ring-offset-color"
+            | "--tw-ring-width"
+            | "--tw-ring-color"
+            | "--tw-shadow"
+    )
+}
+
 fn is_transform_custom_property(name: &str) -> bool {
     matches!(
         name,
@@ -1704,7 +1740,11 @@ fn is_filter_custom_property(name: &str) -> bool {
 /// Hosts that compose utilities outside normal candidate scanning can use this rule to keep
 /// composable variables from inheriting into unrelated descendants.
 #[must_use]
-pub fn composable_custom_property_reset_rule(filters: bool, transforms: bool) -> CssRule {
+pub fn composable_custom_property_reset_rule(
+    filters: bool,
+    transforms: bool,
+    rings: bool,
+) -> CssRule {
     let mut declarations = Vec::new();
     if filters {
         declarations.extend(
@@ -1746,6 +1786,20 @@ pub fn composable_custom_property_reset_rule(filters: bool, transforms: bool) ->
                 ("--tw-scale-x", "1"),
                 ("--tw-scale-y", "1"),
                 ("--tw-scale-z", "1"),
+            ]
+            .into_iter()
+            .map(|(property, value)| CssDeclaration::new(property, value)),
+        );
+    }
+    if rings {
+        declarations.push(CssDeclaration::new("--tw-ring-inset", " "));
+        declarations.extend(
+            [
+                ("--tw-ring-offset-width", "0px"),
+                ("--tw-ring-offset-color", "#fff"),
+                ("--tw-ring-width", "0px"),
+                ("--tw-ring-color", "rgb(59 130 246 / 0.5)"),
+                ("--tw-shadow", "0 0 #0000"),
             ]
             .into_iter()
             .map(|(property, value)| CssDeclaration::new(property, value)),
@@ -2269,6 +2323,29 @@ mod tests {
         assert!(
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".translate-x-4{").expect("transform rule is emitted")
+        );
+    }
+
+    #[test]
+    fn ring_custom_properties_are_reset_before_ring_rules() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="shadow-md ring ring-offset-2 ring-inset"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("--tw-ring-inset: ;"));
+        assert!(css.contains("--tw-ring-width:0px;"));
+        assert!(css.contains("--tw-ring-offset-width:0px;"));
+        assert!(css.contains("--tw-shadow:0 0 #0000;"));
+        assert!(
+            css.find("@layer utilitycss-reset{").expect("reset is emitted")
+                < css.find(".ring{").expect("ring rule is emitted")
         );
     }
 

@@ -91,6 +91,8 @@ enum Command {
     Explain(CandidateArgs),
     /// Validate one candidate using the active semantic registry.
     Validate(CandidateArgs),
+    /// Merge conflicting classes in a whitespace-separated class list.
+    Merge(MergeArgs),
     /// Generate machine-readable compiler capabilities and reference artifacts.
     Capabilities(CapabilitiesArgs),
 }
@@ -108,6 +110,15 @@ struct CandidateArgs {
     /// Emit the complete machine-readable result as JSON.
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Clone, Debug, Args)]
+struct MergeArgs {
+    /// Whitespace-separated class list to merge.
+    classes: String,
+    /// Read declarative JSON or CSS configuration.
+    #[arg(long, value_name = "PATH")]
+    config: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Args)]
@@ -175,7 +186,7 @@ where
     }
     if matches!(
         arguments.first().map(String::as_str),
-        Some("explain" | "validate" | "capabilities")
+        Some("explain" | "validate" | "merge" | "capabilities")
     ) {
         let cli = Cli::try_parse_from(std::iter::once("utilitycss".to_owned()).chain(arguments))
             .map_err(|error| usage(error.to_string()))?;
@@ -271,6 +282,14 @@ fn run_introspection(command: Command) -> Result<(), CliError> {
                 Err(CliError::Diagnostics)
             }
         }
+        Command::Merge(args) => {
+            let file = load_config_file(args.config.as_deref())?;
+            println!(
+                "{}",
+                utilitycss_merge::merge_classes(&args.classes, file.theme(), file.utilities())
+            );
+            Ok(())
+        }
         Command::Capabilities(args) => {
             let compiler = make_introspection_compiler(args.config.as_deref())?;
             let artifacts = compiler.generated_artifacts();
@@ -295,15 +314,19 @@ fn run_introspection(command: Command) -> Result<(), CliError> {
             Ok(())
         }
         Command::Build(_) | Command::Watch(_) => {
-            Err(usage("introspection command expected: explain, validate, or capabilities"))
+            Err(usage("introspection command expected: explain, validate, merge, or capabilities"))
         }
     }
 }
 
-fn make_introspection_compiler(config: Option<&Path>) -> Result<Compiler, CliError> {
-    let file = config
+fn load_config_file(config: Option<&Path>) -> Result<ConfigFile, CliError> {
+    config
         .map_or_else(|| Ok(ConfigFile::default()), utilitycss_config::load)
-        .map_err(CliError::Config)?;
+        .map_err(CliError::Config)
+}
+
+fn make_introspection_compiler(config: Option<&Path>) -> Result<Compiler, CliError> {
+    let file = load_config_file(config)?;
     Ok(Compiler::new(
         CompilerConfig::new()
             .with_theme(file.theme().clone())
@@ -341,7 +364,10 @@ fn parse_options(arguments: Vec<String>, watch: bool) -> Result<Options, CliErro
         Command::Watch(watch) => {
             (watch.common, watch.once, Duration::from_millis(watch.interval_ms.max(1)))
         }
-        Command::Explain(_) | Command::Validate(_) | Command::Capabilities(_) => {
+        Command::Explain(_)
+        | Command::Validate(_)
+        | Command::Merge(_)
+        | Command::Capabilities(_) => {
             return Err(usage("build or watch command expected"));
         }
     };

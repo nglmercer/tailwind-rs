@@ -1809,6 +1809,7 @@ dependencies = [
  "utilitycss-css-ir",
  "utilitycss-diagnostics",
  "utilitycss-extractor",
+ "utilitycss-merge",
  "utilitycss-scanner",
  "utilitycss-span",
  "utilitycss-stylesheet",
@@ -1899,6 +1900,16 @@ dependencies = [
  "utilitycss-scanner",
  "utilitycss-span",
  "utilitycss-swc",
+]
+
+[[package]]
+name = "utilitycss-merge"
+version = "0.1.0"
+dependencies = [
+ "utilitycss-css-ir",
+ "utilitycss-syntax",
+ "utilitycss-theme",
+ "utilitycss-utilities",
 ]
 
 [[package]]

@@ -1,0 +1,19 @@
+[package]
+name = "utilitycss-merge"
+description = "Semantic conflict merging for utilitycss class lists."
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+
+[dependencies]
+utilitycss-css-ir = { version = "0.1.0", path = "../utilitycss-css-ir" }
+utilitycss-syntax = { version = "0.1.0", path = "../utilitycss-syntax" }
+utilitycss-theme = { version = "0.1.0", path = "../utilitycss-theme" }
+utilitycss-utilities = { version = "0.1.0", path = "../utilitycss-utilities" }
+
+[lints]
+workspace = true

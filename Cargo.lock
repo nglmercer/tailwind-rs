@@ -2014,6 +2014,7 @@ dependencies = [
 name = "utilitycss-utilities"
 version = "0.1.0"
 dependencies = [
+ "cssparser",
  "serde",
  "utilitycss-css-ir",
  "utilitycss-diagnostics",

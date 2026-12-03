@@ -10,6 +10,7 @@ homepage.workspace = true
 readme.workspace = true
 
 [dependencies]
+cssparser = "0.37.0"
 serde = { version = "1", features = ["derive"] }
 utilitycss-css-ir = { version = "0.1.0", path = "../utilitycss-css-ir" }
 utilitycss-diagnostics = { version = "0.1.0", path = "../utilitycss-diagnostics" }

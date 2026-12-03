@@ -5058,30 +5058,49 @@ fn box_shadow_color_value(
 }
 
 fn shadow_color_custom_properties(shadow: &str, color_variable: &str) -> Option<(String, String)> {
-    let mut fallback = String::with_capacity(shadow.len() + 32);
-    let mut colored = String::with_capacity(shadow.len() + 24);
-    let mut cursor = 0;
+    let layers = top_level_comma_parts(shadow);
+    let mut fallback_layers = Vec::with_capacity(layers.len());
+    let mut colored_layers = Vec::with_capacity(layers.len());
     let mut replaced = false;
-    while let Some((start, end)) = next_shadow_color(shadow, cursor) {
-        fallback.push_str(&shadow[cursor..start]);
-        fallback.push_str("var(");
-        fallback.push_str(color_variable);
-        fallback.push_str(", ");
-        fallback.push_str(&shadow[start..end]);
-        fallback.push(')');
-        colored.push_str(&shadow[cursor..start]);
-        colored.push_str("var(");
-        colored.push_str(color_variable);
-        colored.push(')');
-        cursor = end;
-        replaced = true;
+    for layer in layers {
+        let trimmed = layer.trim();
+        let mut fallback = String::with_capacity(trimmed.len() + 32);
+        let mut colored = String::with_capacity(trimmed.len() + 24);
+        let mut cursor = 0;
+        let mut layer_replaced = false;
+        while let Some((start, end)) = next_shadow_color(trimmed, cursor) {
+            fallback.push_str(&trimmed[cursor..start]);
+            fallback.push_str("var(");
+            fallback.push_str(color_variable);
+            fallback.push_str(", ");
+            fallback.push_str(&trimmed[start..end]);
+            fallback.push(')');
+            colored.push_str(&trimmed[cursor..start]);
+            colored.push_str("var(");
+            colored.push_str(color_variable);
+            colored.push(')');
+            cursor = end;
+            layer_replaced = true;
+            replaced = true;
+        }
+        fallback.push_str(&trimmed[cursor..]);
+        colored.push_str(&trimmed[cursor..]);
+        if !layer_replaced && !trimmed.is_empty() && !is_none_shadow(trimmed) {
+            fallback.push_str(" var(");
+            fallback.push_str(color_variable);
+            fallback.push_str(", currentColor)");
+            colored.push_str(" var(");
+            colored.push_str(color_variable);
+            colored.push(')');
+            replaced = true;
+        }
+        fallback_layers.push(fallback);
+        colored_layers.push(colored);
     }
     if !replaced {
         return None;
     }
-    fallback.push_str(&shadow[cursor..]);
-    colored.push_str(&shadow[cursor..]);
-    Some((fallback, colored))
+    Some((fallback_layers.join(","), colored_layers.join(",")))
 }
 
 fn next_shadow_color(shadow: &str, cursor: usize) -> Option<(usize, usize)> {
@@ -5121,6 +5140,20 @@ fn next_shadow_color(shadow: &str, cursor: usize) -> Option<(usize, usize)> {
             _ if parentheses == 0 => {
                 if let Some(end) = rgb_shadow_color_end(shadow, index) {
                     return Some((index, end));
+                }
+                if bytes[index].is_ascii_alphabetic() && shadow_color_boundary(shadow, index) {
+                    let mut end = index + 1;
+                    while end < bytes.len()
+                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-')
+                    {
+                        end += 1;
+                    }
+                    let ident = &shadow[index..end];
+                    if cssparser::color::parse_named_color(ident).is_ok()
+                        || ident.eq_ignore_ascii_case("currentcolor")
+                    {
+                        return Some((index, end));
+                    }
                 }
             }
             _ => {}
@@ -5612,11 +5645,12 @@ fn typed_namespace_accepts(namespace: &ValueNamespace, hint: &str) -> bool {
         | ValueNamespace::Radius => matches!(hint, "length" | "percentage" | "number"),
         ValueNamespace::Color => hint == "color",
         ValueNamespace::FontFamily
-        | ValueNamespace::TextShadow
         | ValueNamespace::Duration
         | ValueNamespace::Ease
         | ValueNamespace::ZIndex => false,
-        ValueNamespace::Shadow | ValueNamespace::InsetShadow => hint == "color",
+        ValueNamespace::Shadow | ValueNamespace::InsetShadow | ValueNamespace::TextShadow => {
+            hint == "color"
+        }
         ValueNamespace::FontSize | ValueNamespace::LineHeight => {
             matches!(hint, "length" | "number")
         }
@@ -6209,38 +6243,38 @@ fn shadow_modifier(
     family: &str,
 ) -> Result<(String, ResolvedValue), UtilityError> {
     let (alpha, typed_modifier) = color_modifier(modifier, family)?;
-    let mut output = String::with_capacity(shadow.len() + alpha.len() + 3);
-    let mut cursor = 0;
+    let layers = top_level_comma_parts(shadow);
+    let mut output_layers = Vec::with_capacity(layers.len());
     let mut replaced = false;
-    while cursor < shadow.len() {
-        let Some((relative, open_end)) = shadow[cursor..].char_indices().find_map(|(offset, _)| {
-            let tail = shadow.get(cursor + offset..)?;
-            if tail.starts_with("rgb(") || tail.starts_with("rgba(") {
-                Some((offset, cursor + offset + tail.find('(')? + 1))
-            } else {
-                None
-            }
-        }) else {
-            output.push_str(&shadow[cursor..]);
-            break;
-        };
-        let function_start = cursor + relative;
-        let Some(close) = matching_parenthesis(shadow, open_end) else {
-            return Err(UtilityError::new(UtilityErrorKind::InvalidModifier, family, Some(shadow)));
-        };
-        output.push_str(&shadow[cursor..function_start]);
-        let function_name_end = open_end;
-        output.push_str(&shadow[function_start..function_name_end]);
-        let inner = &shadow[open_end..close];
-        output.push_str(&shadow_color_with_alpha(inner, &alpha));
-        output.push(')');
-        cursor = close + 1;
-        replaced = true;
+    for layer in layers {
+        let trimmed = layer.trim();
+        let mut output = String::with_capacity(trimmed.len() + alpha.len() + 32);
+        let mut cursor = 0;
+        let mut layer_replaced = false;
+        while let Some((start, end)) = next_shadow_color(trimmed, cursor) {
+            output.push_str(&trimmed[cursor..start]);
+            output.push_str("color-mix(in srgb, ");
+            output.push_str(&trimmed[start..end]);
+            output.push(' ');
+            output.push_str(&alpha);
+            output.push_str(", transparent)");
+            cursor = end;
+            layer_replaced = true;
+            replaced = true;
+        }
+        output.push_str(&trimmed[cursor..]);
+        if !layer_replaced && !trimmed.is_empty() && !is_none_shadow(trimmed) {
+            output.push_str(" color-mix(in srgb, currentColor ");
+            output.push_str(&alpha);
+            output.push_str(", transparent)");
+            replaced = true;
+        }
+        output_layers.push(output);
     }
     if !replaced {
         return Err(UtilityError::new(UtilityErrorKind::InvalidModifier, family, Some(shadow)));
     }
-    Ok((output, typed_modifier))
+    Ok((output_layers.join(","), typed_modifier))
 }
 
 fn matching_parenthesis(input: &str, open_end: usize) -> Option<usize> {
@@ -6258,16 +6292,6 @@ fn matching_parenthesis(input: &str, open_end: usize) -> Option<usize> {
         }
     }
     None
-}
-
-fn shadow_color_with_alpha(color: &str, alpha: &str) -> String {
-    if let Some(index) = color.rfind('/') {
-        return format!("{} / {}", color[..index].trim_end(), alpha);
-    }
-    if let Some(index) = color.rfind(',') {
-        return format!("{},{}", color[..index].trim_end(), alpha);
-    }
-    format!("{} / {alpha}", color.trim_end())
 }
 
 fn resolved_value_for_namespace(value: String, namespace: &ValueNamespace) -> ResolvedValue {
@@ -7614,6 +7638,30 @@ mod tests {
         )
         .expect("theme color composes with text shadows");
         assert_eq!(resolved.declarations()[0].value(), "#ef4444");
+
+        let typed = resolve(
+            &parse("text-shadow-[color:red]").expect("candidate is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect("typed text-shadow color resolves");
+        assert_eq!(typed.declarations()[0].property(), "--tw-text-shadow-color");
+
+        let arbitrary = resolve(
+            &parse("text-shadow-[0_1px_2px_red]").expect("candidate is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect("arbitrary named-color shadow resolves");
+        assert!(arbitrary.declarations()[1].value().contains("var(--tw-text-shadow-color)"));
+
+        let modified = resolve(
+            &parse("text-shadow-[0_1px_2px_#000]/50").expect("candidate is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect("hex shadow accepts alpha modifiers");
+        assert!(modified.declarations()[0].value().contains("color-mix"));
     }
 
     #[test]

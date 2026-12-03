@@ -800,6 +800,8 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "overflow-y",
     "overscroll-x",
     "overscroll-y",
+    "gap-x",
+    "gap-y",
     "grid-flow",
     "auto-cols",
     "auto-rows",

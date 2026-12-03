@@ -1885,8 +1885,9 @@ pub fn composable_custom_property_reset_rule_with_masks(
         for edge in ["left", "right", "bottom", "top"] {
             declarations.push(CssDeclaration::new(
                 format!("--tw-mask-{edge}"),
-                "linear-gradient(#fff, #fff)",
+                "linear-gradient(transparent,transparent)",
             ));
+            declarations.push(CssDeclaration::new(format!("--tw-mask-{edge}-composite"), "initial"));
             for (stop, position, color) in [("from", "0%", "black"), ("to", "100%", "transparent")]
             {
                 declarations.push(CssDeclaration::new(

@@ -6,7 +6,7 @@
 use std::{cmp::Ordering, collections::BTreeMap, error::Error, fmt};
 
 use serde::Serialize;
-use utilitycss_css_ir::CssRule;
+use utilitycss_css_ir::{ContainerWidthOrder, CssRule, CONTAINER_WIDTH_ORDER_ZERO};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{SourceId, Span};
 use utilitycss_syntax::{decode_arbitrary, CandidateAst, ValueAst, VariantAst, VariantKind};
@@ -1390,39 +1390,38 @@ fn ordered_float_bits(value: f32) -> u32 {
 /// Returns the conservative container-width interval ordering component for a candidate.
 ///
 /// Lengths keep their unit dimension instead of being reduced to pixels: equal units order by
-/// magnitude, while different units remain in separate deterministic families because their used
-/// values can depend on the queried container. Unparseable lengths still receive a nonzero key so
-/// unconstrained base rules sort first.
+/// magnitude, while different units remain in separate slots because their used values can depend
+/// on the queried container. Shared constraints in one unit therefore cannot mask ordering in
+/// another unit. Unparseable lengths still receive a nonzero key so unconstrained base rules sort
+/// first.
 #[must_use]
-pub fn container_width_constraint_ordering(candidate: &CandidateAst<'_>, theme: &Theme) -> u64 {
-    let mut lower = None;
-    let mut upper = None;
+pub fn container_width_constraint_ordering(
+    candidate: &CandidateAst<'_>,
+    theme: &Theme,
+) -> ContainerWidthOrder {
+    let mut ordering = CONTAINER_WIDTH_ORDER_ZERO;
     for variant in candidate.variants() {
         let VariantKind::Named { name, value } = variant.kind() else {
             continue;
         };
-        let Some((is_max, key)) = container_width_key(name, value, theme) else {
+        let Some((is_max, unit, magnitude)) = container_width_key(name, value, theme) else {
             continue;
         };
         if is_max {
-            upper = Some(upper.map_or(key, |current: u32| current.min(key)));
+            let inverted = ((1_u32 << 28) - 1).saturating_sub(magnitude);
+            ordering[1][unit] = ordering[1][unit].max(inverted);
         } else {
-            lower = Some(lower.map_or(key, |current: u32| current.max(key)));
+            ordering[0][unit] = ordering[0][unit].max(magnitude);
         }
     }
-    if lower.is_none() && upper.is_none() {
-        return 0;
-    }
-    let lower_key = lower.unwrap_or(0);
-    let upper_key = upper.map_or(0, |key| u32::MAX - key);
-    (u64::from(lower_key) << 32) | u64::from(upper_key)
+    ordering
 }
 
 fn container_width_key(
     name: &str,
     value: Option<ValueAst<'_>>,
     theme: &Theme,
-) -> Option<(bool, u32)> {
+) -> Option<(bool, usize, u32)> {
     let (is_max, width) = if let Some(value) = value {
         if !matches!(name, "cq" | "cq-max") {
             return None;
@@ -1441,10 +1440,11 @@ fn container_width_key(
         (false, key.to_owned())
     };
     let width = theme.breakpoint(&width).unwrap_or(&width);
-    Some((is_max, container_length_key(width)))
+    let (unit, magnitude) = container_length_key(width);
+    Some((is_max, unit, magnitude))
 }
 
-fn container_length_key(value: &str) -> u32 {
+fn container_length_key(value: &str) -> (usize, u32) {
     let trimmed = value.trim();
     let split = trimmed
         .char_indices()
@@ -1452,9 +1452,6 @@ fn container_length_key(value: &str) -> u32 {
         .map_or(trimmed.len(), |(index, _)| index);
     let (number, unit) = trimmed.split_at(split);
     let magnitude = number.parse::<f32>().ok().filter(|value| value.is_finite());
-    let Some(magnitude) = magnitude else {
-        return (15 << 28) | 1;
-    };
     let unit_rank = match unit.trim().to_ascii_lowercase().as_str() {
         "" | "px" => 0,
         "rem" => 1,
@@ -1470,7 +1467,10 @@ fn container_length_key(value: &str) -> u32 {
         "%" => 11,
         _ => 15,
     };
-    (unit_rank << 28) | (ordered_float_bits(magnitude) >> 4)
+    let Some(magnitude) = magnitude else {
+        return (15, 1);
+    };
+    (unit_rank, ordered_float_bits(magnitude) >> 4)
 }
 
 /// Returns the responsive-width interval ordering component for a candidate.

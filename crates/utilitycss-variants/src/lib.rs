@@ -1327,7 +1327,7 @@ fn width_variant<'a>(
         };
         return Some(WidthVariant { is_max: name == "max", named_key, width });
     }
-    if name == "cq" || name.starts_with("cq-") {
+    if name.starts_with("cq-") {
         return None;
     }
     if let Some(width) = theme.breakpoint(name).and_then(breakpoint_width_px) {
@@ -1787,6 +1787,13 @@ mod tests {
             width_variant_ordering(&parsed, &prefixed_theme, &VariantRegistry::new())
         };
         assert!(prefixed_key("sm:p-4") < prefixed_key("max-sm:p-4"));
+    }
+
+    #[test]
+    fn exact_cq_theme_breakpoint_contributes_to_width_ordering() {
+        let theme = Theme::builder().breakpoint("cq", "100px").build();
+        let candidate = parse("cq:p-2").expect("candidate is valid");
+        assert_ne!(width_variant_ordering(&candidate, &theme, &VariantRegistry::new()), 0);
     }
 
     #[test]

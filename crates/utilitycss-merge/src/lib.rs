@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use utilitycss_css_ir::CssDeclaration;
-use utilitycss_syntax::parse;
+use utilitycss_syntax::{parse, CandidateAst, ValueAst};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::{resolve, UtilityRegistry};
 
@@ -37,7 +37,9 @@ pub fn merge_classes(input: &str, theme: &Theme, registry: &UtilityRegistry) -> 
             continue;
         };
         let covered = covered_by_scope.entry(class.scope.clone()).or_default();
-        if class.dimensions.iter().all(|dimension| covered.contains(dimension)) {
+        if class.conflict_group.as_ref().is_some_and(|group| covered.contains(group))
+            || class.dimensions.iter().all(|dimension| covered.contains(dimension))
+        {
             keep[index] = false;
         } else {
             covered.extend(class.coverage.iter().cloned());
@@ -57,6 +59,7 @@ struct ClassDimensions {
     scope: String,
     dimensions: HashSet<String>,
     coverage: HashSet<String>,
+    conflict_group: Option<String>,
 }
 
 impl ClassDimensions {
@@ -67,6 +70,8 @@ impl ClassDimensions {
             candidate.variants().iter().map(|variant| variant.raw()).collect::<Vec<_>>().join(":");
         scope.push_str(if candidate.is_important() { "|important" } else { "|normal" });
         let target = selector_target(resolved.selector()).to_owned();
+        let conflict_group = outline_style_conflict_group(&candidate)
+            .map(|group| format!("{target}|utility-group:{group}"));
         let builtin_container = candidate.utility().raw() == "container"
             && resolved.order() == 9
             && resolved.declarations().len() == 1
@@ -84,11 +89,28 @@ impl ClassDimensions {
             .flat_map(declaration_coverage)
             .map(|dimension| format!("{target}|{dimension}"))
             .collect();
+        if let Some(group) = &conflict_group {
+            coverage.insert(group.clone());
+        }
         if builtin_container {
             dimensions.insert("container-responsive-max-widths".to_owned());
             coverage.insert("container-responsive-max-widths".to_owned());
         }
-        Some(Self { scope, dimensions, coverage })
+        Some(Self { scope, dimensions, coverage, conflict_group })
+    }
+}
+
+fn outline_style_conflict_group(candidate: &CandidateAst<'_>) -> Option<&'static str> {
+    let utility = candidate.utility();
+    if utility.family() != "outline" {
+        return None;
+    }
+    match utility.value() {
+        None => Some("style"),
+        Some(ValueAst::Named("solid" | "dashed" | "dotted" | "double" | "hidden" | "none")) => {
+            Some("style")
+        }
+        _ => None,
     }
 }
 
@@ -259,6 +281,12 @@ mod tests {
         assert_eq!(merge("ps-4 pe-2 p-4"), "p-4");
         assert_eq!(merge("p-8 px-4 py-4"), "px-4 py-4");
         assert_eq!(merge("m-8 mx-4 my-4"), "mx-4 my-4");
+    }
+
+    #[test]
+    fn later_outline_styles_replace_composite_hidden_outlines() {
+        assert_eq!(merge("focus:outline-hidden focus:outline-dashed"), "focus:outline-dashed");
+        assert_eq!(merge("outline-2 outline-dashed"), "outline-2 outline-dashed");
     }
 
     #[test]

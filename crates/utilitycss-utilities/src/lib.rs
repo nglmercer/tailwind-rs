@@ -453,6 +453,40 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         UtilityDefinition::functional("text-shadow", ValueNamespace::TextShadow, false, false, 188),
     );
 
+    registry.register("mask-linear", UtilityDefinition::mask(MaskKind::LinearPosition, 230));
+    registry.register("mask-radial", UtilityDefinition::mask(MaskKind::RadialSize, 230));
+    registry.register("mask-radial-at", UtilityDefinition::mask(MaskKind::RadialPosition, 230));
+    registry.register("mask-conic", UtilityDefinition::mask(MaskKind::ConicPosition, 230));
+    for (family, gradient, stop) in [
+        ("mask-linear-from", MaskGradient::Linear, MaskStop::From),
+        ("mask-linear-to", MaskGradient::Linear, MaskStop::To),
+        ("mask-radial-from", MaskGradient::Radial, MaskStop::From),
+        ("mask-radial-to", MaskGradient::Radial, MaskStop::To),
+        ("mask-conic-from", MaskGradient::Conic, MaskStop::From),
+        ("mask-conic-to", MaskGradient::Conic, MaskStop::To),
+    ] {
+        registry.register(
+            family,
+            UtilityDefinition::mask(MaskKind::GradientStop { gradient, stop }, 230),
+        );
+    }
+    for (family, edges, stop) in [
+        ("mask-x-from", &["right", "left"][..], MaskStop::From),
+        ("mask-x-to", &["right", "left"][..], MaskStop::To),
+        ("mask-y-from", &["top", "bottom"][..], MaskStop::From),
+        ("mask-y-to", &["top", "bottom"][..], MaskStop::To),
+        ("mask-t-from", &["top"][..], MaskStop::From),
+        ("mask-t-to", &["top"][..], MaskStop::To),
+        ("mask-r-from", &["right"][..], MaskStop::From),
+        ("mask-r-to", &["right"][..], MaskStop::To),
+        ("mask-b-from", &["bottom"][..], MaskStop::From),
+        ("mask-b-to", &["bottom"][..], MaskStop::To),
+        ("mask-l-from", &["left"][..], MaskStop::From),
+        ("mask-l-to", &["left"][..], MaskStop::To),
+    ] {
+        registry.register(family, UtilityDefinition::mask(MaskKind::EdgeStop { edges, stop }, 230));
+    }
+
     for (name, property, value, order) in [
         ("text-left", "text-align", "left", 125),
         ("text-center", "text-align", "center", 125),
@@ -557,6 +591,21 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("mask-repeat-round", "mask-repeat", "round", 230),
         ("mask-repeat-space", "mask-repeat", "space", 230),
         ("mask-no-clip", "mask-clip", "no-clip", 230),
+        ("mask-circle", "--tw-mask-radial-shape", "circle", 230),
+        ("mask-ellipse", "--tw-mask-radial-shape", "ellipse", 230),
+        ("mask-radial-closest-side", "--tw-mask-radial-size", "closest-side", 230),
+        ("mask-radial-farthest-side", "--tw-mask-radial-size", "farthest-side", 230),
+        ("mask-radial-closest-corner", "--tw-mask-radial-size", "closest-corner", 230),
+        ("mask-radial-farthest-corner", "--tw-mask-radial-size", "farthest-corner", 230),
+        ("mask-radial-at-top", "--tw-mask-radial-position", "top", 230),
+        ("mask-radial-at-top-left", "--tw-mask-radial-position", "top left", 230),
+        ("mask-radial-at-top-right", "--tw-mask-radial-position", "top right", 230),
+        ("mask-radial-at-bottom", "--tw-mask-radial-position", "bottom", 230),
+        ("mask-radial-at-bottom-left", "--tw-mask-radial-position", "bottom left", 230),
+        ("mask-radial-at-bottom-right", "--tw-mask-radial-position", "bottom right", 230),
+        ("mask-radial-at-left", "--tw-mask-radial-position", "left", 230),
+        ("mask-radial-at-right", "--tw-mask-radial-position", "right", 230),
+        ("mask-radial-at-center", "--tw-mask-radial-position", "center", 230),
         ("fill-none", "fill", "none", 229),
         ("stroke-none", "stroke", "none", 229),
         ("stroke-0", "stroke-width", "0", 229),
@@ -1222,6 +1271,72 @@ impl TransformOperation {
     }
 }
 
+/// A mask gradient family targeted by a composable mask utility.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum MaskGradient {
+    /// Linear mask gradient.
+    Linear,
+    /// Radial mask gradient.
+    Radial,
+    /// Conic mask gradient.
+    Conic,
+}
+
+impl MaskGradient {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::Radial => "radial",
+            Self::Conic => "conic",
+        }
+    }
+}
+
+/// A mask gradient color stop.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum MaskStop {
+    /// Starting stop.
+    From,
+    /// Ending stop.
+    To,
+}
+
+impl MaskStop {
+    fn name(self) -> &'static str {
+        match self {
+            Self::From => "from",
+            Self::To => "to",
+        }
+    }
+}
+
+/// A composable CSS mask operation.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum MaskKind {
+    /// Linear gradient angle or direction position.
+    LinearPosition,
+    /// Radial gradient size or complete shorthand input.
+    RadialSize,
+    /// Radial gradient center position.
+    RadialPosition,
+    /// Conic gradient angle.
+    ConicPosition,
+    /// A color or positional gradient stop.
+    GradientStop {
+        /// Target gradient family.
+        gradient: MaskGradient,
+        /// Stop updated by the utility.
+        stop: MaskStop,
+    },
+    /// A color or positional edge-mask stop.
+    EdgeStop {
+        /// Edges updated by the utility.
+        edges: &'static [&'static str],
+        /// Stop updated by the utility.
+        stop: MaskStop,
+    },
+}
+
 /// A semantic utility definition registered under a family name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UtilityDefinition {
@@ -1373,6 +1488,13 @@ pub enum UtilityDefinition {
         /// Stable utility ordering rank.
         order: u16,
     },
+    /// A composable mask gradient or edge utility.
+    Mask {
+        /// Mask operation emitted by the utility.
+        kind: MaskKind,
+        /// Stable utility ordering rank.
+        order: u16,
+    },
     /// A declarative one-property value utility.
     Functional {
         /// CSS property emitted by the family.
@@ -1433,6 +1555,12 @@ impl UtilityDefinition {
     #[must_use]
     pub const fn ring(offset: bool, order: u16) -> Self {
         Self::Ring { offset, order }
+    }
+
+    /// Creates a composable mask utility.
+    #[must_use]
+    pub const fn mask(kind: MaskKind, order: u16) -> Self {
+        Self::Mask { kind, order }
     }
 
     /// Creates a functional one-property utility backed by a value namespace.
@@ -1545,6 +1673,29 @@ impl UtilityDefinition {
                 hash = hash_bool(hash, *start);
                 hash_u16(hash, *order)
             }
+            Self::Mask { kind, order } => {
+                hash = hash_tag(hash, 23);
+                match kind {
+                    MaskKind::GradientStop { gradient, stop } => {
+                        hash = hash_tag(hash, 0);
+                        hash = hash_tag(hash, mask_gradient_tag(*gradient));
+                        hash = hash_bool(hash, *stop == MaskStop::To);
+                    }
+                    MaskKind::EdgeStop { edges, stop } => {
+                        hash = hash_tag(hash, 1);
+                        hash = hash_usize(hash, edges.len());
+                        for edge in *edges {
+                            hash = hash_text(hash, edge);
+                        }
+                        hash = hash_bool(hash, *stop == MaskStop::To);
+                    }
+                    MaskKind::LinearPosition => hash = hash_tag(hash, 2),
+                    MaskKind::RadialSize => hash = hash_tag(hash, 3),
+                    MaskKind::RadialPosition => hash = hash_tag(hash, 4),
+                    MaskKind::ConicPosition => hash = hash_tag(hash, 5),
+                }
+                hash_u16(hash, *order)
+            }
             Self::Functional { property, namespace, required, negative, order } => {
                 hash = hash_tag(hash, 17);
                 hash = hash_text(hash, property);
@@ -1580,6 +1731,7 @@ impl UtilityDefinition {
             | Self::SizeBoth { order }
             | Self::GridSpan { order, .. }
             | Self::GridLine { order, .. }
+            | Self::Mask { order, .. }
             | Self::Functional { order, .. } => *order,
         }
     }
@@ -1608,6 +1760,14 @@ fn hash_text(hash: u64, value: &str) -> u64 {
 
 fn hash_usize_bytes(hash: u64, value: usize) -> u64 {
     fnv1a(hash, &u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes())
+}
+
+fn mask_gradient_tag(gradient: MaskGradient) -> u8 {
+    match gradient {
+        MaskGradient::Linear => 0,
+        MaskGradient::Radial => 1,
+        MaskGradient::Conic => 2,
+    }
 }
 
 fn spacing_edge_tag(edge: SpacingEdge) -> u8 {
@@ -2194,6 +2354,18 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 })],
                 UtilityCategory::FlexGrid,
                 "Sets a grid line".to_owned(),
+            ),
+            UtilityDefinition::Mask { kind, .. } => (
+                ValueSchema::new(ValueNamespace::Raw, true, ArbitraryPolicy::Typed),
+                if matches!(kind, MaskKind::LinearPosition | MaskKind::ConicPosition) {
+                    NegativePolicy::Allowed
+                } else {
+                    NegativePolicy::Unsupported
+                },
+                ArbitraryPolicy::Typed,
+                vec![CssProperty::new("mask-image"), CssProperty::new("mask-composite")],
+                UtilityCategory::Effects,
+                "Composes a CSS mask gradient or edge mask".to_owned(),
             ),
             UtilityDefinition::Functional { property, namespace, required, negative, .. } => (
                 ValueSchema::new(
@@ -3321,6 +3493,35 @@ pub fn resolve(
                 declaration_with_dependencies("filter", filter_composition(false), important),
             ]
         }
+        UtilityDefinition::Mask { kind, .. } => {
+            if utility.is_negative()
+                && !matches!(kind, MaskKind::LinearPosition | MaskKind::ConicPosition)
+            {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
+            let value = required_value(utility.value(), family)?;
+            let pairs = mask_value_pairs(
+                *kind,
+                value,
+                utility.modifier(),
+                utility.is_negative(),
+                theme,
+                family,
+            )?;
+            resolved_value = Some(ResolvedValue::RawCss(
+                pairs.last().map(|(_, value)| value.clone()).unwrap_or_default(),
+            ));
+            pairs
+                .into_iter()
+                .map(|(property, value)| {
+                    CssDeclaration::new(property, value).with_important(important)
+                })
+                .collect()
+        }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
             if utility.is_negative() && !negative {
                 return Err(UtilityError::new(
@@ -3453,6 +3654,237 @@ pub fn resolve(
         value: resolved_value,
         modifier: resolved_modifier,
     })
+}
+
+fn mask_base_pairs() -> Vec<(String, String)> {
+    vec![
+        (
+            "mask-image".to_owned(),
+            "var(--tw-mask-linear,linear-gradient(#fff,#fff)), var(--tw-mask-radial,linear-gradient(#fff,#fff)), var(--tw-mask-conic,linear-gradient(#fff,#fff))".to_owned(),
+        ),
+        ("mask-composite".to_owned(), "intersect".to_owned()),
+    ]
+}
+
+fn mask_angle_value(
+    value: ValueAst<'_>,
+    negative: bool,
+    family: &str,
+) -> Result<String, UtilityError> {
+    let value = match value {
+        ValueAst::CustomProperty { name, .. } => custom_property_reference(name),
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            safe_arbitrary(content, family)?
+        }
+        ValueAst::Named(number) if number.parse::<f64>().is_ok() => {
+            if number == "0" {
+                "0deg".to_owned()
+            } else if number == "1" {
+                "1deg".to_owned()
+            } else {
+                format!("calc(1deg * {number})")
+            }
+        }
+        ValueAst::Named(value) => {
+            return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(value)))
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
+        }
+    };
+    Ok(if negative { negate(value) } else { value })
+}
+
+fn mask_position_value(
+    value: ValueAst<'_>,
+    theme: &Theme,
+    family: &str,
+) -> Result<String, UtilityError> {
+    if let ValueAst::Named(key) = value {
+        if key.strip_suffix('%').is_some_and(|number| number.parse::<f64>().is_ok()) {
+            return Ok(key.to_owned());
+        }
+    }
+    spacing_value(value, theme, family)
+}
+
+fn mask_stop_is_color(value: ValueAst<'_>, theme: &Theme) -> bool {
+    if value.type_hint() == Some("color") {
+        return true;
+    }
+    if matches!(value.type_hint(), Some("length" | "percentage" | "number")) {
+        return false;
+    }
+    match value {
+        ValueAst::Named(key) => {
+            theme.color(key).is_some()
+                || matches!(key, "current" | "currentcolor" | "transparent" | "inherit")
+        }
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            let lower = content.to_ascii_lowercase();
+            lower.starts_with('#')
+                || lower.starts_with("rgb")
+                || lower.starts_with("hsl")
+                || lower.starts_with("oklch")
+                || lower.starts_with("oklab")
+                || lower.starts_with("color-mix")
+                || lower.starts_with("light-dark")
+        }
+        ValueAst::CustomProperty { .. } | ValueAst::Fraction { .. } => false,
+    }
+}
+
+fn mask_stop_value(
+    value: ValueAst<'_>,
+    modifier: Option<ValueAst<'_>>,
+    theme: &Theme,
+    family: &str,
+) -> Result<(String, bool), UtilityError> {
+    if mask_stop_is_color(value, theme) {
+        let mut color = match value {
+            ValueAst::Named(key)
+                if matches!(key, "current" | "currentcolor" | "transparent" | "inherit")
+                    && theme.color(key).is_none() =>
+            {
+                if key == "currentcolor" {
+                    "currentcolor".to_owned()
+                } else {
+                    key.to_owned()
+                }
+            }
+            _ => color_value(value, theme, family, ColorKind::Background)?,
+        };
+        if let Some(modifier) = modifier {
+            let (alpha, _) = color_modifier(modifier, family)?;
+            color = format!("color-mix(in srgb, {color} {alpha}, transparent)");
+        }
+        Ok((color, true))
+    } else {
+        ensure_no_modifier(modifier, family)?;
+        Ok((mask_position_value(value, theme, family)?, false))
+    }
+}
+
+fn mask_radial_raw_value(value: ValueAst<'_>, family: &str) -> Result<String, UtilityError> {
+    match value {
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            safe_arbitrary(content, family)
+        }
+        ValueAst::Named(key) => validated_theme_value(key, family),
+        ValueAst::Fraction { numerator, .. } => {
+            Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
+        }
+    }
+}
+
+fn mask_stop_declarations(
+    gradient: MaskGradient,
+    stop: MaskStop,
+    value: String,
+    color: bool,
+) -> Vec<(String, String)> {
+    let name = gradient.name();
+    let component = if color { "color" } else { "position" };
+    let stops = match gradient {
+        MaskGradient::Linear => {
+            "var(--tw-mask-linear-position,0deg), var(--tw-mask-linear-from-color,black) var(--tw-mask-linear-from-position,0%), var(--tw-mask-linear-to-color,transparent) var(--tw-mask-linear-to-position,100%)"
+        }
+        MaskGradient::Radial => {
+            "var(--tw-mask-radial-shape,ellipse) var(--tw-mask-radial-size,farthest-corner) at var(--tw-mask-radial-position,center), var(--tw-mask-radial-from-color,black) var(--tw-mask-radial-from-position,0%), var(--tw-mask-radial-to-color,transparent) var(--tw-mask-radial-to-position,100%)"
+        }
+        MaskGradient::Conic => {
+            "from var(--tw-mask-conic-position,0deg), var(--tw-mask-conic-from-color,black) var(--tw-mask-conic-from-position,0%), var(--tw-mask-conic-to-color,transparent) var(--tw-mask-conic-to-position,100%)"
+        }
+    };
+    let mut pairs = mask_base_pairs();
+    pairs.push((format!("--tw-mask-{name}-stops"), stops.to_owned()));
+    pairs.push((
+        format!("--tw-mask-{name}"),
+        format!("{name}-gradient(var(--tw-mask-{name}-stops))"),
+    ));
+    pairs.push((format!("--tw-mask-{name}-{}-{component}", stop.name()), value));
+    pairs
+}
+
+fn mask_value_pairs(
+    kind: MaskKind,
+    value: ValueAst<'_>,
+    modifier: Option<ValueAst<'_>>,
+    negative: bool,
+    theme: &Theme,
+    family: &str,
+) -> Result<Vec<(String, String)>, UtilityError> {
+    match kind {
+        MaskKind::LinearPosition => {
+            ensure_no_modifier(modifier, family)?;
+            let angle = mask_angle_value(value, negative, family)?;
+            let mut pairs = mask_base_pairs();
+            pairs.push((
+                "--tw-mask-linear".to_owned(),
+                "linear-gradient(var(--tw-mask-linear-stops,var(--tw-mask-linear-position,0deg)))"
+                    .to_owned(),
+            ));
+            pairs.push(("--tw-mask-linear-position".to_owned(), angle));
+            Ok(pairs)
+        }
+        MaskKind::RadialSize => {
+            ensure_no_modifier(modifier, family)?;
+            let size = mask_radial_raw_value(value, family)?;
+            let mut pairs = mask_base_pairs();
+            pairs.push((
+                "--tw-mask-radial".to_owned(),
+                "radial-gradient(var(--tw-mask-radial-stops,var(--tw-mask-radial-size,farthest-corner)))".to_owned(),
+            ));
+            pairs.push(("--tw-mask-radial-size".to_owned(), size));
+            Ok(pairs)
+        }
+        MaskKind::RadialPosition => {
+            ensure_no_modifier(modifier, family)?;
+            Ok(vec![(
+                "--tw-mask-radial-position".to_owned(),
+                mask_radial_raw_value(value, family)?,
+            )])
+        }
+        MaskKind::ConicPosition => {
+            ensure_no_modifier(modifier, family)?;
+            let angle = mask_angle_value(value, negative, family)?;
+            let mut pairs = mask_base_pairs();
+            pairs.push((
+                "--tw-mask-conic".to_owned(),
+                "conic-gradient(var(--tw-mask-conic-stops,var(--tw-mask-conic-position,0deg)))"
+                    .to_owned(),
+            ));
+            pairs.push(("--tw-mask-conic-position".to_owned(), angle));
+            Ok(pairs)
+        }
+        MaskKind::GradientStop { gradient, stop } => {
+            let (stop_value, color) = mask_stop_value(value, modifier, theme, family)?;
+            Ok(mask_stop_declarations(gradient, stop, stop_value, color))
+        }
+        MaskKind::EdgeStop { edges, stop } => {
+            let (stop_value, color) = mask_stop_value(value, modifier, theme, family)?;
+            let component = if color { "color" } else { "position" };
+            let mut pairs = mask_base_pairs();
+            pairs.push((
+                "--tw-mask-linear".to_owned(),
+                "var(--tw-mask-left,linear-gradient(#fff,#fff)), var(--tw-mask-right,linear-gradient(#fff,#fff)), var(--tw-mask-bottom,linear-gradient(#fff,#fff)), var(--tw-mask-top,linear-gradient(#fff,#fff))".to_owned(),
+            ));
+            for edge in edges {
+                pairs.push((
+                    format!("--tw-mask-{edge}"),
+                    format!(
+                        "linear-gradient(to {edge}, var(--tw-mask-{edge}-from-color,black) var(--tw-mask-{edge}-from-position,0%), var(--tw-mask-{edge}-to-color,transparent) var(--tw-mask-{edge}-to-position,100%))"
+                    ),
+                ));
+                pairs.push((
+                    format!("--tw-mask-{edge}-{}-{component}", stop.name()),
+                    stop_value.clone(),
+                ));
+            }
+            Ok(pairs)
+        }
+    }
 }
 
 fn is_css_wide_keyword(value: &str) -> bool {
@@ -3991,6 +4423,13 @@ fn validate_typed_value(
             }
         }
         UtilityDefinition::Ring { .. } => matches!(hint, "length" | "color"),
+        UtilityDefinition::Mask { kind, .. } => match kind {
+            MaskKind::LinearPosition | MaskKind::ConicPosition => hint == "angle",
+            MaskKind::RadialSize | MaskKind::RadialPosition => true,
+            MaskKind::GradientStop { .. } | MaskKind::EdgeStop { .. } => {
+                matches!(hint, "color" | "length" | "percentage" | "number")
+            }
+        },
         UtilityDefinition::Functional { namespace, .. } => typed_namespace_accepts(namespace, hint),
         UtilityDefinition::Static { .. }
         | UtilityDefinition::Composite { .. }
@@ -5765,6 +6204,58 @@ mod tests {
     }
 
     #[test]
+    fn composes_gradient_and_edge_mask_utilities() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let linear =
+            resolve(&parse("mask-linear-45").expect("candidate is valid"), &theme, &registry)
+                .expect("linear mask resolves");
+        assert!(linear.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-mask-linear-position"
+                && declaration.value() == "calc(1deg * 45)"
+        }));
+
+        let stop = resolve(
+            &parse("mask-linear-from-red-500").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("color stop resolves");
+        assert!(stop.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-mask-linear-from-color"
+                && declaration.value() == "#ef4444"
+        }));
+
+        let radial =
+            resolve(&parse("mask-radial-from-50%").expect("candidate is valid"), &theme, &registry)
+                .expect("radial stop resolves");
+        assert!(radial.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-mask-radial-from-position"
+                && declaration.value() == "50%"
+        }));
+
+        let edge = resolve(&parse("mask-x-to-20%").expect("candidate is valid"), &theme, &registry)
+            .expect("edge stop resolves");
+        for property in ["--tw-mask-right-to-position", "--tw-mask-left-to-position"] {
+            assert!(edge.declarations().iter().any(|declaration| {
+                declaration.property() == property && declaration.value() == "20%"
+            }));
+        }
+
+        let custom = resolve(
+            &parse("mask-conic-to-(color:--edge-color)").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("typed custom-property color resolves");
+        assert!(custom.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-mask-conic-to-color"
+                && declaration.value() == "var(--edge-color)"
+        }));
+    }
+
+    #[test]
     fn mask_regressions_preserve_repeat_images_and_decoding() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();
@@ -5772,7 +6263,8 @@ mod tests {
         {
             assert!(resolve(&parse(candidate).unwrap(), &theme, &registry).is_ok(), "{candidate}");
         }
-        assert!(resolve(&parse("mask-circle").unwrap(), &theme, &registry).is_err());
+        let circle = resolve(&parse("mask-circle").unwrap(), &theme, &registry).unwrap();
+        assert_eq!(circle.declarations()[0].value(), "circle");
         let image = resolve(
             &parse("mask-[image-set(url(mask.png)_1x,url(mask@2x.png)_2x)]").unwrap(),
             &theme,

@@ -28,5 +28,10 @@
     "profile": "native",
     "candidate": "mask-clip-border",
     "expected_css": ".mask-clip-border{mask-clip:border-box;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "mask-linear-45",
+    "expected_css": ".mask-linear-45{mask-image:var(--tw-mask-linear,linear-gradient(#fff,#fff)), var(--tw-mask-radial,linear-gradient(#fff,#fff)), var(--tw-mask-conic,linear-gradient(#fff,#fff));mask-composite:intersect;--tw-mask-linear:linear-gradient(var(--tw-mask-linear-stops,var(--tw-mask-linear-position,0deg)));--tw-mask-linear-position:calc(1deg * 45);}"
   }
 ]

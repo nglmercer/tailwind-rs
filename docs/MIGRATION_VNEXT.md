@@ -13,6 +13,8 @@ This release keeps the initial utilitycss behavior while making the candidate la
   `text-(length:--size)` resolve to runtime `var(...)` references.
 - Mask utilities now cover `mask-image` through `mask-*` values, including `mask-none`,
   arbitrary/custom-property images, and standard `mask-clip-*`/`mask-origin-*` box mappings.
+- Composable mask gradients cover `mask-linear-*`, `mask-radial-*`, `mask-conic-*`,
+  their `from`/`to` stops, and `mask-x/y/t/r/b/l` edge stops using deterministic custom-property composition.
 - Modifiers are either consumed by a utility or reported as unsupported; they are never ignored.
 - Native variants cover relational `has`/`not`/`in`, width-limited `min`/`max`, `starting`,
   `noscript`, `inert`, user-validation states, and `details-content` pseudo-element behavior.

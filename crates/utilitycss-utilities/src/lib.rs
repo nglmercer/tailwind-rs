@@ -33,6 +33,26 @@ impl UtilityId {
     }
 }
 
+fn gradient_context_declarations(image: String) -> Vec<(String, String)> {
+    vec![
+        ("--tw-gradient-from".to_owned(), "transparent".to_owned()),
+        ("--tw-gradient-via".to_owned(), "transparent".to_owned()),
+        (
+            "--tw-gradient-to".to_owned(),
+            "color-mix(in srgb, var(--tw-gradient-from) 0%, transparent)".to_owned(),
+        ),
+        ("--tw-gradient-from-position".to_owned(), "0%".to_owned()),
+        ("--tw-gradient-via-position".to_owned(), "50%".to_owned()),
+        ("--tw-gradient-to-position".to_owned(), "100%".to_owned()),
+        (
+            "--tw-gradient-via-stops".to_owned(),
+            "var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position)".to_owned(),
+        ),
+        ("--tw-gradient-stops".to_owned(), "var(--tw-gradient-via-stops)".to_owned()),
+        ("background-image".to_owned(), image),
+    ]
+}
+
 fn register_extended_utilities(registry: &mut UtilityRegistry) {
     for (name, property, value, order) in [
         ("inline-block", "display", "inline-block", 10),
@@ -767,20 +787,18 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         registry.register(
             name,
             UtilityDefinition::composite(
-                vec![(
-                    "background-image".to_owned(),
-                    format!("linear-gradient({direction}, var(--tw-gradient-stops))"),
-                )],
+                gradient_context_declarations(format!(
+                    "linear-gradient({direction}, var(--tw-gradient-stops))"
+                )),
                 156,
             ),
         );
         registry.register(
             name.replacen("bg-gradient", "bg-linear", 1),
             UtilityDefinition::composite(
-                vec![(
-                    "background-image".to_owned(),
-                    format!("linear-gradient({direction}, var(--tw-gradient-stops))"),
-                )],
+                gradient_context_declarations(format!(
+                    "linear-gradient({direction}, var(--tw-gradient-stops))"
+                )),
                 156,
             ),
         );
@@ -3868,9 +3886,12 @@ pub fn resolve(
                 resolved_value = Some(ResolvedValue::RawCss(image.clone()));
                 return Ok(ResolvedUtility {
                     selector: escape_class_selector(candidate.raw()),
-                    declarations: vec![
-                        CssDeclaration::new("background-image", image).with_important(important)
-                    ],
+                    declarations: gradient_context_declarations(image)
+                        .into_iter()
+                        .map(|(property, value)| {
+                            CssDeclaration::new(property, value).with_important(important)
+                        })
+                        .collect(),
                     order: definition.order(),
                     value: resolved_value,
                     modifier: resolved_modifier,
@@ -3908,18 +3929,27 @@ pub fn resolve(
                         CssDeclaration::new(
                             "--tw-gradient-stops",
                             format!(
-                                "var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to, {transparent}) var(--tw-gradient-to-position, 100%)"
+                                "var(--tw-gradient-via-stops, var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to, {transparent}) var(--tw-gradient-to-position, 100%))"
                             ),
                         )
                         .with_important(important),
                     ],
-                    "via" => vec![CssDeclaration::new(
-                        "--tw-gradient-stops",
-                        format!(
-                            "var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), {color} var(--tw-gradient-via-position, 50%), var(--tw-gradient-to, {transparent}) var(--tw-gradient-to-position, 100%)"
-                        ),
-                    )
-                    .with_important(important)],
+                    "via" => vec![
+                        CssDeclaration::new("--tw-gradient-via", color.clone())
+                            .with_important(important),
+                        CssDeclaration::new(
+                            "--tw-gradient-via-stops",
+                            format!(
+                                "var(--tw-gradient-from, transparent) var(--tw-gradient-from-position, 0%), var(--tw-gradient-via) var(--tw-gradient-via-position, 50%), var(--tw-gradient-to, {transparent}) var(--tw-gradient-to-position, 100%)"
+                            ),
+                        )
+                        .with_important(important),
+                        CssDeclaration::new(
+                            "--tw-gradient-stops",
+                            "var(--tw-gradient-via-stops)",
+                        )
+                        .with_important(important),
+                    ],
                     "to" => vec![CssDeclaration::new("--tw-gradient-to", color.clone())
                         .with_important(important)],
                     _ => unreachable!("caller only dispatches gradient stop families"),
@@ -6112,8 +6142,16 @@ mod tests {
             let resolved =
                 resolve(&parse(candidate).expect("gradient image is valid"), &theme, &registry)
                     .expect("gradient image resolves");
-            assert_eq!(resolved.declarations()[0].property(), "background-image");
-            assert_eq!(resolved.declarations()[0].value(), value);
+            let image = resolved
+                .declarations()
+                .iter()
+                .find(|declaration| declaration.property() == "background-image")
+                .expect("gradient image declaration is present");
+            assert_eq!(image.value(), value);
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == "--tw-gradient-via-stops"));
         }
 
         for (candidate, property, value) in [
@@ -6311,8 +6349,11 @@ mod tests {
 
         let via = resolve(&parse("via-blue-500").expect("via stop is valid"), &theme, &registry)
             .expect("via stop resolves");
-        assert_eq!(via.declarations()[0].property(), "--tw-gradient-stops");
-        assert!(via.declarations()[0].value().contains(", #3b82f6 "));
+        assert_eq!(via.declarations()[0].property(), "--tw-gradient-via");
+        assert_eq!(via.declarations()[0].value(), "#3b82f6");
+        assert_eq!(via.declarations()[1].property(), "--tw-gradient-via-stops");
+        assert!(via.declarations()[1].value().contains("var(--tw-gradient-via)"));
+        assert_eq!(via.declarations()[2].property(), "--tw-gradient-stops");
 
         let alpha = resolve(
             &parse("from-red-500/50").expect("alpha from stop is valid"),
@@ -7594,11 +7635,26 @@ mod tests {
         ));
         let resolved = resolve(&parsed, &Theme::default(), &UtilityRegistry::default())
             .expect("gradient utility is registered");
-        assert_eq!(resolved.declarations()[0].dependencies()[0].name, "--tw-gradient-stops");
+        let image = resolved
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.property() == "background-image")
+            .expect("gradient image declaration is present");
+        assert_eq!(image.dependencies()[0].name, "--tw-gradient-stops");
         let descriptor = UtilityRegistry::default()
             .descriptor("bg-gradient-to-r")
             .expect("descriptor is registered");
-        assert_eq!(descriptor.dependencies, vec!["--tw-gradient-stops"]);
+        assert_eq!(
+            descriptor.dependencies,
+            vec![
+                "--tw-gradient-from",
+                "--tw-gradient-from-position",
+                "--tw-gradient-stops",
+                "--tw-gradient-to",
+                "--tw-gradient-to-position",
+                "--tw-gradient-via-stops",
+            ]
+        );
     }
 
     #[test]

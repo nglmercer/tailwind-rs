@@ -5130,7 +5130,8 @@ fn inset_shadow_layers(shadow: &str) -> String {
             if layer.is_empty()
                 || lower.starts_with("inset ")
                 || lower == "inset"
-                || lower.starts_with("var(")
+                || (lower.starts_with("var(")
+                    && matching_parenthesis(layer, 4).is_some_and(|close| close + 1 == layer.len()))
             {
                 layer.to_owned()
             } else {
@@ -7495,6 +7496,14 @@ mod tests {
         )
         .expect("custom-property inset shadow resolves");
         assert_eq!(custom.declarations()[0].value(), "var(--depth)");
+
+        let variable_offset = resolve(
+            &parse("inset-shadow-[var(--x)_2px_4px_#000]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("variable-offset inset shadow resolves");
+        assert!(variable_offset.declarations()[0].value().starts_with("inset var(--x)"));
     }
 
     #[test]

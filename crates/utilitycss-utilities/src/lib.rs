@@ -269,6 +269,25 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         registry.register(name, UtilityDefinition::static_declaration(property, value, order));
     }
 
+    let mask_composite_value = "var(--tw-mask-linear-composite,var(--tw-mask-composite,add)), var(--tw-mask-radial-composite,var(--tw-mask-composite,add)), var(--tw-mask-conic-composite,var(--tw-mask-composite,add)), var(--tw-mask-left-composite,var(--tw-mask-composite,add)), var(--tw-mask-right-composite,var(--tw-mask-composite,add)), var(--tw-mask-bottom-composite,var(--tw-mask-composite,add)), var(--tw-mask-top-composite,var(--tw-mask-composite,add))";
+    for (name, value) in [
+        ("mask-add", "add"),
+        ("mask-subtract", "subtract"),
+        ("mask-intersect", "intersect"),
+        ("mask-exclude", "exclude"),
+    ] {
+        registry.register(
+            name,
+            UtilityDefinition::composite(
+                vec![
+                    ("mask-composite".to_owned(), mask_composite_value.to_owned()),
+                    ("--tw-mask-composite".to_owned(), value.to_owned()),
+                ],
+                229,
+            ),
+        );
+    }
+
     for (family, kind) in [
         ("blur", FilterKind::Blur),
         ("brightness", FilterKind::Brightness),
@@ -564,10 +583,6 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("mask-origin-fill", "mask-origin", "fill-box", 230),
         ("mask-origin-stroke", "mask-origin", "stroke-box", 230),
         ("mask-origin-view", "mask-origin", "view-box", 230),
-        ("mask-add", "mask-composite", "add", 230),
-        ("mask-subtract", "mask-composite", "subtract", 230),
-        ("mask-intersect", "mask-composite", "intersect", 230),
-        ("mask-exclude", "mask-composite", "exclude", 230),
         ("mask-alpha", "mask-mode", "alpha", 230),
         ("mask-luminance", "mask-mode", "luminance", 230),
         ("mask-match", "mask-mode", "match-source", 230),
@@ -3660,20 +3675,17 @@ fn mask_base_pairs() -> Vec<(String, String)> {
     vec![
         (
             "mask-image".to_owned(),
-            "var(--tw-mask-linear,linear-gradient(#fff,#fff)), var(--tw-mask-radial,linear-gradient(#fff,#fff)), var(--tw-mask-conic,linear-gradient(#fff,#fff))".to_owned(),
+            "var(--tw-mask-linear,linear-gradient(transparent,transparent)), var(--tw-mask-radial,linear-gradient(transparent,transparent)), var(--tw-mask-conic,linear-gradient(transparent,transparent)), var(--tw-mask-left,linear-gradient(transparent,transparent)), var(--tw-mask-right,linear-gradient(transparent,transparent)), var(--tw-mask-bottom,linear-gradient(transparent,transparent)), var(--tw-mask-top,linear-gradient(transparent,transparent))".to_owned(),
         ),
-        ("mask-composite".to_owned(), "intersect".to_owned()),
+        (
+            "mask-composite".to_owned(),
+            "var(--tw-mask-linear-composite,var(--tw-mask-composite,add)), var(--tw-mask-radial-composite,var(--tw-mask-composite,add)), var(--tw-mask-conic-composite,var(--tw-mask-composite,add)), var(--tw-mask-left-composite,var(--tw-mask-composite,add)), var(--tw-mask-right-composite,var(--tw-mask-composite,add)), var(--tw-mask-bottom-composite,var(--tw-mask-composite,add)), var(--tw-mask-top-composite,var(--tw-mask-composite,add))".to_owned(),
+        ),
     ]
 }
 
-fn mask_edge_base_pairs() -> Vec<(String, String)> {
-    vec![
-        (
-            "mask-image".to_owned(),
-            "var(--tw-mask-linear,linear-gradient(#fff,#fff)), var(--tw-mask-radial,linear-gradient(#fff,#fff)), var(--tw-mask-conic,linear-gradient(#fff,#fff)), var(--tw-mask-edge,linear-gradient(#fff,#fff))".to_owned(),
-        ),
-        ("mask-composite".to_owned(), "intersect".to_owned()),
-    ]
+fn mask_activation_pair(name: &str) -> (String, String) {
+    (format!("--tw-mask-{name}-composite"), "var(--tw-mask-composite,intersect)".to_owned())
 }
 
 fn mask_angle_value(
@@ -3816,6 +3828,7 @@ fn mask_stop_declarations(
         format!("--tw-mask-{name}"),
         format!("{name}-gradient(var(--tw-mask-{name}-stops))"),
     ));
+    pairs.push(mask_activation_pair(name));
     pairs.push((format!("--tw-mask-{name}-{}-{component}", stop.name()), value));
     pairs
 }
@@ -3838,6 +3851,7 @@ fn mask_value_pairs(
                 "linear-gradient(var(--tw-mask-linear-stops,var(--tw-mask-linear-position,0deg), black 0%, transparent 100%))"
                     .to_owned(),
             ));
+            pairs.push(mask_activation_pair("linear"));
             pairs.push(("--tw-mask-linear-position".to_owned(), angle));
             Ok(pairs)
         }
@@ -3849,6 +3863,7 @@ fn mask_value_pairs(
                 "--tw-mask-radial".to_owned(),
                 "radial-gradient(var(--tw-mask-radial-stops,var(--tw-mask-radial-size,farthest-corner), black 0%, transparent 100%))".to_owned(),
             ));
+            pairs.push(mask_activation_pair("radial"));
             pairs.push(("--tw-mask-radial-size".to_owned(), size));
             Ok(pairs)
         }
@@ -3868,6 +3883,7 @@ fn mask_value_pairs(
                 "conic-gradient(var(--tw-mask-conic-stops,from var(--tw-mask-conic-position,0deg), black 0%, transparent 100%))"
                     .to_owned(),
             ));
+            pairs.push(mask_activation_pair("conic"));
             pairs.push(("--tw-mask-conic-position".to_owned(), angle));
             Ok(pairs)
         }
@@ -3878,12 +3894,9 @@ fn mask_value_pairs(
         MaskKind::EdgeStop { edges, stop } => {
             let (stop_value, color) = mask_stop_value(value, modifier, theme, family)?;
             let component = if color { "color" } else { "position" };
-            let mut pairs = mask_edge_base_pairs();
-            pairs.push((
-                "--tw-mask-edge".to_owned(),
-                "var(--tw-mask-left,linear-gradient(#fff,#fff)), var(--tw-mask-right,linear-gradient(#fff,#fff)), var(--tw-mask-bottom,linear-gradient(#fff,#fff)), var(--tw-mask-top,linear-gradient(#fff,#fff))".to_owned(),
-            ));
+            let mut pairs = mask_base_pairs();
             for edge in edges {
+                pairs.push(mask_activation_pair(edge));
                 pairs.push((
                     format!("--tw-mask-{edge}"),
                     format!(
@@ -6270,20 +6283,25 @@ mod tests {
         let edge =
             resolve(&parse("mask-t-from-10%").expect("candidate is valid"), &theme, &registry)
                 .expect("single-edge mask resolves");
-        assert!(edge
-            .declarations()
-            .iter()
-            .any(|declaration| declaration.property() == "--tw-mask-edge"));
         assert!(edge.declarations().iter().any(|declaration| {
-            declaration.property() == "mask-image" && declaration.value().contains("--tw-mask-edge")
+            declaration.property() == "--tw-mask-top-composite"
+                && declaration.value() == "var(--tw-mask-composite,intersect)"
         }));
         let linear_only =
             resolve(&parse("mask-linear-from-25%").expect("candidate is valid"), &theme, &registry)
                 .expect("linear mask resolves");
-        assert!(linear_only.declarations().iter().any(|declaration| {
-            declaration.property() == "mask-image"
-                && !declaration.value().contains("--tw-mask-edge")
-        }));
+        let edge_image = edge
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.property() == "mask-image")
+            .expect("edge mask image exists");
+        let linear_image = linear_only
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.property() == "mask-image")
+            .expect("linear mask image exists");
+        assert_eq!(edge_image.value(), linear_image.value());
+        assert!(linear_image.value().contains("--tw-mask-top"));
 
         let radial_stops =
             resolve(&parse("mask-radial-from-50%").expect("candidate is valid"), &theme, &registry)
@@ -6349,7 +6367,6 @@ mod tests {
         let theme = Theme::default();
         for (candidate, property, expected) in [
             ("mask-none", "mask-image", "none"),
-            ("mask-add", "mask-composite", "add"),
             ("mask-alpha", "mask-mode", "alpha"),
             ("mask-cover", "mask-size", "cover"),
             ("mask-top-left", "mask-position", "left top"),
@@ -6366,6 +6383,11 @@ mod tests {
             assert_eq!(resolved.declarations()[0].property(), property);
             assert_eq!(resolved.declarations()[0].value(), expected);
         }
+
+        let add = resolve(&parse("mask-add").expect("candidate is valid"), &theme, &registry)
+            .expect("mask composite utility resolves");
+        assert_eq!(add.declarations()[1].property(), "--tw-mask-composite");
+        assert_eq!(add.declarations()[1].value(), "add");
     }
 
     #[test]

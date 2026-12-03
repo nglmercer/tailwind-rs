@@ -1851,10 +1851,13 @@ pub fn composable_custom_property_reset_rule_with_masks(
     if masks {
         declarations.extend(
             [
-                ("--tw-mask-linear", "linear-gradient(#fff, #fff)"),
-                ("--tw-mask-radial", "linear-gradient(#fff, #fff)"),
-                ("--tw-mask-conic", "linear-gradient(#fff, #fff)"),
-                ("--tw-mask-edge", "linear-gradient(#fff, #fff)"),
+                ("--tw-mask-linear", "linear-gradient(transparent,transparent)"),
+                ("--tw-mask-radial", "linear-gradient(transparent,transparent)"),
+                ("--tw-mask-conic", "linear-gradient(transparent,transparent)"),
+                ("--tw-mask-composite", "intersect"),
+                ("--tw-mask-linear-composite", "add"),
+                ("--tw-mask-radial-composite", "add"),
+                ("--tw-mask-conic-composite", "add"),
                 ("--tw-mask-linear-stops", "var(--tw-mask-linear-position), black 0%, transparent 100%"),
                 ("--tw-mask-linear-position", "0deg"),
                 ("--tw-mask-linear-from-position", "0%"),
@@ -2565,7 +2568,8 @@ mod tests {
             .expect("source ID is valid");
 
         let css = compiler.build().css().to_owned();
-        assert!(css.contains("--tw-mask-linear:linear-gradient(#fff, #fff);"));
+        assert!(css.contains("--tw-mask-linear:linear-gradient(transparent,transparent);"));
+        assert!(css.contains("--tw-mask-linear-composite:add;"));
         assert!(css.contains("--tw-mask-radial-shape: ;"));
         assert!(css.contains(
             "--tw-mask-linear-stops:var(--tw-mask-linear-position), black 0%, transparent 100%;"
@@ -2573,6 +2577,25 @@ mod tests {
         assert!(
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".mask-linear-45{").expect("mask rule is emitted")
+        );
+    }
+
+    #[test]
+    fn mask_none_overrides_composable_edge_masks() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="mask-t-from-25% mask-none"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(r".mask-t-from-25\%{").expect("edge mask rule is emitted")
+                < css.find(".mask-none{").expect("mask-none rule is emitted")
         );
     }
 

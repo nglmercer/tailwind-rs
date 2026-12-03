@@ -809,6 +809,14 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         );
     }
     registry.register("object", UtilityDefinition::object_position(20));
+    for (name, variable) in [
+        ("space-x-reverse", "--tw-space-x-reverse"),
+        ("space-y-reverse", "--tw-space-y-reverse"),
+        ("divide-x-reverse", "--tw-divide-x-reverse"),
+        ("divide-y-reverse", "--tw-divide-y-reverse"),
+    ] {
+        registry.register(name, UtilityDefinition::reverse(variable, 24));
+    }
     registry.register("line-clamp", UtilityDefinition::line_clamp(137));
 
     for (name, direction) in [
@@ -1566,6 +1574,13 @@ pub enum UtilityDefinition {
         /// Stable utility ordering rank.
         order: u16,
     },
+    /// A sibling reverse-order custom property utility.
+    Reverse {
+        /// Custom property set to enable reversal.
+        variable: String,
+        /// Stable utility ordering rank.
+        order: u16,
+    },
     /// A gap utility.
     Gap {
         /// Sides/axes affected by the gap utility.
@@ -1741,6 +1756,12 @@ impl UtilityDefinition {
         Self::Mask { kind, order }
     }
 
+    /// Creates a sibling reverse-order custom property utility.
+    #[must_use]
+    pub fn reverse(variable: impl Into<String>, order: u16) -> Self {
+        Self::Reverse { variable: variable.into(), order }
+    }
+
     /// Creates a parameterized object-position utility.
     #[must_use]
     pub const fn object_position(order: u16) -> Self {
@@ -1804,6 +1825,11 @@ impl UtilityDefinition {
                 hash = hash_tag(hash, 2);
                 hash = hash_bool(hash, *margin);
                 hash = hash_tag(hash, spacing_edge_tag(*edge));
+                hash_u16(hash, *order)
+            }
+            Self::Reverse { variable, order } => {
+                hash = hash_tag(hash, 25);
+                hash = hash_text(hash, variable);
                 hash_u16(hash, *order)
             }
             Self::Gap { edge, order } => {
@@ -1903,6 +1929,7 @@ impl UtilityDefinition {
             | Self::Transform { order, .. }
             | Self::Ring { order, .. }
             | Self::Spacing { order, .. }
+            | Self::Reverse { order, .. }
             | Self::Gap { order, .. }
             | Self::Size { order, .. }
             | Self::Color { order, .. }
@@ -2412,6 +2439,14 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 spacing_properties(*margin, *edge),
                 UtilityCategory::SpacingSizing,
                 if *margin { "Sets margin spacing" } else { "Sets padding spacing" }.to_owned(),
+            ),
+            UtilityDefinition::Reverse { variable, .. } => (
+                ValueSchema::new(ValueNamespace::Keyword, false, ArbitraryPolicy::Unsupported),
+                NegativePolicy::Unsupported,
+                ArbitraryPolicy::Unsupported,
+                vec![CssProperty::new(variable)],
+                UtilityCategory::SpacingSizing,
+                "Reverses sibling spacing or divider placement".to_owned(),
             ),
             UtilityDefinition::Gap { edge, .. } => (
                 ValueSchema::new(ValueNamespace::Spacing, true, ArbitraryPolicy::Allowed),
@@ -3357,6 +3392,17 @@ pub fn resolve(
             resolved_value = Some(ResolvedValue::Length(value.clone()));
             spacing_declarations(*margin, *edge, value, important)
         }
+        UtilityDefinition::Reverse { variable, .. } => {
+            ensure_no_modifier(utility.modifier(), family)?;
+            if utility.is_negative() || (utility.value().is_some() && !exact_name_match) {
+                return Err(if utility.is_negative() {
+                    UtilityError::new(UtilityErrorKind::UnsupportedNegative, family, value_text)
+                } else {
+                    UtilityError::new(UtilityErrorKind::UnexpectedValue, family, value_text)
+                });
+            }
+            vec![CssDeclaration::new(variable.clone(), "1").with_important(important)]
+        }
         UtilityDefinition::Gap { edge, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             if utility.is_negative() {
@@ -3651,11 +3697,46 @@ pub fn resolve(
             let value = spacing_value(value, theme, family)?;
             let value = if utility.is_negative() { negate(value) } else { value };
             resolved_value = Some(ResolvedValue::Length(value.clone()));
-            vec![CssDeclaration::new(
-                if *edge == SpacingEdge::X { "margin-left" } else { "margin-top" },
-                value,
-            )
-            .with_important(important)]
+            let variable = if *edge == SpacingEdge::X {
+                "--tw-space-x-reverse"
+            } else {
+                "--tw-space-y-reverse"
+            };
+            let mut declarations = Vec::new();
+            if calc_multiplicable(&value) {
+                let (before, after) = if *edge == SpacingEdge::X {
+                    ("margin-right", "margin-left")
+                } else {
+                    ("margin-bottom", "margin-top")
+                };
+                declarations.push(
+                    CssDeclaration::new(before, format!("calc({value} * var({variable}, 0))"))
+                        .with_important(important),
+                );
+                declarations.push(
+                    CssDeclaration::new(
+                        after,
+                        format!("calc({value} * calc(1 - var({variable}, 0)))"),
+                    )
+                    .with_important(important),
+                );
+            } else {
+                declarations.push(
+                    CssDeclaration::new(
+                        if *edge == SpacingEdge::X { "margin-right" } else { "margin-bottom" },
+                        "0",
+                    )
+                    .with_important(important),
+                );
+                declarations.push(
+                    CssDeclaration::new(
+                        if *edge == SpacingEdge::X { "margin-left" } else { "margin-top" },
+                        value,
+                    )
+                    .with_important(important),
+                );
+            }
+            declarations
         }
         UtilityDefinition::Divide { edge, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
@@ -3672,11 +3753,54 @@ pub fn resolve(
                 .transpose()?
                 .unwrap_or_else(|| "1px".to_owned());
             resolved_value = Some(ResolvedValue::Length(value.clone()));
-            vec![CssDeclaration::new(
-                if *edge == SpacingEdge::X { "border-left-width" } else { "border-top-width" },
-                value,
-            )
-            .with_important(important)]
+            let variable = if *edge == SpacingEdge::X {
+                "--tw-divide-x-reverse"
+            } else {
+                "--tw-divide-y-reverse"
+            };
+            let mut declarations = Vec::new();
+            if calc_multiplicable(&value) {
+                let (before, after) = if *edge == SpacingEdge::X {
+                    ("border-right-width", "border-left-width")
+                } else {
+                    ("border-bottom-width", "border-top-width")
+                };
+                declarations.push(
+                    CssDeclaration::new(before, format!("calc({value} * var({variable}, 0))"))
+                        .with_important(important),
+                );
+                declarations.push(
+                    CssDeclaration::new(
+                        after,
+                        format!("calc({value} * calc(1 - var({variable}, 0)))"),
+                    )
+                    .with_important(important),
+                );
+            } else {
+                declarations.push(
+                    CssDeclaration::new(
+                        if *edge == SpacingEdge::X {
+                            "border-right-width"
+                        } else {
+                            "border-bottom-width"
+                        },
+                        "0",
+                    )
+                    .with_important(important),
+                );
+                declarations.push(
+                    CssDeclaration::new(
+                        if *edge == SpacingEdge::X {
+                            "border-left-width"
+                        } else {
+                            "border-top-width"
+                        },
+                        value,
+                    )
+                    .with_important(important),
+                );
+            }
+            declarations
         }
         UtilityDefinition::DivideStyleColor { .. } => {
             if utility.is_negative() {
@@ -4202,6 +4326,9 @@ pub fn resolve(
             format!("{escaped_selector} > :not(:last-child) ~ *")
         }
         UtilityDefinition::Divide { .. } | UtilityDefinition::DivideStyleColor { .. } => {
+            format!("{escaped_selector} > :not(:last-child) ~ *")
+        }
+        UtilityDefinition::Reverse { .. } => {
             format!("{escaped_selector} > :not(:last-child) ~ *")
         }
         _ => escaped_selector,
@@ -5189,7 +5316,7 @@ fn validate_typed_value(
             }
         }
         UtilityDefinition::Ring { .. } => matches!(hint, "length" | "color"),
-        UtilityDefinition::ObjectPosition { .. } => true,
+        UtilityDefinition::ObjectPosition { .. } | UtilityDefinition::Reverse { .. } => true,
         UtilityDefinition::Mask { kind, .. } => match kind {
             MaskKind::LinearPosition | MaskKind::ConicPosition => hint == "angle",
             MaskKind::RadialSize | MaskKind::RadialPosition => true,
@@ -5771,6 +5898,28 @@ fn validated_theme_value(value: &str, family: &str) -> Result<String, UtilityErr
     Ok(value.to_owned())
 }
 
+fn calc_multiplicable(value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() {
+        return false;
+    }
+    let lower = value.to_ascii_lowercase();
+    if ["calc(", "var(", "min(", "max(", "clamp("].iter().any(|prefix| lower.starts_with(prefix)) {
+        return true;
+    }
+    if value.parse::<f64>().is_ok() {
+        return true;
+    }
+    const LENGTH_UNITS: &[&str] = &[
+        "cap", "ch", "em", "ex", "ic", "lh", "rcap", "rch", "rem", "rex", "ric", "rlh", "vb", "vi",
+        "vmax", "vmin", "vw", "vh", "svw", "svh", "lvw", "lvh", "dvw", "dvh", "cqw", "cqh", "cqi",
+        "cqb", "cqmin", "cqmax", "px", "cm", "mm", "q", "in", "pc", "pt", "%",
+    ];
+    LENGTH_UNITS
+        .iter()
+        .any(|unit| lower.strip_suffix(unit).is_some_and(|numeric| numeric.parse::<f64>().is_ok()))
+}
+
 fn has_explicit_object_position_value(value: Option<ValueAst<'_>>) -> bool {
     matches!(
         value,
@@ -6328,6 +6477,115 @@ mod tests {
     #[test]
     fn comma_splitting_ignores_escaped_quotes() {
         assert_eq!(top_level_comma_parts(r"var(--a,x\'),url(y)"), vec![r"var(--a,x\')", "url(y)"]);
+    }
+
+    #[test]
+    fn resolves_reverse_space_and_divide_composition() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let spacing = resolve(&parse("space-x-4").expect("valid candidate"), &theme, &registry)
+            .expect("space utility resolves");
+        assert!(!spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-space-x-reverse"));
+        assert!(spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "margin-right"
+                && declaration.value() == "calc(1rem * var(--tw-space-x-reverse, 0))"));
+        assert!(spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "margin-left"
+                && declaration.value() == "calc(1rem * calc(1 - var(--tw-space-x-reverse, 0)))"));
+
+        let reverse =
+            resolve(&parse("space-y-reverse").expect("valid candidate"), &theme, &registry)
+                .expect("reverse utility resolves");
+        assert!(reverse.selector().contains("> :not(:last-child) ~ *"));
+        assert_eq!(reverse.declarations()[0].property(), "--tw-space-y-reverse");
+
+        let divide = resolve(&parse("divide-y-2").expect("valid candidate"), &theme, &registry)
+            .expect("divide utility resolves");
+        assert!(divide
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "border-bottom-width"
+                && declaration.value() == "calc(2px * var(--tw-divide-y-reverse, 0))"));
+    }
+
+    #[test]
+    fn keyword_space_and_divide_values_remain_outside_calc() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let spacing =
+            resolve(&parse("space-x-[auto]").expect("valid candidate"), &theme, &registry)
+                .expect("auto spacing resolves");
+        assert!(spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "margin-left"
+                && declaration.value() == "auto"));
+        assert!(spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "margin-right"
+                && declaration.value() == "0"));
+        assert!(!spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.value().contains("calc(auto")));
+
+        let divide =
+            resolve(&parse("divide-x-[thick]").expect("valid candidate"), &theme, &registry)
+                .expect("keyword divider resolves");
+        assert!(divide
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "border-left-width"
+                && declaration.value() == "thick"));
+        assert!(divide
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "border-right-width"
+                && declaration.value() == "0"));
+        assert!(!divide
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.value().contains("calc(thick")));
+    }
+
+    #[test]
+    fn css_math_sizes_use_reverse_composition() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let spacing =
+            resolve(&parse("space-x-[min(1rem,2vw)]").expect("valid candidate"), &theme, &registry)
+                .expect("math spacing resolves");
+
+        assert!(spacing.declarations().iter().any(|declaration| declaration.property()
+            == "margin-right"
+            && declaration.value().contains("calc(min(1rem,2vw) * var(--tw-space-x-reverse, 0))")));
+    }
+
+    #[test]
+    fn custom_reverse_composites_use_their_own_selector() {
+        let mut registry = UtilityRegistry::default();
+        registry.register(
+            "space-x-reverse",
+            UtilityDefinition::composite(vec![("color".to_owned(), "red".to_owned())], 24),
+        );
+        let theme = Theme::default();
+
+        let resolved =
+            resolve(&parse("space-x-reverse").expect("valid candidate"), &theme, &registry)
+                .expect("custom composite resolves");
+
+        assert_eq!(resolved.selector(), ".space-x-reverse");
     }
 
     #[test]

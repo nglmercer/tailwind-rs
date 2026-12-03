@@ -418,31 +418,33 @@ impl VariantRegistry {
             .variants()
             .iter()
             .map(|variant| match variant.kind() {
-                VariantKind::Named { name, value } => self.get(name).map_or_else(
-                    || {
-                        if let Some(order) = container_variant_order(name, value, theme) {
-                            order
-                        } else if theme.breakpoint(name).is_some() {
-                            breakpoint_order(name, theme)
-                        } else if let Some(order) = width_variant_order(name, value, theme) {
-                            order
-                        } else if (value.is_some()
-                            && matches!(name, "has" | "not" | "in" | "min" | "max"))
-                            || name.starts_with("has-")
-                            || name.starts_with("not-")
-                            || name.starts_with("in-")
-                            || name.starts_with("min-")
-                            || name.starts_with("max-")
-                            || name.starts_with("cq-")
-                            || matches!(name, "cq" | "cq-max")
-                        {
-                            500
-                        } else {
-                            breakpoint_order(name, theme)
-                        }
-                    },
-                    VariantDefinition::order,
-                ),
+                VariantKind::Named { name, value } => self
+                    .get(labeled_relational_variant(name).map_or(name, |(base, _)| base))
+                    .map_or_else(
+                        || {
+                            if let Some(order) = container_variant_order(name, value, theme) {
+                                order
+                            } else if theme.breakpoint(name).is_some() {
+                                breakpoint_order(name, theme)
+                            } else if let Some(order) = width_variant_order(name, value, theme) {
+                                order
+                            } else if (value.is_some()
+                                && matches!(name, "has" | "not" | "in" | "min" | "max"))
+                                || name.starts_with("has-")
+                                || name.starts_with("not-")
+                                || name.starts_with("in-")
+                                || name.starts_with("min-")
+                                || name.starts_with("max-")
+                                || name.starts_with("cq-")
+                                || matches!(name, "cq" | "cq-max")
+                            {
+                                500
+                            } else {
+                                breakpoint_order(name, theme)
+                            }
+                        },
+                        VariantDefinition::order,
+                    ),
                 VariantKind::Arbitrary { .. } | VariantKind::ArbitraryAtRule { .. } => 500,
             })
             .max()
@@ -628,6 +630,12 @@ fn apply_one(
             Ok(CssRule::at_rule(rule.order(), name, prelude, vec![rule]))
         }
         VariantKind::Named { name, value } => {
+            if let Some((base, label)) = labeled_relational_variant(name) {
+                let Some(definition) = registry.get(base) else {
+                    return Err(VariantError::new(VariantErrorKind::UnknownVariant, name, None));
+                };
+                return apply_labeled_relational(name, base, label, definition, rule);
+            }
             if let Some(definition) = registry.get(name) {
                 return apply_definition(name, definition, rule);
             }
@@ -776,6 +784,52 @@ fn append_subject_suffix(selector: &str, suffix: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+fn labeled_relational_variant(name: &str) -> Option<(&str, &str)> {
+    let (base, label) = name.split_once('/')?;
+    ((base.starts_with("group-") || base.starts_with("peer-")) && !label.is_empty())
+        .then_some((base, label))
+}
+
+fn escape_labeled_class(marker: &str, label: &str, name: &str) -> Result<String, VariantError> {
+    if label.chars().any(|character| character.is_whitespace() || character.is_control()) {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(label)));
+    }
+    let mut selector = format!("{marker}\\/");
+    for character in label.chars() {
+        if character.is_alphanumeric()
+            || character == '-'
+            || character == '_'
+            || !character.is_ascii()
+        {
+            selector.push(character);
+        } else {
+            selector.push('\\');
+            selector.push(character);
+        }
+    }
+    Ok(selector)
+}
+
+fn apply_labeled_relational(
+    name: &str,
+    base: &str,
+    label: &str,
+    definition: &VariantDefinition,
+    rule: CssRule,
+) -> Result<CssRule, VariantError> {
+    let VariantDefinition::Ancestor { prefix, .. } = definition else {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(label)));
+    };
+    let marker = if base.starts_with("group-") { ".group" } else { ".peer" };
+    let Some(rest) = prefix.strip_prefix(marker) else {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(label)));
+    };
+    let labeled = escape_labeled_class(marker, label, name)?;
+    let prefix = format!("{labeled}{rest}");
+    let prefix = safe_selector(&prefix, name)?;
+    Ok(rule.map_selectors(|selector| format!("{prefix}{selector}")))
 }
 
 fn apply_definition(
@@ -1755,6 +1809,19 @@ mod tests {
         let mut document = utilitycss_css_ir::CssDocument::new();
         document.push(rule);
         assert!(document.to_css(CssSerializationMode::Minified).contains("@starting-style{"));
+    }
+
+    #[test]
+    fn applies_labeled_group_and_peer_variants() {
+        let group = parse("group-hover/sidebar:p-4").expect("labeled group variant is valid");
+        let group_rule = apply(&group, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("labeled group variant resolves");
+        assert_eq!(group_rule.selector(), Some(".group\\/sidebar:hover .hover\\:bg-red-500"));
+
+        let peer = parse("peer-checked/sidebar:p-4").expect("labeled peer variant is valid");
+        let peer_rule = apply(&peer, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("labeled peer variant resolves");
+        assert_eq!(peer_rule.selector(), Some(".peer\\/sidebar:checked ~ .hover\\:bg-red-500"));
     }
 
     #[test]

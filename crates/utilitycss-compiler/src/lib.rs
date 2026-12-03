@@ -1712,6 +1712,7 @@ fn is_ring_custom_property(name: &str) -> bool {
             | "--tw-ring-width"
             | "--tw-ring-color"
             | "--tw-shadow"
+            | "--tw-shadow-colored"
     )
 }
 
@@ -1826,6 +1827,7 @@ pub fn composable_custom_property_reset_rule_with_masks(
                 ("--tw-ring-width", "0px"),
                 ("--tw-ring-color", "rgb(59 130 246 / 0.5)"),
                 ("--tw-shadow", "0 0 #0000"),
+                ("--tw-shadow-colored", "0 0 #0000"),
             ]
             .into_iter()
             .map(|(property, value)| CssDeclaration::new(property, value)),

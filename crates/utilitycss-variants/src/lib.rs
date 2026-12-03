@@ -262,6 +262,10 @@ impl VariantRegistry {
             ("placeholder", "::placeholder", 151),
             ("file", "::file-selector-button", 152),
             ("backdrop", "::backdrop", 153),
+            ("enabled", ":enabled", 158),
+            ("user-valid", ":user-valid", 159),
+            ("user-invalid", ":user-invalid", 160),
+            ("details-content", "::details-content", 161),
         ] {
             registry.register(name, VariantDefinition::pseudo(suffix, order));
         }
@@ -299,15 +303,18 @@ impl VariantRegistry {
             ("contrast-more", "media", "(prefers-contrast: more)", 315),
             ("contrast-less", "media", "(prefers-contrast: less)", 316),
             ("forced-colors", "media", "(forced-colors: active)", 317),
+            ("noscript", "media", "(scripting: none)", 318),
         ] {
             registry.register(name, VariantDefinition::media(at_name, prelude, order));
         }
         registry.register("rtl", VariantDefinition::selector("[dir=\"rtl\"] &", 320));
         registry.register("ltr", VariantDefinition::selector("[dir=\"ltr\"] &", 321));
+        registry.register("inert", VariantDefinition::selector("&:is(:where([inert]) *)", 322));
         registry.register(
             "supports-grid",
             VariantDefinition::at_rule("supports", "(display: grid)", 330),
         );
+        registry.register("starting", VariantDefinition::at_rule("starting-style", "", 331));
         registry
     }
 
@@ -410,9 +417,22 @@ impl VariantRegistry {
             .variants()
             .iter()
             .map(|variant| match variant.kind() {
-                VariantKind::Named { name, .. } => self
-                    .get(name)
-                    .map_or_else(|| breakpoint_order(name, theme), VariantDefinition::order),
+                VariantKind::Named { name, value } => self.get(name).map_or_else(
+                    || {
+                        if (value.is_some() && matches!(name, "has" | "not" | "in" | "min" | "max"))
+                            || name.starts_with("has-")
+                            || name.starts_with("not-")
+                            || name.starts_with("in-")
+                            || name.starts_with("min-")
+                            || name.starts_with("max-")
+                        {
+                            500
+                        } else {
+                            breakpoint_order(name, theme)
+                        }
+                    },
+                    VariantDefinition::order,
+                ),
                 VariantKind::Arbitrary { .. } | VariantKind::ArbitraryAtRule { .. } => 500,
             })
             .max()
@@ -616,11 +636,30 @@ fn apply_one(
                     let prelude = safe_selector(&prelude, name)?;
                     return Ok(CssRule::at_rule(rule.order(), "supports", prelude, vec![rule]));
                 }
+                if matches!(name, "has" | "not" | "in") {
+                    return apply_relational_variant(name, value, rule, registry);
+                }
+                if matches!(name, "min" | "max") {
+                    return apply_width_variant(name, value, rule, theme);
+                }
                 return Err(VariantError::new(
                     VariantErrorKind::InvalidValue,
                     name,
                     Some(value.content()),
                 ));
+            }
+            for prefix in ["has", "not", "in"] {
+                if let Some(inner) =
+                    name.strip_prefix(prefix).and_then(|rest| rest.strip_prefix('-'))
+                {
+                    return apply_named_relational_variant(prefix, inner, rule, registry);
+                }
+            }
+            if let Some(breakpoint) = name.strip_prefix("min-") {
+                return apply_named_width_variant("min", breakpoint, rule, theme);
+            }
+            if let Some(breakpoint) = name.strip_prefix("max-") {
+                return apply_named_width_variant("max", breakpoint, rule, theme);
             }
             if let Some(attribute) = name.strip_prefix("data-") {
                 let attribute = safe_selector(attribute, name)?;
@@ -705,6 +744,117 @@ fn apply_attribute(
         return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(content)));
     }
     Ok(rule.map_selectors(|selector| format!("{selector}[{name}-{content}]")))
+}
+
+fn apply_relational_variant(
+    name: &str,
+    value: ValueAst<'_>,
+    rule: CssRule,
+    registry: &VariantRegistry,
+) -> Result<CssRule, VariantError> {
+    let fragment = match value {
+        ValueAst::Named(named) => named_pseudo_fragment(name, named, registry)?,
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            decode_arbitrary(content).map_err(|_| {
+                VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
+            })?
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
+        }
+    };
+    apply_relational_fragment(name, &fragment, rule)
+}
+
+fn apply_named_relational_variant(
+    name: &str,
+    inner: &str,
+    rule: CssRule,
+    registry: &VariantRegistry,
+) -> Result<CssRule, VariantError> {
+    let fragment = named_pseudo_fragment(name, inner, registry)?;
+    apply_relational_fragment(name, &fragment, rule)
+}
+
+fn named_pseudo_fragment(
+    name: &str,
+    inner: &str,
+    registry: &VariantRegistry,
+) -> Result<String, VariantError> {
+    match registry.get(inner) {
+        Some(VariantDefinition::Pseudo { suffix, .. }) => Ok(suffix.clone()),
+        _ => Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(inner))),
+    }
+}
+
+fn apply_relational_fragment(
+    name: &str,
+    fragment: &str,
+    rule: CssRule,
+) -> Result<CssRule, VariantError> {
+    let fragment = safe_selector(fragment, name)?;
+    if fragment.is_empty() {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(fragment)));
+    }
+    let pattern = match name {
+        "has" => format!("&:has({fragment})"),
+        "not" => format!("&:not({fragment})"),
+        "in" => format!(":is({fragment} *) &"),
+        _ => unreachable!("caller only dispatches relational variant names"),
+    };
+    Ok(rule.map_selectors(|selector| apply_selector(&pattern, selector)))
+}
+
+fn apply_width_variant(
+    name: &str,
+    value: ValueAst<'_>,
+    rule: CssRule,
+    theme: &Theme,
+) -> Result<CssRule, VariantError> {
+    if let Some(hint) = value.type_hint() {
+        if hint != "length" {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(hint)));
+        }
+    }
+    let width = match value {
+        ValueAst::Named(key) => resolve_width_value(name, key, theme)?,
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            decode_arbitrary(content).map_err(|_| {
+                VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
+            })?
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
+        }
+    };
+    apply_width_fragment(name, &width, rule)
+}
+
+fn apply_named_width_variant(
+    name: &str,
+    key: &str,
+    rule: CssRule,
+    theme: &Theme,
+) -> Result<CssRule, VariantError> {
+    let width = resolve_width_value(name, key, theme)?;
+    apply_width_fragment(name, &width, rule)
+}
+
+fn resolve_width_value(name: &str, key: &str, theme: &Theme) -> Result<String, VariantError> {
+    theme
+        .breakpoint(key)
+        .map(str::to_owned)
+        .ok_or_else(|| VariantError::new(VariantErrorKind::UnknownVariant, name, Some(key)))
+}
+
+fn apply_width_fragment(name: &str, width: &str, rule: CssRule) -> Result<CssRule, VariantError> {
+    let width = safe_selector(width, name)?;
+    if width.is_empty() {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(width)));
+    }
+    let prelude =
+        if name == "min" { format!("(min-width: {width})") } else { format!("(width < {width})") };
+    Ok(CssRule::at_rule(rule.order(), "media", prelude, vec![rule]))
 }
 
 fn safe_selector<'a>(selector: &'a str, name: &str) -> Result<&'a str, VariantError> {
@@ -864,6 +1014,59 @@ mod tests {
         let data_rule = apply(&data, base_rule(), &Theme::default(), &VariantRegistry::new())
             .expect("attribute selector is safe");
         assert_eq!(data_rule.selector(), Some(".hover\\:bg-red-500[data-state=open]"));
+    }
+
+    #[test]
+    fn applies_relational_and_width_variants() {
+        let has = parse("has-[img]:p-4").expect("has variant is valid");
+        let has_rule = apply(&has, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("has selector is safe");
+        assert_eq!(has_rule.selector(), Some(".hover\\:bg-red-500:has(img)"));
+
+        let not = parse("not-disabled:p-4").expect("not variant is valid");
+        let not_rule = apply(&not, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("registered pseudo variant can be negated");
+        assert_eq!(not_rule.selector(), Some(".hover\\:bg-red-500:not(:disabled)"));
+
+        let inside = parse("in-focus:p-4").expect("in variant is valid");
+        let in_rule = apply(&inside, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("registered pseudo variant can match an ancestor");
+        assert_eq!(in_rule.selector(), Some(":is(:focus *) .hover\\:bg-red-500"));
+
+        for (candidate, expected) in [
+            ("min-md:p-4", "@media (min-width: 768px)"),
+            ("max-md:p-4", "@media (width < 768px)"),
+            ("min-[37.5rem]:p-4", "@media (min-width: 37.5rem)"),
+        ] {
+            let parsed = parse(candidate).expect("width variant is valid");
+            let rule = apply(&parsed, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("width variant resolves");
+            let mut document = utilitycss_css_ir::CssDocument::new();
+            document.push(rule);
+            assert!(document.to_css(CssSerializationMode::Minified).contains(expected));
+        }
+    }
+
+    #[test]
+    fn applies_state_and_starting_style_variants() {
+        for (candidate, expected) in [
+            ("enabled:p-4", ":enabled"),
+            ("user-valid:p-4", ":user-valid"),
+            ("user-invalid:p-4", ":user-invalid"),
+            ("details-content:p-4", "::details-content"),
+        ] {
+            let parsed = parse(candidate).expect("state variant is valid");
+            let rule = apply(&parsed, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("state variant resolves");
+            assert!(rule.selector().is_some_and(|selector| selector.ends_with(expected)));
+        }
+
+        let starting = parse("starting:p-4").expect("starting variant is valid");
+        let rule = apply(&starting, base_rule(), &Theme::default(), &VariantRegistry::new())
+            .expect("starting-style wrapper resolves");
+        let mut document = utilitycss_css_ir::CssDocument::new();
+        document.push(rule);
+        assert!(document.to_css(CssSerializationMode::Minified).contains("@starting-style{"));
     }
 
     #[test]

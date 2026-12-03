@@ -44,6 +44,12 @@ md:hover:bg-red-500/50
 w-[37px]
 grid-cols-[1fr_2fr]
 data-[state=open]:opacity-100
+has-[img]:p-4
+not-disabled:opacity-50
+in-focus:bg-red-500
+min-md:grid
+max-lg:flex
+starting:opacity-0
 [content-visibility:auto]
 [&>*]:p-4
 [@supports(display:grid)]:grid
@@ -96,6 +102,18 @@ hybrid extraction mode, but extractor output MUST retain byte-accurate spans.
 The parser preserves author order. The variant registry assigns deterministic ordering and applies
 variants from the inside out. For example, `md:hover:bg-red-500` is not normalized by reordering
 the author input. Equal semantic order keys are resolved by a stable candidate hash.
+
+Native relational variants include:
+
+- `has-[<selector>]` and `has-<state>` for `:has(...)` selector matching;
+- `not-[<selector>]` and `not-<state>` for `:not(...)` negation;
+- `in-[<selector>]` and `in-<state>` for matching inside an ancestor state or selector.
+
+Named relational `<state>` values resolve through the registered pseudo-variant namespace (for
+example `not-disabled` or `in-focus`); arbitrary forms use bracketed selectors. Width variants use
+`min-<breakpoint>`, `max-<breakpoint>`, `min-[<length>]`, and `max-[<length>]`. Maximum-width
+variants use modern CSS range syntax (`width < ...`) so fractional breakpoint subtraction is not
+hard-coded. The `starting` variant wraps rules in `@starting-style`.
 
 ## Unknown syntax and diagnostics
 

@@ -3658,6 +3658,22 @@ mod tests {
     }
 
     #[test]
+    fn custom_object_classes_do_not_fail_builds() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="object object-thumbnail object-left"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let output = compiler.build();
+
+        assert_eq!(output.diagnostics().len(), 0);
+        assert!(output.css().contains(".object-left{object-position:left;}"));
+        assert!(!output.css().contains("object-position:thumbnail"));
+    }
+
+    #[test]
     fn bare_flex_defaults_and_custom_content_classes_do_not_fail_builds() {
         let mut compiler = Compiler::new(CompilerConfig::new());
         compiler

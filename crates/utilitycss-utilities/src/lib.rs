@@ -4090,6 +4090,12 @@ pub fn resolve(
                 }
             }
             let has_explicit_value = utility.value().is_some();
+            if family == "object"
+                && property == "object-position"
+                && (!has_explicit_value || matches!(utility.value(), Some(ValueAst::Named(_))))
+            {
+                return Err(UtilityError::new(UtilityErrorKind::UnknownUtility, family, None));
+            }
             let value = if *required {
                 required_value(utility.value(), family)?
             } else if let Some(value) = utility.value() {

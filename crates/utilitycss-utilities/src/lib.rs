@@ -3228,7 +3228,7 @@ fn transform_operation_value(
             ));
         }
         let resolved = spacing_value(value, theme, family)?;
-        if operation == TransformOperation::TranslateZ && resolved.trim_end().ends_with('%') {
+        if operation == TransformOperation::TranslateZ && resolved.contains('%') {
             return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(&resolved)));
         }
         Ok(resolved)

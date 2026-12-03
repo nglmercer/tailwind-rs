@@ -771,6 +771,14 @@ fn selector_list_items(selector: &str) -> Vec<&str> {
     items
 }
 
+fn prefix_selector_list(selector: &str, prefix: &str) -> String {
+    selector_list_items(selector)
+        .into_iter()
+        .map(|item| format!("{prefix}{item}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn append_subject_suffix(selector: &str, suffix: &str) -> String {
     selector_list_items(selector)
         .into_iter()
@@ -829,7 +837,7 @@ fn apply_labeled_relational(
     let labeled = escape_labeled_class(marker, label, name)?;
     let prefix = format!("{labeled}{rest}");
     let prefix = safe_selector(&prefix, name)?;
-    Ok(rule.map_selectors(|selector| format!("{prefix}{selector}")))
+    Ok(rule.map_selectors(|selector| prefix_selector_list(selector, &prefix)))
 }
 
 fn apply_definition(
@@ -1809,6 +1817,22 @@ mod tests {
         let mut document = utilitycss_css_ir::CssDocument::new();
         document.push(rule);
         assert!(document.to_css(CssSerializationMode::Minified).contains("@starting-style{"));
+    }
+
+    #[test]
+    fn prefixes_every_selector_list_item_for_labeled_relational_variants() {
+        let parsed = parse("group-hover/sidebar:p-4").expect("labeled group variant is valid");
+        let rule = CssRule::style(
+            utilitycss_css_ir::OrderKey::new(0, 0, 0, 0),
+            ".card,.panel",
+            Vec::new(),
+        );
+        let applied = apply(&parsed, rule, &Theme::default(), &VariantRegistry::default())
+            .expect("labeled group variant applies");
+        assert_eq!(
+            applied.selector(),
+            Some(".group\\/sidebar:hover .card,.group\\/sidebar:hover .panel")
+        );
     }
 
     #[test]

@@ -3100,6 +3100,15 @@ impl ResolvedUtility {
     }
 }
 
+fn accepts_compound_values(definition: &UtilityDefinition) -> bool {
+    !matches!(
+        definition,
+        UtilityDefinition::Static { .. }
+            | UtilityDefinition::Composite { .. }
+            | UtilityDefinition::Reverse { .. }
+    )
+}
+
 /// Resolves a parsed candidate through a registry and theme.
 pub fn resolve(
     candidate: &CandidateAst<'_>,
@@ -3138,6 +3147,11 @@ pub fn resolve(
         family_override = Some(utility.raw().to_owned());
         value_override = Some(None);
     } else if let Some(original_value) = utility.value() {
+        let exact_compound = format!("{}-{}", utility.family(), original_value.raw());
+        if registry.get(&exact_compound).is_some_and(accepts_compound_values) {
+            family_override = Some(exact_compound);
+            value_override = Some(None);
+        }
         let mut longest = None;
         for (index, _) in original_value.raw().match_indices('-') {
             let prefix = &original_value.raw()[..index];
@@ -3145,14 +3159,7 @@ pub fn resolve(
                 continue;
             }
             let candidate_family = format!("{}-{}", utility.family(), prefix);
-            if registry.get(&candidate_family).is_some_and(|definition| {
-                !matches!(
-                    definition,
-                    UtilityDefinition::Static { .. }
-                        | UtilityDefinition::Composite { .. }
-                        | UtilityDefinition::Reverse { .. }
-                )
-            }) {
+            if registry.get(&candidate_family).is_some_and(accepts_compound_values) {
                 longest = Some((index, candidate_family));
             }
         }
@@ -7441,6 +7448,15 @@ mod tests {
         assert_eq!(color.declarations()[0].property(), "--tw-inset-shadow-color");
         assert_eq!(color.declarations()[0].value(), "#ef4444");
         assert_eq!(color.declarations()[1].value(), "var(--tw-inset-shadow-colored)");
+
+        let modified = resolve(
+            &parse("inset-shadow/50").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("bare inset shadow accepts opacity modifiers");
+        assert_eq!(modified.declarations()[0].property(), "--tw-inset-shadow");
+        assert!(modified.declarations()[0].value().contains("/ 50%"));
     }
 
     #[test]

@@ -2648,9 +2648,10 @@ pub fn resolve(
                 resolved_modifier = Some(typed_modifier);
             }
             resolved_value = Some(ResolvedValue::RawCss(rendered_value.clone()));
-            if property == "box-shadow" && rendered_value != "none" {
+            if property == "box-shadow" {
+                let shadow = if rendered_value == "none" { "0 0 #0000" } else { &rendered_value };
                 vec![
-                    CssDeclaration::new("--tw-shadow", rendered_value).with_important(important),
+                    CssDeclaration::new("--tw-shadow", shadow).with_important(important),
                     declaration_with_dependencies("box-shadow", ring_composition(), important),
                 ]
             } else {
@@ -5531,7 +5532,10 @@ mod tests {
             &UtilityRegistry::default(),
         )
         .expect("shadow none resolves");
-        assert_eq!(none.declarations().len(), 1);
-        assert_eq!(none.declarations()[0].value(), "none");
+        assert_eq!(none.declarations().len(), 2);
+        assert_eq!(none.declarations()[0].property(), "--tw-shadow");
+        assert_eq!(none.declarations()[0].value(), "0 0 #0000");
+        assert_eq!(none.declarations()[1].property(), "box-shadow");
+        assert!(none.declarations()[1].value().contains("--tw-ring-width"));
     }
 }

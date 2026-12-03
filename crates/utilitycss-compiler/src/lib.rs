@@ -1003,6 +1003,12 @@ impl Compiler {
         }
     }
 
+    /// Returns browser-support diagnostics for one generated rule under the active target.
+    #[must_use]
+    pub fn browser_support_diagnostics(&self, rule: &CssRule) -> Vec<Diagnostic> {
+        browser_diagnostics(&rule.browser_support(self.config.browser_target()))
+    }
+
     /// Returns the current compiler configuration.
     #[must_use]
     pub const fn config(&self) -> &CompilerConfig {

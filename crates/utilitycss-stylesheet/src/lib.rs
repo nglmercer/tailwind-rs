@@ -155,11 +155,15 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     };
     let mut css = serialize_nodes(&document, mode, 0, &mut CssSerializationContext { mode });
     if transformer.uses_filter_custom_properties || transformer.uses_transform_custom_properties {
-        let mut reset_document = CssDocument::new();
-        reset_document.push(composable_custom_property_reset_rule(
+        let reset_rule = composable_custom_property_reset_rule(
             transformer.uses_filter_custom_properties,
             transformer.uses_transform_custom_properties,
-        ));
+        );
+        transformer
+            .diagnostics
+            .extend(transformer.compiler.browser_support_diagnostics(&reset_rule));
+        let mut reset_document = CssDocument::new();
+        reset_document.push(reset_rule);
         let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
         let prefix_len = leading_charset_prefix_len(&css);
         let (charset_prefix, stylesheet_body) = css.split_at(prefix_len);
@@ -1170,7 +1174,7 @@ fn span_for_offset(content: &str, offset: usize) -> Span {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
-    use utilitycss_compiler::{Compiler, CompilerConfig};
+    use utilitycss_compiler::{BrowserTarget, Compiler, CompilerConfig};
     use utilitycss_span::{SourceId, Span};
 
     use super::{transform_stylesheet, StylesheetInput};
@@ -1249,6 +1253,21 @@ mod tests {
             imported.css().find(".button").expect("button rule is emitted")
                 < imported.css().find("@layer utilitycss-reset{").expect("reset block is emitted")
         );
+    }
+
+    #[test]
+    fn composable_apply_reset_reports_browser_support() {
+        let mut compiler =
+            Compiler::new(CompilerConfig::new().with_browser_target(BrowserTarget::Safari15));
+        let output = transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(SourceId::new("styles.css"), ".button { @apply translate-x-4; }"),
+        );
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "browser.unsupported-feature"));
     }
 
     #[test]

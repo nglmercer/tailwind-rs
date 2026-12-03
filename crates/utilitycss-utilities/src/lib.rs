@@ -2656,10 +2656,12 @@ fn radius_properties(edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::Start => vec![
             CssProperty::new("border-start-start-radius"),
             CssProperty::new("border-end-start-radius"),
+            CssProperty::new("border-radius"),
         ],
         SpacingEdge::End => vec![
             CssProperty::new("border-start-end-radius"),
             CssProperty::new("border-end-end-radius"),
+            CssProperty::new("border-radius"),
         ],
     }
 }
@@ -5780,6 +5782,12 @@ mod tests {
         assert_eq!(nested.declarations()[0].property(), "border-radius");
         assert_eq!(nested.declarations()[0].value(), "9px");
         assert_eq!(nested.order(), 50);
+        assert!(registry
+            .descriptor("rounded-e")
+            .expect("logical radius descriptor exists")
+            .emitted_properties
+            .iter()
+            .any(|property| property.0 == "border-radius"));
     }
 
     #[test]

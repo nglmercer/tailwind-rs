@@ -5951,7 +5951,7 @@ fn gradient_stop_position(
     let percentage = candidate
         .strip_suffix('%')
         .and_then(|numeric| numeric.parse::<f64>().ok())
-        .is_some_and(|numeric| (0.0..=100.0).contains(&numeric));
+        .is_some_and(|numeric| numeric.is_finite());
     Ok((percentage || valid_length_value(&candidate, true) || candidate.starts_with("var(--"))
         .then_some(candidate))
 }
@@ -6372,6 +6372,7 @@ mod tests {
             ("to-90%", "--tw-gradient-to-position", "90%"),
             ("from-[2rem]", "--tw-gradient-from-position", "2rem"),
             ("from-[percentage:20%]", "--tw-gradient-from-position", "20%"),
+            ("to-[percentage:120%]", "--tw-gradient-to-position", "120%"),
             ("from-(length:--start)", "--tw-gradient-from-position", "var(--start)"),
             ("to-(percentage:--end)", "--tw-gradient-to-position", "var(--end)"),
         ] {

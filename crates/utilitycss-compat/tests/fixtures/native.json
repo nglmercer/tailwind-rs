@@ -468,5 +468,15 @@
     "profile": "native",
     "candidate": "max-w-screen-sm",
     "expected_css": ".max-w-screen-sm{max-width:640px;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "animate-spin",
+    "expected_css": ".animate-spin{animation:spin 1s linear infinite;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "animate-pulse",
+    "expected_css": ".animate-pulse{animation:pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;}"
   }
 ]

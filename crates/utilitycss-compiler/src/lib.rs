@@ -842,6 +842,7 @@ impl Compiler {
         let mut uses_transform_custom_properties = false;
         let mut uses_ring_custom_properties = false;
         let mut uses_mask_custom_properties = false;
+        let mut animation_names = BTreeSet::new();
         let mut diagnostics = DiagnosticBag::new();
         for (raw, source_ids) in &self.candidate_sources {
             if source_ids.is_empty() {
@@ -869,6 +870,7 @@ impl Compiler {
                     uses_ring_custom_properties || rule_uses_ring_custom_properties(&rule);
                 uses_mask_custom_properties =
                     uses_mask_custom_properties || rule_uses_mask_custom_properties(&rule);
+                collect_animation_names(&rule, &mut animation_names);
                 document.push(rule);
             }
             for diagnostic in entry.diagnostics {
@@ -905,6 +907,10 @@ impl Compiler {
                 diagnostics.push(diagnostic);
             }
             document.push(reset);
+        }
+
+        for keyframes in animation_keyframe_rules(&animation_names) {
+            document.push(keyframes);
         }
 
         CompileOutput { css: document.to_css(self.config.serialization_mode()), diagnostics, stats }
@@ -1002,6 +1008,11 @@ impl Compiler {
             rules.iter().any(rule_uses_transform_custom_properties);
         let uses_ring_custom_properties = rules.iter().any(rule_uses_ring_custom_properties);
         let uses_mask_custom_properties = rules.iter().any(rule_uses_mask_custom_properties);
+        let mut animation_names = BTreeSet::new();
+        for rule in &rules {
+            collect_animation_names(rule, &mut animation_names);
+        }
+        rules.extend(animation_keyframe_rules(&animation_names));
         rules.sort_by_key(|rule| rule.order());
         CompositionOutput {
             rules,
@@ -1649,6 +1660,77 @@ impl Compiler {
     }
 }
 
+fn collect_animation_names(rule: &CssRule, names: &mut BTreeSet<String>) {
+    if let Some(declarations) = rule.declarations() {
+        for declaration in declarations {
+            if declaration.property() != "animation" {
+                continue;
+            }
+            for animation in top_level_comma_items(declaration.value()) {
+                let name = match animation.trim() {
+                    "spin 1s linear infinite" => Some("spin"),
+                    "ping 1s cubic-bezier(0, 0, 0.2, 1) infinite" => Some("ping"),
+                    "pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite" => Some("pulse"),
+                    "bounce 1s infinite" => Some("bounce"),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    if let Some(children) = rule.children() {
+        for child in children {
+            collect_animation_names(child, names);
+        }
+    }
+}
+
+fn animation_keyframe_rules(names: &BTreeSet<String>) -> Vec<CssRule> {
+    names
+        .iter()
+        .map(|name| {
+            let frames = match name.as_str() {
+                "spin" => vec![("to", vec![("transform", "rotate(360deg)")])],
+                "ping" => vec![("75%, 100%", vec![("transform", "scale(2)"), ("opacity", "0")])],
+                "pulse" => vec![("50%", vec![("opacity", ".5")])],
+                "bounce" => vec![
+                    (
+                        "0%, 100%",
+                        vec![
+                            ("transform", "translateY(-25%)"),
+                            ("animation-timing-function", "cubic-bezier(0.8, 0, 1, 1)"),
+                        ],
+                    ),
+                    (
+                        "50%",
+                        vec![
+                            ("transform", "none"),
+                            ("animation-timing-function", "cubic-bezier(0, 0, 0.2, 1)"),
+                        ],
+                    ),
+                ],
+                _ => unreachable!("only built-in animation names are collected"),
+            };
+            let children = frames
+                .into_iter()
+                .map(|(selector, declarations)| {
+                    CssRule::style(
+                        OrderKey::new(0, 0, 210, 0),
+                        selector,
+                        declarations
+                            .into_iter()
+                            .map(|(property, value)| CssDeclaration::new(property, value))
+                            .collect(),
+                    )
+                })
+                .collect();
+            CssRule::at_rule(OrderKey::new(0, 0, 210, 0), "keyframes", name, children)
+        })
+        .collect()
+}
+
 fn rule_uses_filter_custom_properties(rule: &CssRule) -> bool {
     rule.declarations().is_some_and(|declarations| {
         declarations.iter().any(|declaration| {
@@ -1927,7 +2009,7 @@ fn container_rule_bases(base: CssRule, theme: &Theme) -> Vec<(CssRule, u16)> {
     rules
 }
 
-fn selector_list_items(selector: &str) -> Vec<&str> {
+fn top_level_comma_items(selector: &str) -> Vec<&str> {
     let bytes = selector.as_bytes();
     let (mut items, mut start, mut index, mut parentheses, mut brackets) =
         (Vec::new(), 0, 0, 0_u32, 0_u32);
@@ -2002,7 +2084,7 @@ fn lower_candidate_rules(
         let selector = if relational_suffix.is_empty() {
             selector.to_owned()
         } else {
-            selector_list_items(selector)
+            top_level_comma_items(selector)
                 .into_iter()
                 .map(|item| format!("{item}{relational_suffix}"))
                 .collect::<Vec<_>>()
@@ -2751,6 +2833,47 @@ mod tests {
         assert!(
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".translate-x-4{").expect("transform rule is emitted")
+        );
+    }
+
+    #[test]
+    fn emits_keyframes_for_builtin_animation_utilities() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="animate-spin md:animate-pulse"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains(".animate-spin{animation:spin 1s linear infinite;}"));
+        assert!(css.contains("@keyframes spin{to{transform:rotate(360deg);}}"));
+        assert!(css.contains("@keyframes pulse{50%{opacity:.5;}}"));
+
+        compiler.reset();
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="animate-[wiggle_1s_ease-in-out_infinite]"></div>"#,
+            ))
+            .expect("source ID is valid");
+        assert!(compiler.build().css().contains("animation:wiggle 1s ease-in-out infinite;"));
+
+        compiler.reset();
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="[animation:spin_1s_linear]"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("animation:spin 1s linear;"));
+        assert!(
+            !css.contains("@keyframes spin"),
+            "custom spin timing must not emit built-in spin frames: {css}"
         );
     }
 

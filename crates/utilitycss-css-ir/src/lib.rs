@@ -482,6 +482,15 @@ impl CssRule {
         }
     }
 
+    /// Returns the at-rule name when this is an at-rule.
+    #[must_use]
+    pub fn at_rule_name(&self) -> Option<&str> {
+        match &self.kind {
+            RuleKind::Style { .. } => None,
+            RuleKind::AtRule { name, .. } => Some(name),
+        }
+    }
+
     /// Returns nested rules when this is an at-rule.
     #[must_use]
     pub fn children(&self) -> Option<&[CssRule]> {

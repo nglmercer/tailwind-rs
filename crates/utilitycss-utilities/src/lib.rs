@@ -3011,12 +3011,12 @@ pub fn resolve(
                 let value = required_value(utility.value(), family)?;
                 ensure_no_modifier(utility.modifier(), family)?;
                 if let Some(style) = border_style_value(value) {
-                    resolved_value = Some(ResolvedValue::Keyword(style.to_owned()));
+                    let outline_style = if style == "hidden" { "none" } else { style };
+                    resolved_value = Some(ResolvedValue::Keyword(outline_style.to_owned()));
                     return Ok(ResolvedUtility {
                         selector: escape_class_selector(candidate.raw()),
-                        declarations: vec![
-                            CssDeclaration::new("outline-style", style).with_important(important)
-                        ],
+                        declarations: vec![CssDeclaration::new("outline-style", outline_style)
+                            .with_important(important)],
                         order: definition.order(),
                         value: resolved_value,
                         modifier: resolved_modifier,
@@ -6047,6 +6047,19 @@ mod tests {
             assert_eq!(resolved.declarations()[0].property(), property, "{candidate}");
             assert_eq!(resolved.declarations()[0].value(), value, "{candidate}");
         }
+    }
+
+    #[test]
+    fn outline_hidden_uses_valid_outline_style_none() {
+        let registry = UtilityRegistry::default();
+        let resolved = resolve(
+            &parse("outline-hidden").expect("outline-hidden is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect("outline-hidden resolves");
+        assert_eq!(resolved.declarations()[0].property(), "outline-style");
+        assert_eq!(resolved.declarations()[0].value(), "none");
     }
 
     #[test]

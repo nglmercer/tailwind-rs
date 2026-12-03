@@ -1311,13 +1311,20 @@ fn ordered_float_bits(value: f32) -> u32 {
 /// then descending upper bounds. Zero means the candidate has no statically evaluable width
 /// constraint, which sorts before every width-constrained candidate at the same variant rank.
 #[must_use]
-pub fn width_variant_ordering(candidate: &CandidateAst<'_>, theme: &Theme) -> u64 {
+pub fn width_variant_ordering(
+    candidate: &CandidateAst<'_>,
+    theme: &Theme,
+    registry: &VariantRegistry,
+) -> u64 {
     let mut lower = None;
     let mut upper = None;
     for variant in candidate.variants() {
         let VariantKind::Named { name, value } = variant.kind() else {
             continue;
         };
+        if registry.get(name).is_some() {
+            continue;
+        }
         if let Some(width_variant) = width_variant(name, value, theme) {
             if width_variant.is_max {
                 upper =
@@ -1575,7 +1582,7 @@ mod tests {
         let theme = Theme::default();
         let key = |candidate: &str| {
             let parsed = parse(candidate).expect("candidate is valid");
-            width_variant_ordering(&parsed, &theme)
+            width_variant_ordering(&parsed, &theme, &VariantRegistry::new())
         };
 
         assert!(key("motion-reduce:transition-all") < key("motion-reduce:min-md:transition-none"));
@@ -1589,9 +1596,18 @@ mod tests {
         let prefixed_theme = Theme::builder().breakpoint("max-sm", "700px").build();
         let prefixed_key = |candidate: &str| {
             let parsed = parse(candidate).expect("candidate is valid");
-            width_variant_ordering(&parsed, &prefixed_theme)
+            width_variant_ordering(&parsed, &prefixed_theme, &VariantRegistry::new())
         };
         assert!(prefixed_key("sm:p-4") < prefixed_key("max-sm:p-4"));
+    }
+
+    #[test]
+    fn exact_variant_override_removes_theme_width_ordering() {
+        let theme = Theme::default();
+        let mut registry = VariantRegistry::new();
+        registry.register("md", VariantDefinition::media("media", "(scripting: none)", 210));
+        let parsed = parse("md:p-4").expect("candidate is valid");
+        assert_eq!(width_variant_ordering(&parsed, &theme, &registry), 0);
     }
 
     #[test]

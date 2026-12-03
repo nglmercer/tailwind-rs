@@ -919,7 +919,8 @@ impl Compiler {
             })?;
 
         let utility_order = utility.order();
-        let width_order = width_variant_ordering(&candidate, self.config.theme());
+        let width_order =
+            width_variant_ordering(&candidate, self.config.theme(), self.config.variants());
         let tie_breaker = stable_hash(raw.as_bytes());
         let Some(rule) = utility.into_rule(tie_breaker).with_selector(selector.to_owned()) else {
             return Err(apply_diagnostic(
@@ -1073,7 +1074,7 @@ impl Compiler {
             provenance.push(value_provenance(&parsed, value, config));
         }
         let utility_order = utility.order();
-        let width_order = width_variant_ordering(&parsed, config.theme());
+        let width_order = width_variant_ordering(&parsed, config.theme(), config.variants());
         let tie_breaker = stable_hash(request.candidate.as_bytes());
         let rule = utility.into_rule(tie_breaker);
         let rule = match apply(&parsed, rule, config.theme(), config.variants()) {
@@ -1626,7 +1627,7 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
         }
     };
     let utility_order = utility.order();
-    let width_order = width_variant_ordering(&candidate, config.theme());
+    let width_order = width_variant_ordering(&candidate, config.theme(), config.variants());
     let tie_breaker = stable_hash(raw.as_bytes());
     let rule = utility.into_rule(tie_breaker);
     let rule = match apply(&candidate, rule, config.theme(), config.variants()) {

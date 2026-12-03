@@ -5130,6 +5130,7 @@ fn inset_shadow_layers(shadow: &str) -> String {
             if layer.is_empty()
                 || lower.starts_with("inset ")
                 || lower == "inset"
+                || lower.split_whitespace().last() == Some("inset")
                 || (lower.starts_with("var(")
                     && matching_parenthesis(layer, 4).is_some_and(|close| close + 1 == layer.len()))
             {
@@ -7504,6 +7505,14 @@ mod tests {
         )
         .expect("variable-offset inset shadow resolves");
         assert!(variable_offset.declarations()[0].value().starts_with("inset var(--x)"));
+
+        let trailing_inset = resolve(
+            &parse("inset-shadow-[var(--x)_2px_4px_#000_inset]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("trailing inset keyword is preserved");
+        assert!(!trailing_inset.declarations()[0].value().starts_with("inset inset"));
     }
 
     #[test]

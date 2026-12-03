@@ -660,13 +660,6 @@ fn apply_one(
                     Some(value.content()),
                 ));
             }
-            for prefix in ["has", "not", "in"] {
-                if let Some(inner) =
-                    name.strip_prefix(prefix).and_then(|rest| rest.strip_prefix('-'))
-                {
-                    return apply_named_relational_variant(prefix, inner, rule, registry);
-                }
-            }
             if let Some(breakpoint) = name.strip_prefix("cq-max-") {
                 return apply_named_container_width_variant("cq-max", breakpoint, rule, theme);
             }
@@ -681,6 +674,13 @@ fn apply_one(
                     format!("(min-width: {breakpoint})"),
                     vec![rule],
                 ));
+            }
+            for prefix in ["has", "not", "in"] {
+                if let Some(inner) =
+                    name.strip_prefix(prefix).and_then(|rest| rest.strip_prefix('-'))
+                {
+                    return apply_named_relational_variant(prefix, inner, rule, registry);
+                }
             }
             if let Some(breakpoint) = name.strip_prefix("min-") {
                 return apply_named_width_variant("min", breakpoint, rule, theme);

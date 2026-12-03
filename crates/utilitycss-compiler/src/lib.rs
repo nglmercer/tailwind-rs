@@ -2364,6 +2364,24 @@ mod tests {
     }
 
     #[test]
+    fn exact_theme_breakpoints_take_precedence_over_relational_prefixes() {
+        let theme = utilitycss_theme::Theme::builder().breakpoint("in-tablet", "700px").build();
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_theme(theme)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="in-tablet:p-2"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("@media (min-width: 700px)"));
+    }
+
+    #[test]
     fn compact_container_variants_take_precedence_over_theme_names() {
         let theme = utilitycss_theme::Theme::builder().breakpoint("cq-sm", "100px").build();
         let mut compiler = Compiler::new(

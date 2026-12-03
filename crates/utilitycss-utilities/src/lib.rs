@@ -1325,7 +1325,8 @@ impl UtilityRegistry {
         for (family, edge) in
             [("gap", SpacingEdge::All), ("gap-x", SpacingEdge::X), ("gap-y", SpacingEdge::Y)]
         {
-            registry.register(family, UtilityDefinition::Gap { edge, order: 22 });
+            let order = if edge == SpacingEdge::All { 22 } else { 23 };
+            registry.register(family, UtilityDefinition::Gap { edge, order });
         }
 
         for (family, dimension) in [
@@ -3696,6 +3697,12 @@ mod tests {
                 .any(|declaration| declaration.property() == property
                     && declaration.value() == expected));
         }
+
+        let gap = resolve(&parse("gap-4").expect("candidate is valid"), &theme, &registry)
+            .expect("gap is registered");
+        let gap_x = resolve(&parse("gap-x-4").expect("candidate is valid"), &theme, &registry)
+            .expect("directional gap is registered");
+        assert!(gap.order() < gap_x.order());
 
         let clamped =
             resolve(&parse("line-clamp-3").expect("candidate is valid"), &theme, &registry)

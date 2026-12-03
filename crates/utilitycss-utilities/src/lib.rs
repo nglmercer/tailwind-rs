@@ -2648,7 +2648,9 @@ pub fn resolve(
                 resolved_modifier = Some(typed_modifier);
             }
             resolved_value = Some(ResolvedValue::RawCss(rendered_value.clone()));
-            if property == "box-shadow" {
+            if property == "box-shadow" && is_css_wide_keyword(&rendered_value) {
+                vec![CssDeclaration::new(property.clone(), rendered_value).with_important(important)]
+            } else if property == "box-shadow" {
                 let shadow = if rendered_value == "none" { "0 0 #0000" } else { &rendered_value };
                 vec![
                     CssDeclaration::new("--tw-shadow", shadow).with_important(important),
@@ -3299,6 +3301,10 @@ pub fn resolve(
         value: resolved_value,
         modifier: resolved_modifier,
     })
+}
+
+fn is_css_wide_keyword(value: &str) -> bool {
+    matches!(value, "inherit" | "initial" | "revert" | "revert-layer" | "unset")
 }
 
 fn ring_composition() -> &'static str {
@@ -5548,5 +5554,16 @@ mod tests {
         assert_eq!(none.declarations()[0].value(), "0 0 #0000");
         assert_eq!(none.declarations()[1].property(), "box-shadow");
         assert!(none.declarations()[1].value().contains("--tw-ring-width"));
+
+        let theme = Theme::builder().shadow("md", "inherit").build();
+        let inherited = resolve(
+            &parse("shadow-md").expect("shadow is valid"),
+            &theme,
+            &UtilityRegistry::default(),
+        )
+        .expect("inheriting shadow resolves");
+        assert_eq!(inherited.declarations().len(), 1);
+        assert_eq!(inherited.declarations()[0].property(), "box-shadow");
+        assert_eq!(inherited.declarations()[0].value(), "inherit");
     }
 }

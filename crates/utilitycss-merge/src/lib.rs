@@ -85,25 +85,53 @@ impl ClassDimensions {
 }
 
 fn selector_target(selector: &str) -> &str {
-    let mut escaped = false;
+    let bytes = selector.as_bytes();
+    let mut index = 0;
     let mut parentheses = 0_u32;
     let mut brackets = 0_u32;
-    for (index, character) in selector.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match character {
-            '\\' => escaped = true,
-            '(' if brackets == 0 => parentheses = parentheses.saturating_add(1),
-            ')' if parentheses > 0 => parentheses -= 1,
-            '[' => brackets = brackets.saturating_add(1),
-            ']' if brackets > 0 => brackets -= 1,
-            '>' | '+' | '~' if parentheses == 0 && brackets == 0 => return &selector[index..],
-            character if character.is_whitespace() && parentheses == 0 && brackets == 0 => {
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                index += 1;
+                if index < bytes.len() {
+                    if bytes[index].is_ascii_hexdigit() {
+                        let mut digits = 0;
+                        while index < bytes.len() && digits < 6 && bytes[index].is_ascii_hexdigit()
+                        {
+                            index += 1;
+                            digits += 1;
+                        }
+                        if index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                            index += 1;
+                        }
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
+            b'(' if brackets == 0 => {
+                parentheses = parentheses.saturating_add(1);
+                index += 1;
+            }
+            b')' if parentheses > 0 => {
+                parentheses -= 1;
+                index += 1;
+            }
+            b'[' => {
+                brackets = brackets.saturating_add(1);
+                index += 1;
+            }
+            b']' if brackets > 0 => {
+                brackets -= 1;
+                index += 1;
+            }
+            b'>' | b'+' | b'~' if parentheses == 0 && brackets == 0 => {
                 return &selector[index..];
             }
-            _ => {}
+            byte if byte.is_ascii_whitespace() && parentheses == 0 && brackets == 0 => {
+                return &selector[index..];
+            }
+            _ => index += 1,
         }
     }
     ""
@@ -168,6 +196,7 @@ mod tests {
     #[test]
     fn variants_and_importance_scope_conflicts() {
         assert_eq!(merge("hover:p-2 hover:p-4"), "hover:p-4");
+        assert_eq!(merge("2xl:p-2 2xl:p-4"), "2xl:p-4");
         assert_eq!(merge("p-2 hover:p-4"), "p-2 hover:p-4");
         assert_eq!(merge("p-2 p-4!"), "p-2 p-4!");
     }

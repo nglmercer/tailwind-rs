@@ -2778,6 +2778,30 @@ mod tests {
     }
 
     #[test]
+    fn shadow_colors_survive_variant_shadow_sizes() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="shadow-red-500 hover:shadow-lg"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        let hover_rule = css
+            .find(".hover\\:shadow-lg:hover{")
+            .and_then(|start| css[start..].find('}').map(|end| &css[start..start + end + 1]))
+            .expect("hover shadow rule is emitted");
+        assert!(
+            hover_rule
+                .contains("--tw-shadow:0 10px 15px -3px var(--tw-shadow-color, rgb(0 0 0 / 0.1));"),
+            "variant shadow size must retain the base shadow color: {hover_rule}"
+        );
+    }
+
+    #[test]
     fn mask_custom_properties_are_reset_before_mask_rules() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

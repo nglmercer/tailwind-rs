@@ -2505,6 +2505,14 @@ mod tests {
             Some(".button[data-state=open] > :not(:last-child) ~ *")
         );
 
+        let nested = [ApplyCandidate::new("data-active:block", Span::new(46, 62).expect("span"))];
+        let output = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".panel .item",
+            candidates: &nested,
+        });
+        assert_eq!(output.rules[0].selector(), Some(".panel .item[data-active]"));
+
         let grouped = compiler.compose(CompositionInput {
             source: &source,
             selector: ".list, #featured",
@@ -2513,6 +2521,18 @@ mod tests {
         assert_eq!(
             grouped.rules[0].selector(),
             Some(".list > :not(:last-child) ~ *,#featured > :not(:last-child) ~ *")
+        );
+
+        let grouped_hover = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".list, .grid",
+            candidates: &stateful,
+        });
+        assert_eq!(
+            grouped_hover.rules[0].selector(),
+            Some(
+                ".list[data-state=open] > :not(:last-child) ~ *,.grid[data-state=open] > :not(:last-child) ~ *"
+            )
         );
     }
 

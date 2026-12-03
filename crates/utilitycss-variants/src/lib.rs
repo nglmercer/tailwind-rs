@@ -713,8 +713,19 @@ fn apply_one(
 }
 
 fn append_subject_suffix(selector: &str, suffix: &str) -> String {
-    let subject_end = selector_subject_end(selector);
-    format!("{}{}{}", &selector[..subject_end], suffix, &selector[subject_end..])
+    selector
+        .split(',')
+        .map(|item| {
+            let item = item.trim();
+            if item.ends_with("> :not(:last-child) ~ *") {
+                let subject_end = selector_subject_end(item);
+                format!("{}{}{}", &item[..subject_end], suffix, &item[subject_end..])
+            } else {
+                format!("{item}{suffix}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn apply_definition(

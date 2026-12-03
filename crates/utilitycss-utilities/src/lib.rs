@@ -2347,7 +2347,7 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 "Sets border width".to_owned(),
             ),
             UtilityDefinition::RadiusEdge { edge, .. } => (
-                ValueSchema::new(ValueNamespace::Radius, true, ArbitraryPolicy::Allowed),
+                ValueSchema::new(ValueNamespace::Radius, false, ArbitraryPolicy::Allowed),
                 NegativePolicy::Unsupported,
                 ArbitraryPolicy::Allowed,
                 radius_properties(*edge),
@@ -5721,6 +5721,13 @@ mod tests {
         assert_eq!(
             default.declarations()[0].value(),
             theme.radius("DEFAULT").expect("default radius")
+        );
+        assert!(
+            !registry
+                .descriptor("rounded-s")
+                .expect("logical radius descriptor exists")
+                .value_schema
+                .required
         );
     }
 

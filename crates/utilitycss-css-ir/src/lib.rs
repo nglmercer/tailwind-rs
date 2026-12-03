@@ -77,6 +77,7 @@ impl BrowserTarget {
                     | CssFeature::FieldSizing
                     | CssFeature::BackdropFilter
                     | CssFeature::Masking
+                    | CssFeature::ForcedColorAdjust
                     | CssFeature::ContainerUnits
                     | CssFeature::ViewportUnitVariants
                     | CssFeature::CalcKeywords
@@ -104,6 +105,8 @@ pub enum CssFeature {
     BackdropFilter,
     /// The CSS masking property family.
     Masking,
+    /// The `forced-color-adjust` property.
+    ForcedColorAdjust,
     /// CSS container query length units such as `cqw` and `cqmin`.
     ContainerUnits,
     /// Small, large, dynamic, and logical viewport length units such as `svw` and `dvh`.
@@ -126,6 +129,7 @@ impl CssFeature {
             Self::FieldSizing => "field-sizing",
             Self::BackdropFilter => "backdrop-filter",
             Self::Masking => "masking",
+            Self::ForcedColorAdjust => "forced-color-adjust",
             Self::ContainerUnits => "container-units",
             Self::ViewportUnitVariants => "viewport-unit-variants",
             Self::CalcKeywords => "calc-keywords",
@@ -650,6 +654,9 @@ fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
     if lower_property.starts_with("mask-") || lower_property == "mask" {
         features.push(CssFeature::Masking);
     }
+    if lower_property == "forced-color-adjust" {
+        features.push(CssFeature::ForcedColorAdjust);
+    }
     features.extend(scanned_value_features(&lower_value));
     features
 }
@@ -1030,6 +1037,21 @@ mod tests {
         let declaration =
             CssDeclaration::new("background", "var(--stops)").with_dependency("--stops");
         assert_eq!(declaration.dependencies()[0].name, "--stops");
+    }
+
+    #[test]
+    fn safari_target_flags_forced_color_adjust() {
+        let mut document = CssDocument::new();
+        document.push(CssRule::style(
+            OrderKey::default(),
+            ".x",
+            vec![CssDeclaration::new("forced-color-adjust", "none")],
+        ));
+
+        assert_eq!(
+            document.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ForcedColorAdjust]
+        );
     }
 
     #[test]

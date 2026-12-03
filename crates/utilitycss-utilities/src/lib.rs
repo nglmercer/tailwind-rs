@@ -2901,12 +2901,74 @@ fn filter_function_value(
     match value {
         ValueAst::Named(key) => filter_named_value(kind, key, family),
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
-            safe_arbitrary(content, family)
+            let value = safe_arbitrary(content, family)?;
+            if valid_filter_arbitrary_value(kind, &value) {
+                Ok(value)
+            } else {
+                Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content)))
+            }
         }
         ValueAst::Fraction { numerator, .. } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
     }
+}
+
+fn valid_filter_arbitrary_value(kind: FilterKind, value: &str) -> bool {
+    match kind {
+        FilterKind::Blur => valid_length_value(value, true),
+        FilterKind::HueRotate => valid_angle_value(value),
+        _ => valid_number_or_percentage_value(value),
+    }
+}
+
+fn valid_length_value(value: &str, non_negative: bool) -> bool {
+    const UNITS: &[&str] = &[
+        "cap", "ch", "em", "ex", "ic", "lh", "rem", "rlh", "vb", "vi", "vh", "vw", "vmin", "vmax",
+        "svb", "svi", "svh", "svw", "lvb", "lvi", "lvh", "lvw", "dvb", "dvi", "dvh", "dvw", "px",
+        "cm", "mm", "q", "in", "pc", "pt",
+    ];
+    if value == "0" {
+        return true;
+    }
+    numeric_with_unit(value, UNITS).is_some_and(|numeric| !non_negative || numeric >= 0.0)
+        || is_css_function_value(value)
+}
+
+fn valid_angle_value(value: &str) -> bool {
+    numeric_with_unit(value, &["deg", "grad", "rad", "turn"]).is_some()
+        || is_css_function_value(value)
+}
+
+fn valid_number_or_percentage_value(value: &str) -> bool {
+    let numeric = value
+        .strip_suffix('%')
+        .unwrap_or(value)
+        .parse::<f64>()
+        .ok()
+        .filter(|numeric| numeric.is_finite() && *numeric >= 0.0);
+    numeric.is_some() || is_css_function_value(value)
+}
+
+fn numeric_with_unit(value: &str, units: &[&str]) -> Option<f64> {
+    units.iter().find_map(|unit| {
+        value.strip_suffix(unit).and_then(|numeric| {
+            if numeric.is_empty() {
+                None
+            } else {
+                numeric.parse::<f64>().ok().filter(|numeric| numeric.is_finite())
+            }
+        })
+    })
+}
+
+fn is_css_function_value(value: &str) -> bool {
+    (value.starts_with("var(")
+        || value.starts_with("calc(")
+        || value.starts_with("min(")
+        || value.starts_with("max(")
+        || value.starts_with("clamp("))
+        && value.ends_with(')')
 }
 
 fn filter_named_value(kind: FilterKind, key: &str, family: &str) -> Result<String, UtilityError> {
@@ -4103,6 +4165,18 @@ mod tests {
             resolve(&parse("-brightness-50").expect("candidate is valid"), &theme, &registry)
                 .expect_err("negative brightness is unsupported");
         assert_eq!(error.kind(), UtilityErrorKind::UnsupportedNegative);
+    }
+
+    #[test]
+    fn rejects_unitless_arbitrary_filter_lengths() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let error = resolve(&parse("blur-[2]").expect("candidate is valid"), &theme, &registry)
+            .expect_err("unitless nonzero blur radius is invalid");
+        assert_eq!(error.kind(), UtilityErrorKind::InvalidValue);
+        assert!(
+            resolve(&parse("blur-[2px]").expect("candidate is valid"), &theme, &registry).is_ok()
+        );
     }
 
     #[test]

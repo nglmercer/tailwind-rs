@@ -1188,6 +1188,7 @@ mod tests {
         assert_eq!(v4.theme().spacing("5"), Some("1.25rem"));
         assert_eq!(v4.theme().color("brand-600"), None);
         assert_eq!(v4.theme().token("text-shadow", "DEFAULT"), None);
+        assert_eq!(v4.theme().radius("full"), Some("calc(infinity * 1px)"));
 
         let v3 = parse_json(r#"{"preset":"tailwind-v3-subset"}"#).expect("v3 preset is valid");
         assert_eq!(v3.theme().color("red-500"), Some("#ef4444"));

@@ -26,6 +26,11 @@
   },
   {
     "profile": "tailwind-v4-subset",
+    "candidate": "rounded-full",
+    "expected_css": ".rounded-full{border-radius:calc(infinity * 1px);}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
     "candidate": "font-sans",
     "expected_css": ".font-sans{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';}"
   }

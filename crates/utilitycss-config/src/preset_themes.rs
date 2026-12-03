@@ -725,7 +725,7 @@ const V4_RADII: &[(&str, &str)] = &[
     ("2xl", "1rem"),
     ("3xl", "1.5rem"),
     ("4xl", "2rem"),
-    ("full", "9999px"),
+    ("full", "calc(infinity * 1px)"),
 ];
 
 const V3_SHADOWS: &[(&str, &str)] = &[

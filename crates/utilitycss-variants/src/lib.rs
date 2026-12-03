@@ -712,11 +712,45 @@ fn apply_one(
     }
 }
 
+fn selector_list_items(selector: &str) -> Vec<&str> {
+    let bytes = selector.as_bytes();
+    let (mut items, mut start, mut index, mut parentheses, mut brackets) =
+        (Vec::new(), 0, 0, 0_u32, 0_u32);
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'(' if brackets == 0 => {
+                parentheses += 1;
+                index += 1;
+            }
+            b')' if parentheses > 0 => {
+                parentheses -= 1;
+                index += 1;
+            }
+            b'[' => {
+                brackets += 1;
+                index += 1;
+            }
+            b']' if brackets > 0 => {
+                brackets -= 1;
+                index += 1;
+            }
+            b',' if parentheses == 0 && brackets == 0 => {
+                items.push(selector[start..index].trim());
+                index += 1;
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+    items.push(selector[start..].trim());
+    items
+}
+
 fn append_subject_suffix(selector: &str, suffix: &str) -> String {
-    selector
-        .split(',')
+    selector_list_items(selector)
+        .into_iter()
         .map(|item| {
-            let item = item.trim();
             if item.ends_with("> :not(:last-child) ~ *") {
                 let subject_end = selector_subject_end(item);
                 format!("{}{}{}", &item[..subject_end], suffix, &item[subject_end..])

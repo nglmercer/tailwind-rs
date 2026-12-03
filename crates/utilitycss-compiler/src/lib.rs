@@ -2474,6 +2474,17 @@ mod tests {
         assert!(compiler.build().css().contains(
             ".hover\\:divide-red-500:hover > :not(:last-child) ~ *{border-color:#ef4444;}"
         ));
+
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/arbitrary.html"),
+                r#"<div class="hover:bg-[rgb(0,0,0)]"></div>"#,
+            ))
+            .expect("source ID is valid");
+        assert!(compiler.build().css().contains(":hover{background-color:rgb(0,0,0);}"));
     }
 
     #[test]

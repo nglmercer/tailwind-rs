@@ -515,6 +515,8 @@ pub struct CompositionOutput {
     pub uses_transform_custom_properties: bool,
     /// Whether the composed rules use composable ring custom properties.
     pub uses_ring_custom_properties: bool,
+    /// Whether the composed rules use composable mask custom properties.
+    pub uses_mask_custom_properties: bool,
 }
 
 impl CandidateInput {
@@ -839,6 +841,7 @@ impl Compiler {
         let mut uses_filter_custom_properties = false;
         let mut uses_transform_custom_properties = false;
         let mut uses_ring_custom_properties = false;
+        let mut uses_mask_custom_properties = false;
         let mut diagnostics = DiagnosticBag::new();
         for (raw, source_ids) in &self.candidate_sources {
             if source_ids.is_empty() {
@@ -864,6 +867,8 @@ impl Compiler {
                     || rule_uses_transform_custom_properties(&rule);
                 uses_ring_custom_properties =
                     uses_ring_custom_properties || rule_uses_ring_custom_properties(&rule);
+                uses_mask_custom_properties =
+                    uses_mask_custom_properties || rule_uses_mask_custom_properties(&rule);
                 document.push(rule);
             }
             for diagnostic in entry.diagnostics {
@@ -886,11 +891,13 @@ impl Compiler {
         if uses_filter_custom_properties
             || uses_transform_custom_properties
             || uses_ring_custom_properties
+            || uses_mask_custom_properties
         {
-            let reset = composable_custom_property_reset_rule(
+            let reset = composable_custom_property_reset_rule_with_masks(
                 uses_filter_custom_properties,
                 uses_transform_custom_properties,
                 uses_ring_custom_properties,
+                uses_mask_custom_properties,
             );
             for diagnostic in
                 browser_diagnostics(&reset.browser_support(self.config.browser_target()))
@@ -1010,6 +1017,7 @@ impl Compiler {
         let uses_transform_custom_properties =
             rules.iter().any(rule_uses_transform_custom_properties);
         let uses_ring_custom_properties = rules.iter().any(rule_uses_ring_custom_properties);
+        let uses_mask_custom_properties = rules.iter().any(rule_uses_mask_custom_properties);
         rules.sort_by_key(|rule| rule.order());
         CompositionOutput {
             rules,
@@ -1017,6 +1025,7 @@ impl Compiler {
             uses_filter_custom_properties,
             uses_transform_custom_properties,
             uses_ring_custom_properties,
+            uses_mask_custom_properties,
         }
     }
 
@@ -1697,6 +1706,20 @@ fn rule_uses_ring_custom_properties(rule: &CssRule) -> bool {
         .is_some_and(|children| children.iter().any(rule_uses_ring_custom_properties))
 }
 
+fn rule_uses_mask_custom_properties(rule: &CssRule) -> bool {
+    rule.declarations().is_some_and(|declarations| {
+        declarations.iter().any(|declaration| {
+            declaration.property().starts_with("--tw-mask")
+                || declaration
+                    .dependencies()
+                    .iter()
+                    .any(|dependency| dependency.name.starts_with("--tw-mask"))
+        })
+    }) || rule
+        .children()
+        .is_some_and(|children| children.iter().any(rule_uses_mask_custom_properties))
+}
+
 fn is_ring_custom_property(name: &str) -> bool {
     matches!(
         name,
@@ -1753,6 +1776,17 @@ pub fn composable_custom_property_reset_rule(
     filters: bool,
     transforms: bool,
     rings: bool,
+) -> CssRule {
+    composable_custom_property_reset_rule_with_masks(filters, transforms, rings, false)
+}
+
+/// Builds the low-precedence reset rule for composable custom properties, including masks.
+#[must_use]
+pub fn composable_custom_property_reset_rule_with_masks(
+    filters: bool,
+    transforms: bool,
+    rings: bool,
+    masks: bool,
 ) -> CssRule {
     let mut declarations = Vec::new();
     if filters {
@@ -1813,6 +1847,59 @@ pub fn composable_custom_property_reset_rule(
             .into_iter()
             .map(|(property, value)| CssDeclaration::new(property, value)),
         );
+    }
+    if masks {
+        declarations.extend(
+            [
+                ("--tw-mask-linear", "linear-gradient(transparent,transparent)"),
+                ("--tw-mask-radial", "linear-gradient(transparent,transparent)"),
+                ("--tw-mask-conic", "linear-gradient(transparent,transparent)"),
+                ("--tw-mask-composite", "initial"),
+                ("--tw-mask-composite-layers", "initial"),
+                ("--tw-mask-linear-composite", "initial"),
+                ("--tw-mask-radial-composite", "initial"),
+                ("--tw-mask-conic-composite", "initial"),
+                ("--tw-mask-linear-stops", "var(--tw-mask-linear-position), black 0%, transparent 100%"),
+                ("--tw-mask-linear-position", "0deg"),
+                ("--tw-mask-linear-from-position", "0%"),
+                ("--tw-mask-linear-to-position", "100%"),
+                ("--tw-mask-linear-from-color", "black"),
+                ("--tw-mask-linear-to-color", "transparent"),
+                ("--tw-mask-radial-stops", "var(--tw-mask-radial-shape, ) var(--tw-mask-radial-size) at var(--tw-mask-radial-position), black 0%, transparent 100%"),
+                ("--tw-mask-radial-from-position", "0%"),
+                ("--tw-mask-radial-to-position", "100%"),
+                ("--tw-mask-radial-from-color", "black"),
+                ("--tw-mask-radial-to-color", "transparent"),
+                ("--tw-mask-radial-shape", " "),
+                ("--tw-mask-radial-size", "farthest-corner"),
+                ("--tw-mask-radial-position", "center"),
+                ("--tw-mask-conic-stops", "from var(--tw-mask-conic-position), black 0%, transparent 100%"),
+                ("--tw-mask-conic-position", "0deg"),
+                ("--tw-mask-conic-from-position", "0%"),
+                ("--tw-mask-conic-to-position", "100%"),
+                ("--tw-mask-conic-from-color", "black"),
+                ("--tw-mask-conic-to-color", "transparent"),
+            ]
+            .into_iter()
+            .map(|(property, value)| CssDeclaration::new(property, value)),
+        );
+        for edge in ["left", "right", "bottom", "top"] {
+            declarations.push(CssDeclaration::new(
+                format!("--tw-mask-{edge}"),
+                "linear-gradient(transparent,transparent)",
+            ));
+            declarations
+                .push(CssDeclaration::new(format!("--tw-mask-{edge}-composite"), "initial"));
+            for (stop, position, color) in [("from", "0%", "black"), ("to", "100%", "transparent")]
+            {
+                declarations.push(CssDeclaration::new(
+                    format!("--tw-mask-{edge}-{stop}-position"),
+                    position,
+                ));
+                declarations
+                    .push(CssDeclaration::new(format!("--tw-mask-{edge}-{stop}-color"), color));
+            }
+        }
     }
     let reset = CssRule::style(OrderKey::new(0, 0, 0, 0), "*, ::before, ::after", declarations);
     CssRule::at_rule(OrderKey::new(0, 0, 0, 0), "layer", COMPOSABLE_RESET_LAYER, vec![reset])
@@ -2468,6 +2555,70 @@ mod tests {
         assert!(
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".ring{").expect("ring rule is emitted")
+        );
+    }
+
+    #[test]
+    fn mask_custom_properties_are_reset_before_mask_rules() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="mask-linear-45 mask-radial-from-50%"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("--tw-mask-linear:linear-gradient(transparent,transparent);"));
+        assert!(css.contains("--tw-mask-linear-composite:initial;"));
+        assert!(css.contains("--tw-mask-top:linear-gradient(transparent,transparent);"));
+        assert!(css.contains("--tw-mask-radial-shape: ;"));
+        assert!(css.contains(
+            "--tw-mask-linear-stops:var(--tw-mask-linear-position), black 0%, transparent 100%;"
+        ));
+        assert!(
+            css.find("@layer utilitycss-reset{").expect("reset is emitted")
+                < css.find(".mask-linear-45{").expect("mask rule is emitted")
+        );
+    }
+
+    #[test]
+    fn custom_mask_images_use_the_selected_composite_variable() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="mask-[url(a.png),url(b.png)] mask-intersect"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("mask-composite:var(--tw-mask-composite-layers,intersect);"));
+        assert!(css.contains("--tw-mask-composite:intersect;"));
+        assert!(css.contains("--tw-mask-composite-layers:var(--tw-mask-composite,add);"));
+        assert!(css.contains("--tw-mask-linear-composite:initial;"));
+    }
+
+    #[test]
+    fn mask_none_overrides_composable_edge_masks() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="mask-t-from-25% mask-none"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(r".mask-t-from-25\%{").expect("edge mask rule is emitted")
+                < css.find(".mask-none{").expect("mask-none rule is emitted")
         );
     }
 

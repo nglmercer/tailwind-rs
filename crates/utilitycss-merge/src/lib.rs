@@ -184,14 +184,10 @@ fn declaration_dimension_names(property: &str, coverage: bool) -> Vec<String> {
         .into_iter()
         .map(str::to_owned)
         .collect(),
-        "grid-column" => ["grid-column-start", "grid-column-end"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        "grid-row" => ["grid-row-start", "grid-row-end"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
+        "grid-column" => {
+            ["grid-column-start", "grid-column-end"].into_iter().map(str::to_owned).collect()
+        }
+        "grid-row" => ["grid-row-start", "grid-row-end"].into_iter().map(str::to_owned).collect(),
         _ => vec![property.to_owned()],
     };
     if coverage {

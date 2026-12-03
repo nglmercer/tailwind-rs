@@ -21,6 +21,7 @@ use utilitycss_compiler::{
 };
 use utilitycss_config::ConfigFile;
 use utilitycss_css_ir::CssSerializationMode;
+use utilitycss_diagnostics::Severity;
 use utilitycss_extractor::{extract_for_framework, Framework};
 use utilitycss_scanner::ExtractionMode;
 use utilitycss_span::{validate_source_len, SourceId};
@@ -683,8 +684,13 @@ fn emit_inner(compiler: &mut Compiler, options: &Options, watch: bool) -> Result
     let result = compiler.build();
     let stylesheet = transform_authored_stylesheets(compiler, options)?;
     let mode = compiler.config().serialization_mode();
-    let css = combine_output_css(&stylesheet.css, result.css(), mode);
-    let failed = !result.diagnostics().is_empty() || !stylesheet.diagnostics.is_empty();
+    let css =
+        combine_output_css(&stylesheet.css, result.css(), mode, stylesheet.uses_composable_reset);
+    let failed = result
+        .diagnostics()
+        .iter()
+        .chain(stylesheet.diagnostics.iter())
+        .any(|diagnostic| diagnostic.severity() == Severity::Error);
     let keep_last_good = watch && failed;
     if !keep_last_good {
         if let Some(path) = &options.output {
@@ -731,12 +737,14 @@ fn emit_inner(compiler: &mut Compiler, options: &Options, watch: bool) -> Result
 struct AuthoredStylesheetOutput {
     css: String,
     diagnostics: Vec<utilitycss_diagnostics::Diagnostic>,
+    uses_composable_reset: bool,
 }
 
 fn combine_output_css(
     stylesheet_css: &str,
     generated_css: &str,
     mode: CssSerializationMode,
+    stylesheet_uses_composable_reset: bool,
 ) -> String {
     if stylesheet_css.is_empty() {
         return generated_css.to_owned();
@@ -744,7 +752,7 @@ fn combine_output_css(
     let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
     let needs_reset_layer_order = generated_css.starts_with("@layer utilitycss-reset{")
         || generated_css.starts_with("@layer utilitycss-reset {")
-        || stylesheet_css.contains("@layer utilitycss-reset");
+        || stylesheet_uses_composable_reset;
     if generated_css.is_empty() {
         if !needs_reset_layer_order {
             return stylesheet_css.to_owned();
@@ -791,6 +799,7 @@ fn transform_authored_stylesheets(
     let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
     let mut css = String::new();
     let mut diagnostics = Vec::new();
+    let mut uses_composable_reset = false;
     for path in paths.into_iter().filter(|path| is_stylesheet(path)) {
         let content = fs::read_to_string(&path)
             .map_err(|source| CliError::Io { path: path.clone(), source })?;
@@ -802,10 +811,11 @@ fn transform_authored_stylesheets(
         if !css.is_empty() {
             css.push_str(separator);
         }
+        uses_composable_reset |= output.uses_composable_reset();
         css.push_str(output.css());
         diagnostics.extend(output.diagnostics().iter().cloned());
     }
-    Ok(AuthoredStylesheetOutput { css, diagnostics })
+    Ok(AuthoredStylesheetOutput { css, diagnostics, uses_composable_reset })
 }
 
 fn collect_files(inputs: &[PathBuf], output: Option<&Path>) -> Result<Vec<PathBuf>, CliError> {
@@ -925,7 +935,7 @@ mod tests {
     };
 
     use super::{
-        collect_files, combine_output_css, config_changed, emit_watch, handle_watch_batch,
+        collect_files, combine_output_css, config_changed, emit, emit_watch, handle_watch_batch,
         is_recoverable_watch_error, make_compiler, parse_options, refresh_sources, reload_config,
         run, stable_path, transform_authored_stylesheets, CliError, Compiler, CompilerConfig,
         CssSerializationMode, Event, Options,
@@ -983,6 +993,7 @@ mod tests {
             "@layer components{.button{--tw-translate-x:1rem;}}",
             "@layer utilitycss-reset{*, ::before, ::after{--tw-translate-x:0;}}.translate-y-4{--tw-translate-y:1rem;}",
             CssSerializationMode::Minified,
+            true,
         );
 
         assert!(combined.starts_with("@layer utilitycss-reset;@layer components{"));
@@ -995,6 +1006,7 @@ mod tests {
             "@layer components { .button { --tw-translate-x: 1rem; } }",
             "@layer utilitycss-reset {\n  *, ::before, ::after { --tw-translate-x: 0; }\n}",
             CssSerializationMode::Pretty,
+            true,
         );
         assert!(pretty.starts_with("@layer utilitycss-reset;\n@layer components {"));
 
@@ -1002,6 +1014,7 @@ mod tests {
             "\u{feff}@charset \"utf-8\";@layer components{.button{--tw-translate-x:1rem;}}",
             "@layer utilitycss-reset{*, ::before, ::after{--tw-translate-x:0;}}",
             CssSerializationMode::Minified,
+            true,
         );
         assert!(encoded
             .starts_with("\u{feff}@charset \"utf-8\";@layer utilitycss-reset;@layer components{"));
@@ -1013,6 +1026,7 @@ mod tests {
             "@layer components{.first{color:red;}}@layer utilitycss-reset;@layer components{.second{--tw-translate-x:1rem;}}@layer utilitycss-reset{*, ::before, ::after{--tw-translate-x:0;}}",
             "",
             CssSerializationMode::Minified,
+            true,
         );
         assert!(combined.starts_with("@layer utilitycss-reset;@layer components{.first"));
 
@@ -1020,8 +1034,22 @@ mod tests {
             "@layer components{.first{color:red;}}@layer utilitycss-reset;@layer components{.second{--tw-translate-x:1rem;}}@layer utilitycss-reset{*, ::before, ::after{--tw-translate-x:0;}}",
             ".translate-y-4{--tw-translate-y:1rem;}",
             CssSerializationMode::Minified,
+            true,
         );
         assert!(combined.starts_with("@layer utilitycss-reset;@layer components{.first"));
+    }
+
+    #[test]
+    fn author_layer_order_is_preserved_without_a_generated_reset() {
+        let authored = "@layer base, utilitycss-reset;@layer base{.first{color:red;}}@layer utilitycss-reset{.second{color:blue;}}";
+        let combined = combine_output_css(
+            authored,
+            ".p-4{padding:1rem;}",
+            CssSerializationMode::Minified,
+            false,
+        );
+
+        assert!(combined.starts_with(authored));
     }
 
     #[test]
@@ -1053,6 +1081,32 @@ mod tests {
         assert_eq!(output.css, ".button{display:flex;padding:1rem;}");
         assert!(output.diagnostics.is_empty());
         assert_eq!(compiler.source_count(), 0);
+        fs::remove_dir_all(root).expect("test directory is removed");
+    }
+
+    #[test]
+    fn browser_warnings_do_not_fail_apply_builds() {
+        let root = watch_test_root("warning-build");
+        let stylesheet = root.join("app.css");
+        let output_path = root.join("out.css");
+        fs::write(&stylesheet, ".button { @apply translate-x-4; }").expect("stylesheet is written");
+        let options = Options {
+            inputs: Vec::new(),
+            stylesheet_inputs: vec![stylesheet],
+            output: Some(output_path.clone()),
+            mode: Some(CssSerializationMode::Minified),
+            config: None,
+            stats: false,
+            watch: false,
+            once: false,
+            interval: Duration::from_millis(250),
+        };
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_browser_target(utilitycss_compiler::BrowserTarget::Safari15),
+        );
+
+        emit(&mut compiler, &options).expect("browser warnings do not fail the build");
+        assert!(output_path.exists());
         fs::remove_dir_all(root).expect("test directory is removed");
     }
 

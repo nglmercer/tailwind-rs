@@ -63,13 +63,27 @@ impl StylesheetInput {
 pub struct StylesheetOutput {
     css: String,
     diagnostics: Vec<Diagnostic>,
+    uses_composable_reset: bool,
 }
 
 impl StylesheetOutput {
     /// Creates a stylesheet result.
     #[must_use]
     pub fn new(css: String, diagnostics: Vec<Diagnostic>) -> Self {
-        Self { css, diagnostics }
+        Self { css, diagnostics, uses_composable_reset: false }
+    }
+
+    /// Records whether the output includes a composable custom-property reset.
+    #[must_use]
+    pub const fn with_composable_reset(mut self, uses_composable_reset: bool) -> Self {
+        self.uses_composable_reset = uses_composable_reset;
+        self
+    }
+
+    /// Returns whether the output includes a composable custom-property reset.
+    #[must_use]
+    pub const fn uses_composable_reset(&self) -> bool {
+        self.uses_composable_reset
     }
 
     /// Returns transformed CSS.
@@ -172,7 +186,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             reset_document.to_css(mode)
         );
     }
-    StylesheetOutput::new(css, transformer.diagnostics)
+    StylesheetOutput::new(css, transformer.diagnostics).with_composable_reset(
+        transformer.uses_filter_custom_properties || transformer.uses_transform_custom_properties,
+    )
 }
 
 fn leading_charset_prefix_len(css: &str) -> usize {

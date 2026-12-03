@@ -37,7 +37,10 @@ pub fn merge_classes(input: &str, theme: &Theme, registry: &UtilityRegistry) -> 
             continue;
         };
         let covered = covered_by_scope.entry(class.scope.clone()).or_default();
-        if class.conflict_group.as_ref().is_some_and(|group| covered.contains(group))
+        if class
+            .outline_style_dimension
+            .as_ref()
+            .is_some_and(|dimension| covered.contains(dimension))
             || class.dimensions.iter().all(|dimension| dimension_covered(covered, dimension))
         {
             keep[index] = false;
@@ -59,7 +62,7 @@ struct ClassDimensions {
     scope: String,
     dimensions: HashSet<String>,
     coverage: HashSet<String>,
-    conflict_group: Option<String>,
+    outline_style_dimension: Option<String>,
 }
 
 impl ClassDimensions {
@@ -70,8 +73,8 @@ impl ClassDimensions {
             candidate.variants().iter().map(|variant| variant.raw()).collect::<Vec<_>>().join(":");
         scope.push_str(if candidate.is_important() { "|important" } else { "|normal" });
         let target = selector_target(resolved.selector()).to_owned();
-        let conflict_group = builtin_outline_style_group(&candidate, theme, &resolved)
-            .map(|group| format!("{target}|utility-group:{group}"));
+        let outline_style_dimension = is_builtin_outline_style(&candidate, theme, &resolved)
+            .then(|| format!("{target}|outline-style"));
         let builtin_container = candidate.utility().raw() == "container"
             && resolved.order() == 9
             && resolved.declarations().len() == 1
@@ -89,25 +92,23 @@ impl ClassDimensions {
             .flat_map(declaration_coverage)
             .map(|dimension| format!("{target}|{dimension}"))
             .collect();
-        if let Some(group) = &conflict_group {
-            coverage.insert(group.clone());
-        }
         if builtin_container {
             dimensions.insert("container-responsive-max-widths".to_owned());
             coverage.insert("container-responsive-max-widths".to_owned());
         }
-        Some(Self { scope, dimensions, coverage, conflict_group })
+        Some(Self { scope, dimensions, coverage, outline_style_dimension })
     }
 }
 
-fn builtin_outline_style_group(
+fn is_builtin_outline_style(
     candidate: &CandidateAst<'_>,
     theme: &Theme,
     resolved: &ResolvedUtility,
-) -> Option<&'static str> {
-    let group = outline_style_group(candidate)?;
-    let builtin = resolve(candidate, theme, &UtilityRegistry::new()).ok()?;
-    (&builtin == resolved).then_some(group)
+) -> bool {
+    if outline_style_group(candidate).is_none() {
+        return false;
+    }
+    resolve(candidate, theme, &UtilityRegistry::new()).is_ok_and(|builtin| &builtin == resolved)
 }
 
 fn outline_style_group(candidate: &CandidateAst<'_>) -> Option<&'static str> {
@@ -123,7 +124,6 @@ fn outline_style_group(candidate: &CandidateAst<'_>) -> Option<&'static str> {
         _ => None,
     }
 }
-
 fn dimension_covered(covered: &HashSet<String>, dimension: &str) -> bool {
     if covered.contains(dimension) {
         return true;
@@ -231,6 +231,10 @@ fn declaration_dimension_names(property: &str, coverage: bool) -> Vec<String> {
         .into_iter()
         .map(str::to_owned)
         .collect(),
+        "outline" => ["outline-width", "outline-style", "outline-color"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         "grid-column" => {
             ["grid-column-start", "grid-column-end"].into_iter().map(str::to_owned).collect()
         }
@@ -318,6 +322,7 @@ mod tests {
             "focus-visible:outline-dashed"
         );
         assert_eq!(merge("outline-2 outline-dashed"), "outline-2 outline-dashed");
+        assert_eq!(merge("outline-hidden [outline-style:dashed]"), "[outline-style:dashed]");
     }
 
     #[test]

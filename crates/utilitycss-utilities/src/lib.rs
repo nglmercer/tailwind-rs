@@ -1914,8 +1914,8 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 UtilityCategory::FlexGrid,
                 "Sets a grid line".to_owned(),
             ),
-            UtilityDefinition::Functional { property, namespace, negative, .. } => (
-                ValueSchema::new(namespace.clone(), true, ArbitraryPolicy::Allowed),
+            UtilityDefinition::Functional { property, namespace, required, negative, .. } => (
+                ValueSchema::new(namespace.clone(), *required, ArbitraryPolicy::Allowed),
                 if *negative { NegativePolicy::Allowed } else { NegativePolicy::Unsupported },
                 ArbitraryPolicy::Allowed,
                 vec![CssProperty::new(property)],
@@ -2913,13 +2913,46 @@ pub fn resolve(
                     value_text,
                 ));
             }
+            if property == "text-shadow" {
+                if let Some(ValueAst::Named(key)) = utility.value() {
+                    let color_key = format!("shadow-{key}");
+                    if theme.token("text-shadow", key).is_none() {
+                        if let Some(color) = theme.color(&color_key) {
+                            let mut color = validated_theme_value(color, family)?;
+                            resolved_value = Some(ResolvedValue::Color(color.clone()));
+                            if let Some(modifier) = utility.modifier() {
+                                let (css_modifier, typed_modifier) =
+                                    color_modifier(modifier, family)?;
+                                resolved_modifier = Some(typed_modifier);
+                                color = format!(
+                                    "color-mix(in srgb, {color} {css_modifier}, transparent)"
+                                );
+                            }
+                            return Ok(ResolvedUtility {
+                                selector: escape_class_selector(candidate.raw()),
+                                declarations: vec![
+                                    CssDeclaration::new("color", color).with_important(important)
+                                ],
+                                order: registry
+                                    .get("text")
+                                    .map(UtilityDefinition::order)
+                                    .unwrap_or(41),
+                                value: resolved_value,
+                                modifier: resolved_modifier,
+                            });
+                        }
+                    }
+                }
+            }
             let has_explicit_value = utility.value().is_some();
             let value = if *required {
                 required_value(utility.value(), family)?
             } else if let Some(value) = utility.value() {
                 value
-            } else {
+            } else if namespace_has_theme_defaults(namespace) {
                 ValueAst::Named("DEFAULT")
+            } else {
+                return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
             };
             let mut value = match resolve_namespace_value(value, theme, namespace, family) {
                 Ok(value) => value,
@@ -3386,6 +3419,26 @@ fn color_modifier(
     };
     let css = if numeric.fract() == 0.0 { format!("{numeric:.0}%") } else { format!("{numeric}%") };
     Ok((css.clone(), ResolvedValue::Percentage(css)))
+}
+
+fn namespace_has_theme_defaults(namespace: &ValueNamespace) -> bool {
+    matches!(
+        namespace,
+        ValueNamespace::Spacing
+            | ValueNamespace::Color
+            | ValueNamespace::Width
+            | ValueNamespace::Height
+            | ValueNamespace::Radius
+            | ValueNamespace::FontFamily
+            | ValueNamespace::FontSize
+            | ValueNamespace::LineHeight
+            | ValueNamespace::LetterSpacing
+            | ValueNamespace::Shadow
+            | ValueNamespace::TextShadow
+            | ValueNamespace::Duration
+            | ValueNamespace::Ease
+            | ValueNamespace::ZIndex
+    )
 }
 
 fn resolve_namespace_value(
@@ -4324,6 +4377,47 @@ mod tests {
                 .any(|declaration| declaration.property() == "text-shadow"
                     && declaration.value() == expected));
         }
+    }
+
+    #[test]
+    fn text_shadow_numeric_colors_fall_back_to_text_color() {
+        let theme = Theme::builder().color("shadow-500", "#123456").build();
+        let registry = UtilityRegistry::default();
+        let resolved =
+            resolve(&parse("text-shadow-500").expect("candidate is valid"), &theme, &registry)
+                .expect("shadow color token remains a text color");
+
+        assert!(resolved.declarations().iter().any(|declaration| declaration.property()
+            == "color"
+            && declaration.value() == "#123456"));
+    }
+
+    #[test]
+    fn optional_raw_functional_values_do_not_use_literal_defaults() {
+        let mut registry = UtilityRegistry::new();
+        registry.register(
+            "optionalraw",
+            UtilityDefinition::functional("display", ValueNamespace::Raw, false, false, 1),
+        );
+
+        let error = resolve(
+            &parse("optionalraw").expect("candidate is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect_err("raw values have no theme DEFAULT token");
+        assert_eq!(error.kind(), UtilityErrorKind::MissingValue);
+    }
+
+    #[test]
+    fn text_shadow_descriptor_marks_value_optional() {
+        assert!(
+            !UtilityRegistry::default()
+                .descriptor("text-shadow")
+                .expect("text-shadow descriptor exists")
+                .value_schema
+                .required
+        );
     }
 
     #[test]

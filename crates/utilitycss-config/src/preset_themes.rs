@@ -2,7 +2,9 @@
 //!
 //! Tailwind v4 tokens mirror the Tailwind CSS 4.3.5 default theme and v3 tokens mirror the
 //! Tailwind CSS 3.4.17 default theme. Values are flattened into data because compilation is
-//! runtime-independent and does not load host JavaScript or CSS at build time.
+//! runtime-independent and does not load host JavaScript or CSS at build time. Utilitycss-specific
+//! composition-neutral and bare forms are represented explicitly where the resolver expects theme
+//! tokens for them.
 
 use utilitycss_theme::{Theme, ThemeBuilder};
 
@@ -830,7 +832,6 @@ const V4_TEXT_SHADOWS: &[(&str, &str)] = &[
     ("2xs", "0px 1px 0px rgb(0 0 0 / 0.15)"),
     ("xs", "0px 1px 1px rgb(0 0 0 / 0.2)"),
     ("sm", "0px 1px 0px rgb(0 0 0 / 0.075), 0px 1px 1px rgb(0 0 0 / 0.075), 0px 2px 2px rgb(0 0 0 / 0.075)"),
-    ("DEFAULT", "0px 1px 0px rgb(0 0 0 / 0.075), 0px 1px 1px rgb(0 0 0 / 0.075), 0px 2px 2px rgb(0 0 0 / 0.075)"),
     ("md", "0px 1px 1px rgb(0 0 0 / 0.1), 0px 1px 2px rgb(0 0 0 / 0.1), 0px 2px 4px rgb(0 0 0 / 0.1)"),
     ("lg", "0px 1px 2px rgb(0 0 0 / 0.1), 0px 3px 2px rgb(0 0 0 / 0.1), 0px 4px 8px rgb(0 0 0 / 0.1)"),
     ("none", "none"),

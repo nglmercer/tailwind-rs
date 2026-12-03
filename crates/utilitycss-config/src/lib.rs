@@ -1185,7 +1185,8 @@ mod tests {
         let v4 = parse_json(r#"{"preset":"tailwind-v4-subset"}"#).expect("v4 preset is valid");
         assert_eq!(v4.theme().color("red-500"), Some("oklch(63.7% 0.237 25.331)"));
         assert_eq!(v4.theme().breakpoint("sm"), Some("40rem"));
-        assert_eq!(v4.theme().spacing("5"), Some("1.25rem"));
+        assert_eq!(v4.theme().spacing("5"), None);
+        assert_eq!(v4.theme().spacing("px"), Some("1px"));
         assert_eq!(v4.theme().color("brand-600"), None);
         assert_eq!(v4.theme().token("text-shadow", "DEFAULT"), None);
         assert_eq!(v4.theme().radius("full"), Some("calc(infinity * 1px)"));
@@ -1198,6 +1199,7 @@ mod tests {
         assert_eq!(v3.theme().token("text-shadow", "sm"), None);
         assert_eq!(v3.theme().color("light-blue-500"), None);
         assert_eq!(v3.theme().line_height("5"), Some("1.25rem"));
+        assert_eq!(v3.theme().spacing("5"), Some("1.25rem"));
 
         let override_config = parse_json(
             r##"{

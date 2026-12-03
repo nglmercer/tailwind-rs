@@ -58,6 +58,27 @@ fn tailwind_v4_numeric_line_heights_follow_spacing_overrides() {
     let explanation = compiler.explain(ExplainRequest::new("leading-5"));
 
     assert_eq!(explanation.css.as_deref(), Some(".leading-5{line-height:2rem;}"));
+
+    let file = utilitycss_config::parse_json(
+        r#"{
+            "preset": "tailwind-v4-subset",
+            "theme": { "spacing": { "DEFAULT": "0.5rem" } }
+        }"#,
+    )
+    .expect("configuration is valid");
+    let compiler = Compiler::new(
+        CompilerConfig::new()
+            .with_theme(file.theme().clone())
+            .with_utility_registry(file.utilities().clone())
+            .with_variant_registry(file.variants().clone()),
+    );
+
+    let explanation = compiler.explain(ExplainRequest::new("leading-5"));
+
+    assert_eq!(
+        explanation.css.as_deref(),
+        Some(".leading-5{line-height:calc(var(--spacing, 0.5rem) * 5);}")
+    );
 }
 
 #[test]

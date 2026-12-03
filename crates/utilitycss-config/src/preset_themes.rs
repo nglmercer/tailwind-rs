@@ -549,7 +549,7 @@ const TAILWIND_V3_COLORS: &[(&str, &str)] = &[
     ("rose-950", "#4c0519"),
 ];
 
-const SPACING: &[(&str, &str)] = &[
+const V3_SPACING: &[(&str, &str)] = &[
     ("0", "0px"),
     ("px", "1px"),
     ("0.5", "0.125rem"),
@@ -786,9 +786,6 @@ const V4_TEXT_SHADOWS: &[(&str, &str)] = &[
 ];
 
 fn with_shared_tokens(mut builder: ThemeBuilder) -> ThemeBuilder {
-    for &(key, value) in SPACING {
-        builder = builder.spacing(key, value);
-    }
     for &(key, value) in WIDTHS {
         builder = builder.width(key, value);
     }
@@ -818,7 +815,7 @@ fn with_shared_tokens(mut builder: ThemeBuilder) -> ThemeBuilder {
 
 /// Returns a builder for the scoped Tailwind v4 theme used by the compatibility preset.
 pub(crate) fn tailwind_v4_theme_builder() -> ThemeBuilder {
-    let mut builder = with_shared_tokens(ThemeBuilder::empty());
+    let mut builder = with_shared_tokens(ThemeBuilder::empty()).spacing("px", "1px");
     for (key, value) in
         [("inherit", "inherit"), ("current", "currentColor"), ("transparent", "transparent")]
     {
@@ -856,6 +853,9 @@ pub(crate) fn tailwind_v4_theme() -> Theme {
 /// Returns a builder for the scoped Tailwind v3 theme used by the compatibility preset.
 pub(crate) fn tailwind_v3_theme_builder() -> ThemeBuilder {
     let mut builder = with_shared_tokens(ThemeBuilder::empty());
+    for &(key, value) in V3_SPACING {
+        builder = builder.spacing(key, value);
+    }
     for &(key, value) in V3_NUMERIC_LINE_HEIGHTS {
         builder = builder.line_height(key, value);
     }

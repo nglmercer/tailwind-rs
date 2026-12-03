@@ -12,12 +12,12 @@
   {
     "profile": "tailwind-v4-subset",
     "candidate": "p-5",
-    "expected_css": ".p-5{padding:1.25rem;}"
+    "expected_css": ".p-5{padding:calc(var(--spacing, 0.25rem) * 5);}"
   },
   {
     "profile": "tailwind-v4-subset",
     "candidate": "sm:p-5",
-    "expected_css": "@media (min-width: 40rem){.sm\\:p-5{padding:1.25rem;}}"
+    "expected_css": "@media (min-width: 40rem){.sm\\:p-5{padding:calc(var(--spacing, 0.25rem) * 5);}}"
   },
   {
     "profile": "tailwind-v4-subset",

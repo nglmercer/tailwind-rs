@@ -6277,22 +6277,17 @@ mod tests {
         assert!(edge.declarations().iter().any(|declaration| {
             declaration.property() == "mask-image" && declaration.value().contains("--tw-mask-edge")
         }));
-        let linear_only = resolve(
-            &parse("mask-linear-from-25%").expect("candidate is valid"),
-            &theme,
-            &registry,
-        )
-        .expect("linear mask resolves");
+        let linear_only =
+            resolve(&parse("mask-linear-from-25%").expect("candidate is valid"), &theme, &registry)
+                .expect("linear mask resolves");
         assert!(linear_only.declarations().iter().any(|declaration| {
-            declaration.property() == "mask-image" && !declaration.value().contains("--tw-mask-edge")
+            declaration.property() == "mask-image"
+                && !declaration.value().contains("--tw-mask-edge")
         }));
 
-        let radial_stops = resolve(
-            &parse("mask-radial-from-50%").expect("candidate is valid"),
-            &theme,
-            &registry,
-        )
-        .expect("radial mask stop resolves");
+        let radial_stops =
+            resolve(&parse("mask-radial-from-50%").expect("candidate is valid"), &theme, &registry)
+                .expect("radial mask stop resolves");
         assert!(radial_stops.declarations().iter().any(|declaration| {
             declaration.property() == "--tw-mask-radial-stops"
                 && declaration.value().contains("var(--tw-mask-radial-shape, )")

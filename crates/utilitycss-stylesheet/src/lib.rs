@@ -1000,10 +1000,12 @@ fn serialize_node(
                 let generated_css = document.to_css(context.mode);
                 if !generated_css.is_empty() {
                     if mode == CssSerializationMode::Pretty {
-                        output.push('\n');
-                        output.push_str(&indent_block(&generated_css, indent));
+                        let mut generated_output = indent_block(&generated_css, indent);
+                        generated_output.push('\n');
+                        generated_output.push_str(&output);
+                        output = generated_output;
                     } else {
-                        output.push_str(&generated_css);
+                        output = format!("{generated_css}{output}");
                     }
                 }
             }
@@ -1269,6 +1271,18 @@ mod tests {
         assert!(output.diagnostics().is_empty());
         assert!(output.css().contains(".button{width:100%;}"));
         assert!(output.css().contains("@media (min-width: 640px){.button{max-width:640px;}}"));
+    }
+
+    #[test]
+    fn container_apply_allows_authored_max_width_to_win() {
+        let output = transform(".button { @apply container; max-width: 20rem; }");
+        let media = output
+            .css()
+            .find("@media (min-width: 640px)")
+            .expect("responsive container rule is emitted");
+        let rule = output.css().find(".button{").expect("author rule is emitted");
+
+        assert!(media < rule);
     }
 
     #[test]

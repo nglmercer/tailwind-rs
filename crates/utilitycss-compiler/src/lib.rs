@@ -1896,6 +1896,10 @@ fn container_rule_bases(base: CssRule, theme: &Theme) -> Vec<(CssRule, u16)> {
     let Some(selector) = base.selector().map(str::to_owned) else {
         return vec![(base, 0)];
     };
+    let important = base
+        .declarations()
+        .and_then(|declarations| declarations.first())
+        .is_some_and(CssDeclaration::is_important);
     let mut rules = vec![(base.clone(), 0)];
     for (index, (_, breakpoint)) in ordered_theme_breakpoints(theme)
         .into_iter()
@@ -1906,7 +1910,7 @@ fn container_rule_bases(base: CssRule, theme: &Theme) -> Vec<(CssRule, u16)> {
         let child = CssRule::style(
             base.order(),
             selector.clone(),
-            vec![CssDeclaration::new("max-width", breakpoint)],
+            vec![CssDeclaration::new("max-width", breakpoint).with_important(important)],
         );
         rules.push((
             CssRule::at_rule(
@@ -1932,17 +1936,18 @@ fn lower_candidate_rules(
     let width_order = width_variant_ordering(candidate, theme, variants);
     let container_width_order = container_width_constraint_ordering(candidate, theme);
     let tie_breaker = stable_hash(candidate.raw().as_bytes());
+    let builtin_container = candidate.utility().raw() == "container"
+        && utility.order() == 9
+        && utility.declarations().len() == 1
+        && utility.declarations()[0].property() == "width"
+        && utility.declarations()[0].value() == "100%";
     let base = utility.into_rule(tie_breaker);
     let base = if let Some(selector) = selector_override {
         base.with_selector(selector.to_owned()).unwrap_or(base)
     } else {
         base
     };
-    let bases = if candidate.utility().raw() == "container" {
-        container_rule_bases(base, theme)
-    } else {
-        vec![(base, 0)]
-    };
+    let bases = if builtin_container { container_rule_bases(base, theme) } else { vec![(base, 0)] };
     let variant_order = variants.order(candidate, theme);
     let mut rules = Vec::new();
     for (base, order_delta) in bases {
@@ -2354,6 +2359,7 @@ fn compatibility_report_json(manifest: &CapabilityManifest) -> String {
 mod tests {
     use utilitycss_css_ir::{BrowserTarget, CssSerializationMode};
     use utilitycss_span::SourceId;
+    use utilitycss_utilities::{UtilityDefinition, UtilityRegistry};
 
     use utilitycss_span::Span;
 
@@ -2668,6 +2674,17 @@ mod tests {
             css.find(r".mask-t-from-25\%{").expect("edge mask rule is emitted")
                 < css.find(".mask-none{").expect("mask-none rule is emitted")
         );
+    }
+
+    #[test]
+    fn container_important_applies_to_responsive_max_widths() {
+        let compiler = Compiler::new(CompilerConfig::new());
+        let explanation = compiler.explain(ExplainRequest::new("container!"));
+
+        assert!(explanation
+            .css
+            .as_deref()
+            .is_some_and(|css| css.contains("max-width:640px!important")));
     }
 
     #[test]
@@ -3214,5 +3231,15 @@ mod tests {
         assert!(explanation.css.as_deref().is_some_and(|css| css.contains("color-mix")));
         assert_eq!(explanation.diagnostics[0].code, "browser.unsupported-feature");
         assert_eq!(explanation.browser_target, "safari-15");
+    }
+    #[test]
+    fn custom_container_definitions_do_not_emit_builtin_media_rules() {
+        let mut utilities = UtilityRegistry::new();
+        utilities
+            .register("container", UtilityDefinition::static_declaration("display", "grid", 9));
+        let compiler = Compiler::new(CompilerConfig::new().with_utility_registry(utilities));
+        let explanation = compiler.explain(ExplainRequest::new("container"));
+
+        assert_eq!(explanation.css.as_deref(), Some(".container{display:grid;}"));
     }
 }

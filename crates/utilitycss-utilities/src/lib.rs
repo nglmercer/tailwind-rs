@@ -3702,8 +3702,7 @@ pub fn resolve(
             } else {
                 "--tw-space-y-reverse"
             };
-            let mut declarations =
-                vec![CssDeclaration::new(variable, "0").with_important(important)];
+            let mut declarations = Vec::new();
             if calc_multiplicable(&value) {
                 let (before, after) = if *edge == SpacingEdge::X {
                     ("margin-right", "margin-left")
@@ -3752,8 +3751,7 @@ pub fn resolve(
             } else {
                 "--tw-divide-y-reverse"
             };
-            let mut declarations =
-                vec![CssDeclaration::new(variable, "0").with_important(important)];
+            let mut declarations = Vec::new();
             if calc_multiplicable(&value) {
                 let (before, after) = if *edge == SpacingEdge::X {
                     ("border-right-width", "border-left-width")
@@ -5888,7 +5886,7 @@ fn calc_multiplicable(value: &str) -> bool {
         return false;
     }
     let lower = value.to_ascii_lowercase();
-    if lower.starts_with("calc(") || lower.starts_with("var(") {
+    if ["calc(", "var(", "min(", "max(", "clamp("].iter().any(|prefix| lower.starts_with(prefix)) {
         return true;
     }
     if value.parse::<f64>().is_ok() {
@@ -6470,11 +6468,10 @@ mod tests {
 
         let spacing = resolve(&parse("space-x-4").expect("valid candidate"), &theme, &registry)
             .expect("space utility resolves");
-        assert!(spacing
+        assert!(!spacing
             .declarations()
             .iter()
-            .any(|declaration| declaration.property() == "--tw-space-x-reverse"
-                && declaration.value() == "0"));
+            .any(|declaration| declaration.property() == "--tw-space-x-reverse"));
         assert!(spacing
             .declarations()
             .iter()
@@ -6531,6 +6528,20 @@ mod tests {
             .declarations()
             .iter()
             .any(|declaration| declaration.value().contains("calc(thick")));
+    }
+
+    #[test]
+    fn css_math_sizes_use_reverse_composition() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let spacing =
+            resolve(&parse("space-x-[min(1rem,2vw)]").expect("valid candidate"), &theme, &registry)
+                .expect("math spacing resolves");
+
+        assert!(spacing.declarations().iter().any(|declaration| declaration.property()
+            == "margin-right"
+            && declaration.value().contains("calc(min(1rem,2vw) * var(--tw-space-x-reverse, 0))")));
     }
 
     #[test]

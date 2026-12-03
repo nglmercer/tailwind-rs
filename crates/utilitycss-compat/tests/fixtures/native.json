@@ -832,12 +832,12 @@
   {
     "profile": "native",
     "candidate": "space-x-4",
-    "expected_css": ".space-x-4 > :not(:last-child) ~ *{--tw-space-x-reverse:0;margin-right:calc(1rem * var(--tw-space-x-reverse, 0));margin-left:calc(1rem * calc(1 - var(--tw-space-x-reverse, 0)));}"
+    "expected_css": ".space-x-4 > :not(:last-child) ~ *{margin-right:calc(1rem * var(--tw-space-x-reverse, 0));margin-left:calc(1rem * calc(1 - var(--tw-space-x-reverse, 0)));}"
   },
   {
     "profile": "native",
     "candidate": "space-y-4",
-    "expected_css": ".space-y-4 > :not(:last-child) ~ *{--tw-space-y-reverse:0;margin-bottom:calc(1rem * var(--tw-space-y-reverse, 0));margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse, 0)));}"
+    "expected_css": ".space-y-4 > :not(:last-child) ~ *{margin-bottom:calc(1rem * var(--tw-space-y-reverse, 0));margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse, 0)));}"
   },
   {
     "profile": "native",
@@ -852,12 +852,12 @@
   {
     "profile": "native",
     "candidate": "divide-x-2",
-    "expected_css": ".divide-x-2 > :not(:last-child) ~ *{--tw-divide-x-reverse:0;border-right-width:calc(2px * var(--tw-divide-x-reverse, 0));border-left-width:calc(2px * calc(1 - var(--tw-divide-x-reverse, 0)));}"
+    "expected_css": ".divide-x-2 > :not(:last-child) ~ *{border-right-width:calc(2px * var(--tw-divide-x-reverse, 0));border-left-width:calc(2px * calc(1 - var(--tw-divide-x-reverse, 0)));}"
   },
   {
     "profile": "native",
     "candidate": "divide-y-2",
-    "expected_css": ".divide-y-2 > :not(:last-child) ~ *{--tw-divide-y-reverse:0;border-bottom-width:calc(2px * var(--tw-divide-y-reverse, 0));border-top-width:calc(2px * calc(1 - var(--tw-divide-y-reverse, 0)));}"
+    "expected_css": ".divide-y-2 > :not(:last-child) ~ *{border-bottom-width:calc(2px * var(--tw-divide-y-reverse, 0));border-top-width:calc(2px * calc(1 - var(--tw-divide-y-reverse, 0)));}"
   },
   {
     "profile": "native",

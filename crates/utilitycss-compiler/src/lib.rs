@@ -842,6 +842,7 @@ impl Compiler {
         let mut uses_transform_custom_properties = false;
         let mut uses_ring_custom_properties = false;
         let mut uses_mask_custom_properties = false;
+        let mut uses_reverse_custom_properties = false;
         let mut animation_names = BTreeSet::new();
         let mut diagnostics = DiagnosticBag::new();
         for (raw, source_ids) in &self.candidate_sources {
@@ -870,6 +871,8 @@ impl Compiler {
                     uses_ring_custom_properties || rule_uses_ring_custom_properties(&rule);
                 uses_mask_custom_properties =
                     uses_mask_custom_properties || rule_uses_mask_custom_properties(&rule);
+                uses_reverse_custom_properties =
+                    uses_reverse_custom_properties || rule_uses_reverse_custom_properties(&rule);
                 collect_animation_names(&rule, &mut animation_names);
                 document.push(rule);
             }
@@ -894,12 +897,14 @@ impl Compiler {
             || uses_transform_custom_properties
             || uses_ring_custom_properties
             || uses_mask_custom_properties
+            || uses_reverse_custom_properties
         {
-            let reset = composable_custom_property_reset_rule_with_masks(
+            let reset = composable_custom_property_reset_rule_with_layout(
                 uses_filter_custom_properties,
                 uses_transform_custom_properties,
                 uses_ring_custom_properties,
                 uses_mask_custom_properties,
+                uses_reverse_custom_properties,
             );
             for diagnostic in
                 browser_diagnostics(&reset.browser_support(self.config.browser_target()))
@@ -1771,6 +1776,30 @@ fn rule_uses_ring_custom_properties(rule: &CssRule) -> bool {
         .is_some_and(|children| children.iter().any(rule_uses_ring_custom_properties))
 }
 
+fn rule_uses_reverse_custom_properties(rule: &CssRule) -> bool {
+    rule.declarations().is_some_and(|declarations| {
+        declarations.iter().any(|declaration| {
+            is_reverse_custom_property(declaration.property())
+                || declaration
+                    .dependencies()
+                    .iter()
+                    .any(|dependency| is_reverse_custom_property(&dependency.name))
+        })
+    }) || rule
+        .children()
+        .is_some_and(|children| children.iter().any(rule_uses_reverse_custom_properties))
+}
+
+fn is_reverse_custom_property(name: &str) -> bool {
+    matches!(
+        name,
+        "--tw-space-x-reverse"
+            | "--tw-space-y-reverse"
+            | "--tw-divide-x-reverse"
+            | "--tw-divide-y-reverse"
+    )
+}
+
 fn rule_uses_mask_custom_properties(rule: &CssRule) -> bool {
     rule.declarations().is_some_and(|declarations| {
         declarations.iter().any(|declaration| {
@@ -1854,6 +1883,18 @@ pub fn composable_custom_property_reset_rule_with_masks(
     rings: bool,
     masks: bool,
 ) -> CssRule {
+    composable_custom_property_reset_rule_with_layout(filters, transforms, rings, masks, false)
+}
+
+/// Builds the low-precedence reset rule for composable custom properties, including layout reversal.
+#[must_use]
+pub fn composable_custom_property_reset_rule_with_layout(
+    filters: bool,
+    transforms: bool,
+    rings: bool,
+    masks: bool,
+    layout_reverse: bool,
+) -> CssRule {
     let mut declarations = Vec::new();
     if filters {
         declarations.extend(
@@ -1913,6 +1954,18 @@ pub fn composable_custom_property_reset_rule_with_masks(
             ]
             .into_iter()
             .map(|(property, value)| CssDeclaration::new(property, value)),
+        );
+    }
+    if layout_reverse {
+        declarations.extend(
+            [
+                "--tw-space-x-reverse",
+                "--tw-space-y-reverse",
+                "--tw-divide-x-reverse",
+                "--tw-divide-y-reverse",
+            ]
+            .into_iter()
+            .map(|property| CssDeclaration::new(property, "0")),
         );
     }
     if masks {
@@ -3620,6 +3673,21 @@ mod tests {
         let explanation = compiler.explain(ExplainRequest::new("container"));
 
         assert_eq!(explanation.css.as_deref(), Some(".container{display:grid;}"));
+    }
+
+    #[test]
+    fn reverse_layout_variables_use_the_low_precedence_reset() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="space-x-reverse md:space-x-8"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+
+        assert!(css.contains("--tw-space-x-reverse:0;"));
+        assert_eq!(css.matches("--tw-space-x-reverse:0").count(), 1);
     }
 
     #[test]

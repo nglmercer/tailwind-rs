@@ -1660,7 +1660,8 @@ fn filter_custom_property_reset_rule() -> CssRule {
     .into_iter()
     .map(|property| CssDeclaration::new(property, " "))
     .collect();
-    CssRule::style(OrderKey::new(0, 0, 0, 0), "*, ::before, ::after", declarations)
+    let reset = CssRule::style(OrderKey::new(0, 0, 0, 0), "*, ::before, ::after", declarations);
+    CssRule::at_rule(OrderKey::new(0, 0, 0, 0), "layer", "utilitycss-reset", vec![reset])
 }
 
 fn source_size_error(error: SourceSizeError) -> CompilerError {
@@ -2153,7 +2154,7 @@ mod tests {
         assert!(css.contains("*, ::before, ::after{--tw-blur: ;"));
         assert_eq!(css.matches("--tw-brightness: ;").count(), 1);
         assert!(
-            css.find("*, ::before, ::after{").expect("reset is emitted")
+            css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".blur-md{").expect("filter rule is emitted")
         );
     }

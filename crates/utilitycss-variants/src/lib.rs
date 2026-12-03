@@ -923,13 +923,191 @@ const BREAKPOINT_RANK_BASE: u16 = 200;
 /// Rank spacing between adjacent configured breakpoints.
 const BREAKPOINT_RANK_STEP: u16 = 10;
 
+#[derive(Clone, Copy)]
+struct CalcValue {
+    magnitude: f32,
+    length_dimension: i8,
+}
+
+impl CalcValue {
+    fn length(magnitude: f32) -> Self {
+        Self { magnitude, length_dimension: 1 }
+    }
+
+    fn number(magnitude: f32) -> Self {
+        Self { magnitude, length_dimension: 0 }
+    }
+}
+
+struct CalcParser<'a> {
+    input: &'a [u8],
+    position: usize,
+}
+
+impl<'a> CalcParser<'a> {
+    fn new(input: &'a str) -> Self {
+        Self { input: input.as_bytes(), position: 0 }
+    }
+
+    fn parse(mut self) -> Option<CalcValue> {
+        let value = self.expression()?;
+        self.whitespace();
+        (self.position == self.input.len()).then_some(value)
+    }
+
+    fn whitespace(&mut self) {
+        while self.input.get(self.position).is_some_and(u8::is_ascii_whitespace) {
+            self.position += 1;
+        }
+    }
+
+    fn consume(&mut self, byte: u8) -> bool {
+        self.whitespace();
+        if self.input.get(self.position) == Some(&byte) {
+            self.position += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expression(&mut self) -> Option<CalcValue> {
+        let mut value = self.term()?;
+        loop {
+            if self.consume(b'+') {
+                let right = self.term()?;
+                if value.length_dimension != right.length_dimension {
+                    return None;
+                }
+                value.magnitude += right.magnitude;
+            } else if self.consume(b'-') {
+                let right = self.term()?;
+                if value.length_dimension != right.length_dimension {
+                    return None;
+                }
+                value.magnitude -= right.magnitude;
+            } else {
+                return Some(value);
+            }
+        }
+    }
+
+    fn term(&mut self) -> Option<CalcValue> {
+        let mut value = self.factor()?;
+        loop {
+            if self.consume(b'*') {
+                let right = self.factor()?;
+                let dimension = value.length_dimension + right.length_dimension;
+                if dimension > 1 {
+                    return None;
+                }
+                value = CalcValue {
+                    magnitude: value.magnitude * right.magnitude,
+                    length_dimension: dimension,
+                };
+            } else if self.consume(b'/') {
+                let right = self.factor()?;
+                if right.magnitude == 0.0 || right.length_dimension != 0 {
+                    return None;
+                }
+                value.magnitude /= right.magnitude;
+            } else {
+                return Some(value);
+            }
+        }
+    }
+
+    fn factor(&mut self) -> Option<CalcValue> {
+        self.whitespace();
+        if self.consume(b'(') {
+            let value = self.expression()?;
+            return self.consume(b')').then_some(value);
+        }
+        if self
+            .input
+            .get(self.position..)
+            .is_some_and(|rest| rest.len() >= 5 && rest[..5].eq_ignore_ascii_case(b"calc("))
+        {
+            self.position += 5;
+            let value = self.expression()?;
+            return self.consume(b')').then_some(value);
+        }
+        let negative = if self.consume(b'-') {
+            true
+        } else {
+            self.consume(b'+');
+            false
+        };
+        let start = self.position;
+        while self
+            .input
+            .get(self.position)
+            .is_some_and(|byte| byte.is_ascii_digit() || *byte == b'.')
+        {
+            self.position += 1;
+        }
+        if self.input.get(self.position) == Some(&b'e')
+            || self.input.get(self.position) == Some(&b'E')
+        {
+            let exponent = self.position;
+            self.position += 1;
+            if matches!(self.input.get(self.position), Some(b'+') | Some(b'-')) {
+                self.position += 1;
+            }
+            let digits = self.position;
+            while self.input.get(self.position).is_some_and(u8::is_ascii_digit) {
+                self.position += 1;
+            }
+            if self.position == digits {
+                self.position = exponent;
+            }
+        }
+        let number = std::str::from_utf8(&self.input[start..self.position]).ok()?;
+        if number.is_empty() {
+            return None;
+        }
+        let mut magnitude: f32 = number.parse().ok()?;
+        if negative {
+            magnitude = -magnitude;
+        }
+        let unit_start = self.position;
+        while self.input.get(self.position).is_some_and(u8::is_ascii_alphabetic) {
+            self.position += 1;
+        }
+        let unit = std::str::from_utf8(&self.input[unit_start..self.position]).ok()?;
+        if unit.is_empty() {
+            return Some(CalcValue::number(magnitude));
+        }
+        if unit.eq_ignore_ascii_case("px") {
+            Some(CalcValue::length(magnitude))
+        } else if unit.eq_ignore_ascii_case("rem") || unit.eq_ignore_ascii_case("em") {
+            Some(CalcValue::length(magnitude * 16.0))
+        } else {
+            None
+        }
+    }
+}
+
+fn parse_calc_length(value: &str) -> Option<f32> {
+    if !value.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("calc(")) {
+        return None;
+    }
+    let inner = value.get(5..)?.strip_suffix(')')?;
+    let parsed = CalcParser::new(inner).parse()?;
+    (parsed.length_dimension == 1 && parsed.magnitude.is_finite()).then_some(parsed.magnitude)
+}
+
 /// Parses a breakpoint value into min-width pixels.
 ///
 /// `px` values are used directly, `rem`/`em` scale by the conventional 16px
-/// root, and unitless numbers are read as pixels. Anything else returns `None`
-/// so the breakpoint sorts deterministically after all parseable values.
+/// root, unitless numbers are read as pixels, and statically evaluable `calc()`
+/// length expressions are reduced. Anything else returns `None` so the
+/// breakpoint sorts deterministically after all parseable values.
 fn breakpoint_width_px(value: &str) -> Option<f32> {
     let trimmed = value.trim();
+    if trimmed.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("calc(")) {
+        return parse_calc_length(trimmed);
+    }
     let split = trimmed
         .char_indices()
         .find(|(_, character)| !character.is_ascii_digit() && !matches!(character, '.' | '+' | '-'))
@@ -1087,16 +1265,16 @@ fn width_variant<'a>(
         };
         return Some(WidthVariant { is_max: name == "max", named_key, width });
     }
+    if let Some(width) = theme.breakpoint(name).and_then(breakpoint_width_px) {
+        return Some(WidthVariant { is_max: false, named_key: Some(name), width });
+    }
     if let Some(key) = name.strip_prefix("min-") {
         let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
         return Some(WidthVariant { is_max: false, named_key: Some(key), width });
     }
-    if let Some(key) = name.strip_prefix("max-") {
-        let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
-        return Some(WidthVariant { is_max: true, named_key: Some(key), width });
-    }
-    let width = theme.breakpoint(name).and_then(breakpoint_width_px)?;
-    Some(WidthVariant { is_max: false, named_key: Some(name), width })
+    let key = name.strip_prefix("max-")?;
+    let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+    Some(WidthVariant { is_max: true, named_key: Some(key), width })
 }
 
 fn rank_width_variant(width_variant: WidthVariant<'_>, theme: &Theme) -> u16 {
@@ -1126,36 +1304,48 @@ fn ordered_float_bits(value: f32) -> u32 {
     }
 }
 
-/// Returns a deterministic tie-breaker that orders width variants by their responsive width.
+/// Returns the modifier and tie-breaker ordering components for responsive width constraints.
 ///
-/// Width-variant ranks interpolate within the compact `u16` variant-ordering space. This
-/// tie-breaker preserves the full parsed-width ordering when two nearby widths occupy the same
-/// compact rank, while retaining the caller's hash as the final tie-breaker for equal widths.
+/// Width variants describe an effective interval after the whole variant chain is combined. The
+/// ordering key sorts broader intervals before narrower intervals: ascending lower bounds first,
+/// then descending upper bounds. Unconditional candidates keep a compressed fallback hash below
+/// every width-constrained candidate so a conditional rule cannot be hidden by the broad rule.
 #[must_use]
-pub fn width_variant_tie_breaker(
+pub fn width_variant_ordering(
     candidate: &CandidateAst<'_>,
     theme: &Theme,
     fallback: u64,
-) -> u64 {
-    let mut selected = None;
+) -> (u16, u64) {
+    let mut lower = None;
+    let mut upper = None;
     for variant in candidate.variants() {
         let VariantKind::Named { name, value } = variant.kind() else {
             continue;
         };
         if let Some(width_variant) = width_variant(name, value, theme) {
-            let rank = rank_width_variant(width_variant, theme);
-            if selected.is_none_or(|(selected_rank, _)| rank >= selected_rank) {
-                selected = Some((rank, width_variant));
+            if width_variant.is_max {
+                upper =
+                    Some(upper.map_or(width_variant.width, |current: f32| {
+                        current.min(width_variant.width)
+                    }));
+            } else {
+                lower =
+                    Some(lower.map_or(width_variant.width, |current: f32| {
+                        current.max(width_variant.width)
+                    }));
             }
         }
     }
-    let compact_fallback = fallback >> 1;
-    let Some((_, width_variant)) = selected else {
-        return compact_fallback;
-    };
-    let ordered = ordered_float_bits(width_variant.width);
-    let directional = if width_variant.is_max { u32::MAX - ordered } else { ordered };
-    (1_u64 << 63) | (u64::from(directional) << 31) | (fallback & 0x7fff_ffff)
+    if lower.is_none() && upper.is_none() {
+        return (0, fallback >> 1);
+    }
+    let lower_key = lower.map_or(0, ordered_float_bits);
+    let upper_key = upper.map_or(0, |width| u32::MAX - ordered_float_bits(width));
+    let key = (1_u128 << 79)
+        | (u128::from(lower_key) << 47)
+        | (u128::from(upper_key) << 15)
+        | u128::from(fallback & 0x7fff);
+    ((key >> 64) as u16, key as u64)
 }
 
 fn breakpoint_order(name: &str, theme: &Theme) -> u16 {
@@ -1169,7 +1359,7 @@ mod tests {
     use utilitycss_theme::Theme;
 
     use super::{
-        apply, width_variant_tie_breaker, VariantDefinition, VariantErrorKind, VariantRegistry,
+        apply, width_variant_ordering, VariantDefinition, VariantErrorKind, VariantRegistry,
     };
 
     fn base_rule() -> CssRule {
@@ -1389,11 +1579,11 @@ mod tests {
     }
 
     #[test]
-    fn width_variant_tie_breakers_preserve_responsive_specificity() {
+    fn width_variant_orderings_preserve_responsive_specificity() {
         let theme = Theme::default();
         let key = |candidate: &str, fallback: u64| {
             let parsed = parse(candidate).expect("candidate is valid");
-            width_variant_tie_breaker(&parsed, &theme, fallback)
+            width_variant_ordering(&parsed, &theme, fallback)
         };
 
         assert!(
@@ -1403,6 +1593,16 @@ mod tests {
         assert!(key("min-md:p-4", 42) < key("min-lg:p-4", 42));
         assert!(key("max-lg:p-4", 42) < key("max-md:p-4", 42));
         assert!(key("min-[45rem]:p-4", 42) < key("min-[45.1rem]:p-4", 42));
+        assert!(key("md:flex", 42) < key("md:max-lg:grid", 42));
+        assert_eq!(super::breakpoint_width_px("calc(45rem + 8px)"), Some(728.0));
+        assert!(key("min-[calc(45rem_+_8px)]:p-4", 42) < key("min-[calc(46rem)]:p-4", 42));
+
+        let prefixed_theme = Theme::builder().breakpoint("max-sm", "700px").build();
+        let prefixed_key = |candidate: &str| {
+            let parsed = parse(candidate).expect("candidate is valid");
+            width_variant_ordering(&parsed, &prefixed_theme, 42)
+        };
+        assert!(prefixed_key("sm:p-4") < prefixed_key("max-sm:p-4"));
     }
 
     #[test]

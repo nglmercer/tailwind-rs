@@ -113,7 +113,10 @@ Named relational `<state>` values resolve through the registered pseudo-variant 
 example `not-disabled` or `in-focus`); arbitrary forms use bracketed selectors. Width variants use
 `min-<breakpoint>`, `max-<breakpoint>`, `min-[<length>]`, and `max-[<length>]`. Maximum-width
 variants use modern CSS range syntax (`width < ...`) so fractional breakpoint subtraction is not
-hard-coded. The `starting` variant wraps rules in `@starting-style`.
+hard-coded. Responsive ordering combines the width constraints in a variant chain into an effective
+interval: broader intervals sort before narrower intervals, with ascending lower bounds and
+descending upper bounds. Statically evaluable `calc()` length expressions using `px`, `rem`, or
+`em` participate in that ordering. The `starting` variant wraps rules in `@starting-style`.
 
 ## Unknown syntax and diagnostics
 

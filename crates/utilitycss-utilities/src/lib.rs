@@ -279,7 +279,10 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             name,
             UtilityDefinition::composite(
                 vec![
-                    ("mask-composite".to_owned(), value.to_owned()),
+                    (
+                        "mask-composite".to_owned(),
+                        format!("var(--tw-mask-composite-layers,{value})"),
+                    ),
                     ("--tw-mask-composite".to_owned(), value.to_owned()),
                 ],
                 229,
@@ -3647,17 +3650,7 @@ pub fn resolve(
                 ));
             }
             resolved_value = Some(resolved_value_for_namespace(value.clone(), namespace));
-            let declaration =
-                CssDeclaration::new(property.clone(), value).with_important(important);
-            if property == "mask-image" {
-                vec![
-                    declaration,
-                    CssDeclaration::new("mask-composite", "var(--tw-mask-composite,add)")
-                        .with_important(important),
-                ]
-            } else {
-                vec![declaration]
-            }
+            vec![CssDeclaration::new(property.clone(), value).with_important(important)]
         }
     };
 
@@ -3688,6 +3681,10 @@ fn mask_base_pairs() -> Vec<(String, String)> {
         ),
         (
             "mask-composite".to_owned(),
+            "var(--tw-mask-composite-layers)".to_owned(),
+        ),
+        (
+            "--tw-mask-composite-layers".to_owned(),
             "var(--tw-mask-linear-composite,add), var(--tw-mask-radial-composite,add), var(--tw-mask-conic-composite,add), var(--tw-mask-left-composite,add), var(--tw-mask-right-composite,add), var(--tw-mask-bottom-composite,add), var(--tw-mask-top-composite,add)".to_owned(),
         ),
     ]
@@ -6399,15 +6396,15 @@ mod tests {
             &registry,
         )
         .expect("custom mask resolves");
-        assert!(custom.declarations().iter().any(|declaration| {
-            declaration.property() == "mask-composite"
-                && declaration.value() == "var(--tw-mask-composite,add)"
-        }));
+        assert!(!custom
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "mask-composite"));
 
         let add = resolve(&parse("mask-add").expect("candidate is valid"), &theme, &registry)
             .expect("mask composite utility resolves");
         assert_eq!(add.declarations()[0].property(), "mask-composite");
-        assert_eq!(add.declarations()[0].value(), "add");
+        assert_eq!(add.declarations()[0].value(), "var(--tw-mask-composite-layers,add)");
         assert_eq!(add.declarations()[1].property(), "--tw-mask-composite");
         assert_eq!(add.declarations()[1].value(), "add");
     }

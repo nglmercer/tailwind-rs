@@ -1855,6 +1855,7 @@ pub fn composable_custom_property_reset_rule_with_masks(
                 ("--tw-mask-radial", "linear-gradient(transparent,transparent)"),
                 ("--tw-mask-conic", "linear-gradient(transparent,transparent)"),
                 ("--tw-mask-composite", "initial"),
+                ("--tw-mask-composite-layers", "initial"),
                 ("--tw-mask-linear-composite", "initial"),
                 ("--tw-mask-radial-composite", "initial"),
                 ("--tw-mask-conic-composite", "initial"),
@@ -2596,7 +2597,7 @@ mod tests {
             .expect("source ID is valid");
 
         let css = compiler.build().css().to_owned();
-        assert!(css.contains("mask-composite:var(--tw-mask-composite,add);"));
+        assert!(css.contains("mask-composite:var(--tw-mask-composite-layers,intersect);"));
         assert!(css.contains("--tw-mask-composite:intersect;"));
         assert!(css.contains("--tw-mask-linear-composite:initial;"));
     }

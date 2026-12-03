@@ -277,12 +277,12 @@
   {
     "profile": "native",
     "candidate": "snap-x",
-    "expected_css": ".snap-x{scroll-snap-type:x var(--tw-scroll-snap-strictness);}"
+    "expected_css": ".snap-x{scroll-snap-type:x var(--tw-scroll-snap-strictness, mandatory);}"
   },
   {
     "profile": "native",
     "candidate": "snap-y",
-    "expected_css": ".snap-y{scroll-snap-type:y var(--tw-scroll-snap-strictness);}"
+    "expected_css": ".snap-y{scroll-snap-type:y var(--tw-scroll-snap-strictness, mandatory);}"
   },
   {
     "profile": "native",

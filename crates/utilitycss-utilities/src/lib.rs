@@ -237,8 +237,8 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("snap-center", "scroll-snap-align", "center", 225),
         ("snap-align-none", "scroll-snap-align", "none", 225),
         ("snap-none", "scroll-snap-type", "none", 226),
-        ("snap-x", "scroll-snap-type", "x var(--tw-scroll-snap-strictness)", 226),
-        ("snap-y", "scroll-snap-type", "y var(--tw-scroll-snap-strictness)", 226),
+        ("snap-x", "scroll-snap-type", "x var(--tw-scroll-snap-strictness, mandatory)", 226),
+        ("snap-y", "scroll-snap-type", "y var(--tw-scroll-snap-strictness, mandatory)", 226),
         ("snap-mandatory", "--tw-scroll-snap-strictness", "mandatory", 226),
         ("snap-proximity", "--tw-scroll-snap-strictness", "proximity", 226),
         ("text-nowrap", "text-wrap", "nowrap", 127),
@@ -5591,7 +5591,7 @@ mod tests {
         }
         let snap_x = resolve(&parse("snap-x").expect("valid candidate"), &theme, &registry)
             .expect("snap axis resolves");
-        assert_eq!(snap_x.declarations()[0].value(), "x var(--tw-scroll-snap-strictness)");
+        assert_eq!(snap_x.declarations()[0].value(), "x var(--tw-scroll-snap-strictness, mandatory)");
     }
 
     #[test]

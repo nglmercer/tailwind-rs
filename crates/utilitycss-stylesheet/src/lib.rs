@@ -11,7 +11,7 @@ use std::fmt;
 
 use cssparser::{Parser, ParserInput};
 use utilitycss_compiler::{
-    composable_custom_property_reset_rule, ApplyCandidate, Compiler, CompositionInput,
+    composable_custom_property_reset_rule_with_masks, ApplyCandidate, Compiler, CompositionInput,
 };
 use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
@@ -152,6 +152,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         uses_filter_custom_properties: false,
         uses_transform_custom_properties: false,
         uses_ring_custom_properties: false,
+        uses_mask_custom_properties: false,
     };
     let document = match parse_nodes(&mut transformer, 0, content.len(), ScopeKind::Root) {
         Ok(nodes) => nodes,
@@ -172,11 +173,13 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     if transformer.uses_filter_custom_properties
         || transformer.uses_transform_custom_properties
         || transformer.uses_ring_custom_properties
+        || transformer.uses_mask_custom_properties
     {
-        let reset_rule = composable_custom_property_reset_rule(
+        let reset_rule = composable_custom_property_reset_rule_with_masks(
             transformer.uses_filter_custom_properties,
             transformer.uses_transform_custom_properties,
             transformer.uses_ring_custom_properties,
+            transformer.uses_mask_custom_properties,
         );
         transformer
             .diagnostics
@@ -194,7 +197,8 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     StylesheetOutput::new(css, transformer.diagnostics).with_composable_reset(
         transformer.uses_filter_custom_properties
             || transformer.uses_transform_custom_properties
-            || transformer.uses_ring_custom_properties,
+            || transformer.uses_ring_custom_properties
+            || transformer.uses_mask_custom_properties,
     )
 }
 
@@ -219,6 +223,7 @@ struct Transformer<'a> {
     uses_filter_custom_properties: bool,
     uses_transform_custom_properties: bool,
     uses_ring_custom_properties: bool,
+    uses_mask_custom_properties: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -862,6 +867,8 @@ fn transform_style_body(
                             output.uses_transform_custom_properties;
                         transformer.uses_ring_custom_properties |=
                             output.uses_ring_custom_properties;
+                        transformer.uses_mask_custom_properties |=
+                            output.uses_mask_custom_properties;
                         transformer.diagnostics.extend(output.diagnostics);
                         let mut declarations = Vec::new();
                         for rule in output.rules {

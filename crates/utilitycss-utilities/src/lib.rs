@@ -2926,17 +2926,18 @@ fn valid_length_value(value: &str, non_negative: bool) -> bool {
     const UNITS: &[&str] = &[
         "cap", "ch", "em", "ex", "ic", "lh", "rem", "rlh", "vb", "vi", "vh", "vw", "vmin", "vmax",
         "svb", "svi", "svh", "svw", "lvb", "lvi", "lvh", "lvw", "dvb", "dvi", "dvh", "dvw", "px",
-        "cm", "mm", "q", "in", "pc", "pt",
+        "cm", "mm", "q", "in", "pc", "pt", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
     ];
     if value == "0" {
         return true;
     }
-    numeric_with_unit(value, UNITS).is_some_and(|numeric| !non_negative || numeric >= 0.0)
+    numeric_with_unit(&value.to_ascii_lowercase(), UNITS)
+        .is_some_and(|numeric| !non_negative || numeric >= 0.0)
         || is_css_function_value(value)
 }
 
 fn valid_angle_value(value: &str) -> bool {
-    numeric_with_unit(value, &["deg", "grad", "rad", "turn"]).is_some()
+    numeric_with_unit(&value.to_ascii_lowercase(), &["deg", "grad", "rad", "turn"]).is_some()
         || is_css_function_value(value)
 }
 
@@ -2963,6 +2964,7 @@ fn numeric_with_unit(value: &str, units: &[&str]) -> Option<f64> {
 }
 
 fn is_css_function_value(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
     (value.starts_with("var(")
         || value.starts_with("calc(")
         || value.starts_with("min(")
@@ -4174,9 +4176,9 @@ mod tests {
         let error = resolve(&parse("blur-[2]").expect("candidate is valid"), &theme, &registry)
             .expect_err("unitless nonzero blur radius is invalid");
         assert_eq!(error.kind(), UtilityErrorKind::InvalidValue);
-        assert!(
-            resolve(&parse("blur-[2px]").expect("candidate is valid"), &theme, &registry).is_ok()
-        );
+        for valid in ["blur-[2px]", "blur-[2cqw]", "blur-[2PX]"] {
+            assert!(resolve(&parse(valid).expect("candidate is valid"), &theme, &registry).is_ok());
+        }
     }
 
     #[test]

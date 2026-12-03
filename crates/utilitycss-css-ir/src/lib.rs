@@ -599,12 +599,11 @@ fn contains_container_unit(value: &str) -> bool {
 }
 
 fn parser_contains_container_unit(parser: &mut cssparser::Parser<'_, '_>) -> bool {
+    let mut found = false;
     while let Ok(token) = parser.next() {
         let token = token.clone();
         if let cssparser::Token::Dimension { ref unit, .. } = token {
-            if matches!(unit.as_ref(), "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax") {
-                return true;
-            }
+            found |= matches!(unit.as_ref(), "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax");
         }
         if matches!(
             token,
@@ -616,12 +615,10 @@ fn parser_contains_container_unit(parser: &mut cssparser::Parser<'_, '_>) -> boo
             let nested = parser.parse_nested_block(|nested| {
                 Ok::<bool, cssparser::ParseError<'_, ()>>(parser_contains_container_unit(nested))
             });
-            if nested.unwrap_or(false) {
-                return true;
-            }
+            found |= nested.unwrap_or(false);
         }
     }
-    false
+    found
 }
 
 fn map_rule_kind<F>(kind: &RuleKind, mapper: &mut F) -> RuleKind
@@ -856,7 +853,7 @@ mod tests {
         let container_length = CssRule::style(
             OrderKey::default(),
             ".box",
-            vec![CssDeclaration::new("width", "calc(100% - 2cqw)")],
+            vec![CssDeclaration::new("width", "calc(2cqw + 1px)")],
         );
         assert_eq!(
             container_length.browser_support(BrowserTarget::Safari15).unsupported,

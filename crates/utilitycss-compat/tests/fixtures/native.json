@@ -638,5 +638,15 @@
     "profile": "native",
     "candidate": "grow-(number:--growth)",
     "expected_css": ".grow-\\(number\\:--growth\\){flex-grow:var(--growth);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "grow",
+    "expected_css": ".grow{flex-grow:1;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "shrink",
+    "expected_css": ".shrink{flex-shrink:1;}"
   }
 ]

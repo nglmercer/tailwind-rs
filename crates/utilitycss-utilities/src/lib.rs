@@ -516,7 +516,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             UtilityDefinition::functional(
                 property,
                 namespace,
-                !matches!(name, "mask-repeat" | "text-wrap"),
+                !matches!(name, "mask-repeat" | "text-wrap" | "grow" | "shrink" | "content"),
                 negative,
                 order,
             ),
@@ -3922,6 +3922,10 @@ pub fn resolve(
                 ValueAst::Named("repeat")
             } else if family == "text-wrap" {
                 ValueAst::Named("wrap")
+            } else if matches!(family, "grow" | "shrink") {
+                ValueAst::Named("1")
+            } else if family == "content" {
+                return Err(UtilityError::new(UtilityErrorKind::UnknownUtility, family, None));
             } else {
                 return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
             };

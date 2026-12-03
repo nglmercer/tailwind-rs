@@ -3621,4 +3621,21 @@ mod tests {
 
         assert_eq!(explanation.css.as_deref(), Some(".container{display:grid;}"));
     }
+
+    #[test]
+    fn bare_flex_defaults_and_custom_content_classes_do_not_fail_builds() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="content grow shrink"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let output = compiler.build();
+
+        assert_eq!(output.diagnostics().len(), 0);
+        assert!(output.css().contains(".grow{flex-grow:1;}"));
+        assert!(output.css().contains(".shrink{flex-shrink:1;}"));
+        assert!(!output.css().contains("content:"));
+    }
 }

@@ -945,6 +945,7 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "pointer-events",
     "will-change",
     "contain-intrinsic",
+    "mask-clip",
     "mask-composite",
     "mask-mode",
     "mask-origin",

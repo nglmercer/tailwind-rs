@@ -11,6 +11,8 @@ This release keeps the initial utilitycss behavior while making the candidate la
 - Numeric slash values such as `w-1/2` are represented as fractions.
 - Parenthesized custom-property values such as `bg-(--brand)` and typed forms such as
   `text-(length:--size)` resolve to runtime `var(...)` references.
+- Mask utilities now cover `mask-image` through `mask-*` values, including `mask-none`,
+  arbitrary/custom-property images, and standard `mask-clip-*`/`mask-origin-*` box mappings.
 - Modifiers are either consumed by a utility or reported as unsupported; they are never ignored.
 - Native variants cover relational `has`/`not`/`in`, width-limited `min`/`max`, `starting`,
   `noscript`, `inert`, user-validation states, and `details-content` pseudo-element behavior.

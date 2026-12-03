@@ -417,7 +417,9 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("from", "--tw-gradient-from", ValueNamespace::Color, false, 157),
         ("via", "--tw-gradient-stops", ValueNamespace::Color, false, 158),
         ("to", "--tw-gradient-to", ValueNamespace::Color, false, 159),
+        ("mask", "mask-image", ValueNamespace::Raw, false, 230),
         ("mask-type", "mask-type", ValueNamespace::Raw, false, 230),
+        ("mask-clip", "mask-clip", ValueNamespace::Raw, false, 230),
         ("mask-mode", "mask-mode", ValueNamespace::Raw, false, 230),
         ("mask-composite", "mask-composite", ValueNamespace::Raw, false, 230),
         ("mask-origin", "mask-origin", ValueNamespace::Raw, false, 230),
@@ -509,6 +511,19 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("content-evenly", "align-content", "space-evenly", 63),
         ("content-baseline", "align-content", "baseline", 63),
         ("content-stretch", "align-content", "stretch", 63),
+        ("mask-none", "mask-image", "none", 230),
+        ("mask-clip-border", "mask-clip", "border-box", 230),
+        ("mask-clip-padding", "mask-clip", "padding-box", 230),
+        ("mask-clip-content", "mask-clip", "content-box", 230),
+        ("mask-clip-fill", "mask-clip", "fill-box", 230),
+        ("mask-clip-stroke", "mask-clip", "stroke-box", 230),
+        ("mask-clip-view", "mask-clip", "view-box", 230),
+        ("mask-origin-border", "mask-origin", "border-box", 230),
+        ("mask-origin-padding", "mask-origin", "padding-box", 230),
+        ("mask-origin-content", "mask-origin", "content-box", 230),
+        ("mask-origin-fill", "mask-origin", "fill-box", 230),
+        ("mask-origin-stroke", "mask-origin", "stroke-box", 230),
+        ("mask-origin-view", "mask-origin", "view-box", 230),
         ("fill-none", "fill", "none", 229),
         ("stroke-none", "stroke", "none", 229),
         ("stroke-0", "stroke-width", "0", 229),
@@ -5693,6 +5708,25 @@ mod tests {
         )
         .expect("user-registered compound custom property resolves");
         assert_eq!(custom.declarations()[0].value(), "var(--value)");
+    }
+
+    #[test]
+    fn resolves_mask_image_and_clip_utilities() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, property, expected) in [
+            ("mask-none", "mask-image", "none"),
+            ("mask-[url(mask.png)]", "mask-image", "url(mask.png)"),
+            ("mask-(--image)", "mask-image", "var(--image)"),
+            ("mask-clip-border", "mask-clip", "border-box"),
+            ("mask-clip-(--clip)", "mask-clip", "var(--clip)"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("mask utility resolves");
+            assert_eq!(resolved.declarations()[0].property(), property);
+            assert_eq!(resolved.declarations()[0].value(), expected);
+        }
     }
 
     #[test]

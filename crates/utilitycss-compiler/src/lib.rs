@@ -607,6 +607,9 @@ impl CompileOutput {
     }
 }
 
+/// Cascade layer used for low-precedence composable custom-property resets.
+pub const COMPOSABLE_RESET_LAYER: &str = "utilitycss-reset";
+
 /// Counters describing source scanning, candidate caching, and rule generation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CompileStats {
@@ -1726,7 +1729,7 @@ fn composable_custom_property_reset_rule(filters: bool, transforms: bool) -> Css
         );
     }
     let reset = CssRule::style(OrderKey::new(0, 0, 0, 0), "*, ::before, ::after", declarations);
-    CssRule::at_rule(OrderKey::new(0, 0, 0, 0), "layer", "utilitycss-reset", vec![reset])
+    CssRule::at_rule(OrderKey::new(0, 0, 0, 0), "layer", COMPOSABLE_RESET_LAYER, vec![reset])
 }
 
 fn source_size_error(error: SourceSizeError) -> CompilerError {

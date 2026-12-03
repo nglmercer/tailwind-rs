@@ -17,6 +17,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use notify::{Config as NotifyConfig, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use utilitycss_compiler::{
     CompatibilityProfile, Compiler, CompilerConfig, ExplainRequest, SourceInput,
+    COMPOSABLE_RESET_LAYER,
 };
 use utilitycss_config::ConfigFile;
 use utilitycss_css_ir::CssSerializationMode;
@@ -682,14 +683,7 @@ fn emit_inner(compiler: &mut Compiler, options: &Options, watch: bool) -> Result
     let result = compiler.build();
     let stylesheet = transform_authored_stylesheets(compiler, options)?;
     let mode = compiler.config().serialization_mode();
-    let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
-    let css = if stylesheet.css.is_empty() {
-        result.css().to_owned()
-    } else if result.css().is_empty() {
-        stylesheet.css.clone()
-    } else {
-        format!("{}{separator}{}", stylesheet.css, result.css())
-    };
+    let css = combine_output_css(&stylesheet.css, result.css(), mode);
     let failed = !result.diagnostics().is_empty() || !stylesheet.diagnostics.is_empty();
     let keep_last_good = watch && failed;
     if !keep_last_good {
@@ -737,6 +731,26 @@ fn emit_inner(compiler: &mut Compiler, options: &Options, watch: bool) -> Result
 struct AuthoredStylesheetOutput {
     css: String,
     diagnostics: Vec<utilitycss_diagnostics::Diagnostic>,
+}
+
+fn combine_output_css(
+    stylesheet_css: &str,
+    generated_css: &str,
+    mode: CssSerializationMode,
+) -> String {
+    if stylesheet_css.is_empty() {
+        return generated_css.to_owned();
+    }
+    if generated_css.is_empty() {
+        return stylesheet_css.to_owned();
+    }
+    let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
+    let reset_layer_order = if generated_css.starts_with("@layer utilitycss-reset{") {
+        format!("@layer {COMPOSABLE_RESET_LAYER};{separator}")
+    } else {
+        String::new()
+    };
+    format!("{reset_layer_order}{stylesheet_css}{separator}{generated_css}")
 }
 
 fn transform_authored_stylesheets(
@@ -886,10 +900,10 @@ mod tests {
     };
 
     use super::{
-        collect_files, config_changed, emit_watch, handle_watch_batch, is_recoverable_watch_error,
-        make_compiler, parse_options, refresh_sources, reload_config, run, stable_path,
-        transform_authored_stylesheets, CliError, Compiler, CompilerConfig, CssSerializationMode,
-        Event, Options,
+        collect_files, combine_output_css, config_changed, emit_watch, handle_watch_batch,
+        is_recoverable_watch_error, make_compiler, parse_options, refresh_sources, reload_config,
+        run, stable_path, transform_authored_stylesheets, CliError, Compiler, CompilerConfig,
+        CssSerializationMode, Event, Options,
     };
     use notify::EventKind;
     use utilitycss_compiler::{CompilerError, SourceInput};
@@ -936,6 +950,21 @@ mod tests {
         assert_eq!(files, vec![stable_path(&root.join("src/input.html"))]);
 
         fs::remove_dir_all(root).expect("test directory is removed");
+    }
+
+    #[test]
+    fn declares_reset_layer_before_authored_layers() {
+        let combined = combine_output_css(
+            "@layer components{.button{--tw-translate-x:1rem;}}",
+            "@layer utilitycss-reset{*, ::before, ::after{--tw-translate-x:0;}}.translate-y-4{--tw-translate-y:1rem;}",
+            CssSerializationMode::Minified,
+        );
+
+        assert!(combined.starts_with("@layer utilitycss-reset;@layer components{"));
+        assert!(
+            combined.find("@layer utilitycss-reset;").expect("layer order is declared")
+                < combined.find("@layer components{").expect("authored layer is emitted")
+        );
     }
 
     #[test]

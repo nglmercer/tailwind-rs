@@ -752,7 +752,25 @@ fn combine_output_css(
     } else {
         String::new()
     };
-    format!("{reset_layer_order}{stylesheet_css}{separator}{generated_css}")
+    if reset_layer_order.is_empty() {
+        return format!("{stylesheet_css}{separator}{generated_css}");
+    }
+    let prefix_len = leading_charset_prefix_len(stylesheet_css);
+    let (charset_prefix, stylesheet_body) = stylesheet_css.split_at(prefix_len);
+    format!("{charset_prefix}{reset_layer_order}{stylesheet_body}{separator}{generated_css}")
+}
+
+fn leading_charset_prefix_len(css: &str) -> usize {
+    let bom_len = if css.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    let rest = &css[bom_len..];
+    if rest.len() >= "@charset".len()
+        && rest.as_bytes()[.."@charset".len()].eq_ignore_ascii_case(b"@charset")
+    {
+        if let Some(end) = rest.as_bytes().iter().position(|byte| *byte == b';') {
+            return bom_len + end + 1;
+        }
+    }
+    bom_len
 }
 
 fn transform_authored_stylesheets(
@@ -974,6 +992,14 @@ mod tests {
             CssSerializationMode::Pretty,
         );
         assert!(pretty.starts_with("@layer utilitycss-reset;\n@layer components {"));
+
+        let encoded = combine_output_css(
+            "\u{feff}@charset \"utf-8\";@layer components{.button{--tw-translate-x:1rem;}}",
+            "@layer utilitycss-reset{*, ::before, ::after{--tw-translate-x:0;}}",
+            CssSerializationMode::Minified,
+        );
+        assert!(encoded
+            .starts_with("\u{feff}@charset \"utf-8\";@layer utilitycss-reset;@layer components{"));
     }
 
     #[test]

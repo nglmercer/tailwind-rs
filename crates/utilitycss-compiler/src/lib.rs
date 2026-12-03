@@ -12,7 +12,7 @@ use std::{
 };
 
 use serde::Serialize;
-use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode, OrderKey};
+use utilitycss_css_ir::{CssDocument, CssSerializationMode, OrderKey};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticBag, DiagnosticCode, Severity};
 use utilitycss_scanner::{scan_checked, ExtractionMode};
 use utilitycss_span::{validate_source_len, SourceSizeError};
@@ -862,22 +862,6 @@ impl Compiler {
             }
         }
 
-        if self.config.theme().validate().is_ok()
-            && document.rules().iter().any(|rule| rule_uses_custom_property(rule, "--spacing"))
-        {
-            let spacing = self.config.theme().spacing("DEFAULT").unwrap_or("0.25rem");
-            let mut themed_document = CssDocument::new();
-            themed_document.push(CssRule::style(
-                OrderKey::default(),
-                ":root",
-                vec![CssDeclaration::new("--spacing", spacing)],
-            ));
-            for rule in document.rules() {
-                themed_document.push(rule.clone());
-            }
-            document = themed_document;
-        }
-
         CompileOutput { css: document.to_css(self.config.serialization_mode()), diagnostics, stats }
     }
 
@@ -1618,18 +1602,6 @@ fn source_size_error(error: SourceSizeError) -> CompilerError {
     CompilerError::SourceTooLarge { length: error.length() }
 }
 
-fn rule_uses_custom_property(rule: &CssRule, name: &str) -> bool {
-    let reference = format!("var({name}");
-    rule.declarations().is_some_and(|declarations| {
-        declarations.iter().any(|declaration| {
-            declaration.value().contains(&reference)
-                || declaration.dependencies().iter().any(|dependency| dependency.name == name)
-        })
-    }) || rule
-        .children()
-        .is_some_and(|children| children.iter().any(|child| rule_uses_custom_property(child, name)))
-}
-
 fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry {
     let diagnostic_source = SourceId::new("");
     let diagnostic_span = Span::empty(0);
@@ -2113,8 +2085,8 @@ mod tests {
             .expect("source ID is valid");
 
         let css = compiler.build().css().to_owned();
-        assert!(css.starts_with(":root{--spacing:0.25rem;}"));
-        assert!(css.contains("calc(var(--spacing) * 5)"));
+        assert!(!css.contains(":root{--spacing"));
+        assert!(css.contains("calc(var(--spacing, 0.25rem) * 5)"));
 
         let mut custom = Compiler::new(
             CompilerConfig::new()
@@ -2127,7 +2099,7 @@ mod tests {
                 r#"<div class="p-5"></div>"#,
             ))
             .expect("source ID is valid");
-        assert!(custom.build().css().starts_with(":root{--spacing:0.5rem;}"));
+        assert!(custom.build().css().contains("calc(var(--spacing, 0.5rem) * 5)"));
     }
 
     #[test]

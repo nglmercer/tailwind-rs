@@ -37,9 +37,9 @@ Conceptual example:
 }
 ```
 
-The parser should lower this into a typed compiled theme. When generated declarations reference
-`var(--spacing)` for numeric spacing values outside the explicit scale, the compiler emits a `:root`
-rule containing the active base `--spacing` token (`0.25rem` unless configured otherwise).
+The parser should lower this into a typed compiled theme. Numeric spacing values outside the
+explicit scale use `var(--spacing, fallback)`, so a project-defined `--spacing` still wins while the
+compiled fallback (`0.25rem` or the configured base token) keeps the declaration effective.
 
 The implemented CSS-first subset also accepts one-declaration `@utility` blocks and selector or
 at-rule `@variant` statements:

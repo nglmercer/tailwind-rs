@@ -2797,7 +2797,13 @@ fn spacing_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<Str
             if let Some(value) = theme.spacing(key) {
                 validated_theme_value(value, family)
             } else if key.parse::<f64>().is_ok() {
-                Ok(format!("calc(var(--spacing) * {key})"))
+                {
+                    let base = validated_theme_value(
+                        theme.spacing("DEFAULT").unwrap_or("0.25rem"),
+                        family,
+                    )?;
+                    Ok(format!("calc(var(--spacing, {base}) * {key})"))
+                }
             } else {
                 Err(UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, Some(key)))
             }
@@ -3267,6 +3273,7 @@ fn unsafe_css_fragment(content: &str) -> bool {
     }
     let mut quote = None;
     let mut escaped = false;
+    let mut parentheses = 0_usize;
     for (offset, character) in content.char_indices() {
         if character.is_control() {
             return true;
@@ -3292,9 +3299,16 @@ fn unsafe_css_fragment(content: &str) -> bool {
             quote = Some(character);
         } else if matches!(character, ';' | '{' | '}') {
             return true;
+        } else if character == '(' {
+            parentheses += 1;
+        } else if character == ')' {
+            if parentheses == 0 {
+                return true;
+            }
+            parentheses -= 1;
         }
     }
-    quote.is_some()
+    quote.is_some() || parentheses != 0
 }
 
 fn declaration_with_dependencies(
@@ -3710,6 +3724,15 @@ mod tests {
                 .any(|declaration| declaration.property() == property
                     && declaration.value() == expected));
         }
+    }
+
+    #[test]
+    fn rejects_unbalanced_spacing_fallbacks() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder().spacing("DEFAULT", "calc(0.25rem").build();
+        let error = resolve(&parse("p-5").expect("candidate is valid"), &theme, &registry)
+            .expect_err("unbalanced spacing base is rejected");
+        assert_eq!(error.kind(), UtilityErrorKind::InvalidDeclaration);
     }
 
     #[test]

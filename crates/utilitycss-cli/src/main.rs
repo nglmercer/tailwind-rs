@@ -745,7 +745,9 @@ fn combine_output_css(
         return stylesheet_css.to_owned();
     }
     let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
-    let reset_layer_order = if generated_css.starts_with("@layer utilitycss-reset{") {
+    let reset_layer_order = if generated_css.starts_with("@layer utilitycss-reset{")
+        || generated_css.starts_with("@layer utilitycss-reset {")
+    {
         format!("@layer {COMPOSABLE_RESET_LAYER};{separator}")
     } else {
         String::new()
@@ -965,6 +967,13 @@ mod tests {
             combined.find("@layer utilitycss-reset;").expect("layer order is declared")
                 < combined.find("@layer components{").expect("authored layer is emitted")
         );
+
+        let pretty = combine_output_css(
+            "@layer components { .button { --tw-translate-x: 1rem; } }",
+            "@layer utilitycss-reset {\n  *, ::before, ::after { --tw-translate-x: 0; }\n}",
+            CssSerializationMode::Pretty,
+        );
+        assert!(pretty.starts_with("@layer utilitycss-reset;\n@layer components {"));
     }
 
     #[test]

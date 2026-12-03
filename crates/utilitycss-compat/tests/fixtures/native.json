@@ -553,5 +553,25 @@
     "profile": "native",
     "candidate": "from-[2rem]",
     "expected_css": ".from-\\[2rem\\]{--tw-gradient-from-position:2rem;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-linear-45",
+    "expected_css": ".bg-linear-45{background-image:linear-gradient(45deg, var(--tw-gradient-stops));}"
+  },
+  {
+    "profile": "native",
+    "candidate": "-bg-linear-45",
+    "expected_css": ".-bg-linear-45{background-image:linear-gradient(calc(-1 * 45deg), var(--tw-gradient-stops));}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-conic-45",
+    "expected_css": ".bg-conic-45{background-image:conic-gradient(from 45deg, var(--tw-gradient-stops));}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-radial-[circle_at_center]",
+    "expected_css": ".bg-radial-\\[circle_at_center\\]{background-image:radial-gradient(circle at center, var(--tw-gradient-stops));}"
   }
 ]

@@ -477,6 +477,9 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("stroke", "stroke", ValueNamespace::Color, false, 229),
         ("accent", "accent-color", ValueNamespace::Color, false, 229),
         ("caret", "caret-color", ValueNamespace::Color, false, 229),
+        ("bg-linear", "background-image", ValueNamespace::Raw, true, 156),
+        ("bg-radial", "background-image", ValueNamespace::Raw, false, 156),
+        ("bg-conic", "background-image", ValueNamespace::Raw, true, 156),
         ("from", "--tw-gradient-from", ValueNamespace::Color, false, 157),
         ("via", "--tw-gradient-stops", ValueNamespace::Color, false, 158),
         ("to", "--tw-gradient-to", ValueNamespace::Color, false, 159),
@@ -782,26 +785,6 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             ),
         );
     }
-    registry.register(
-        "bg-radial",
-        UtilityDefinition::composite(
-            vec![(
-                "background-image".to_owned(),
-                "radial-gradient(var(--tw-gradient-stops))".to_owned(),
-            )],
-            156,
-        ),
-    );
-    registry.register(
-        "bg-conic",
-        UtilityDefinition::composite(
-            vec![(
-                "background-image".to_owned(),
-                "conic-gradient(var(--tw-gradient-stops))".to_owned(),
-            )],
-            156,
-        ),
-    );
 }
 
 /// High-level semantic category used by tooling and generated documentation.
@@ -3878,6 +3861,21 @@ pub fn resolve(
                     }
                 }
             }
+            if matches!(family, "bg-linear" | "bg-radial" | "bg-conic") {
+                ensure_no_modifier(utility.modifier(), family)?;
+                let image =
+                    gradient_image_value(family, utility.value(), utility.is_negative(), family)?;
+                resolved_value = Some(ResolvedValue::RawCss(image.clone()));
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations: vec![
+                        CssDeclaration::new("background-image", image).with_important(important)
+                    ],
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: resolved_modifier,
+                });
+            }
             if matches!(family, "from" | "via" | "to") {
                 let value = required_value(utility.value(), family)?;
                 if let Some(position) = gradient_stop_position(value, family)? {
@@ -5830,6 +5828,77 @@ fn border_width_value(value: ValueAst<'_>, family: &str) -> Result<String, Utili
     }
 }
 
+fn gradient_image_value(
+    family: &str,
+    value: Option<ValueAst<'_>>,
+    negative: bool,
+    error_family: &str,
+) -> Result<String, UtilityError> {
+    let function = match family {
+        "bg-linear" => "linear-gradient",
+        "bg-radial" => "radial-gradient",
+        "bg-conic" => "conic-gradient",
+        _ => unreachable!("caller only dispatches gradient image families"),
+    };
+    let prelude = match value {
+        None => None,
+        Some(ValueAst::Named(name)) if family != "bg-radial" => {
+            let angle = if name.parse::<f64>().is_ok() {
+                format!("{name}deg")
+            } else if valid_angle_value(name) {
+                name.to_owned()
+            } else {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::InvalidValue,
+                    error_family,
+                    Some(name),
+                ));
+            };
+            let angle = if negative { format!("calc(-1 * {angle})") } else { angle };
+            Some(if family == "bg-conic" { format!("from {angle}") } else { angle })
+        }
+        Some(ValueAst::Named(name)) => {
+            return Err(UtilityError::new(
+                UtilityErrorKind::InvalidValue,
+                error_family,
+                Some(name),
+            ));
+        }
+        Some(ValueAst::Arbitrary { content, .. })
+        | Some(ValueAst::TypedArbitrary { content, .. }) => {
+            if negative {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    error_family,
+                    Some(content),
+                ));
+            }
+            Some(safe_arbitrary(content, error_family)?)
+        }
+        Some(ValueAst::CustomProperty { name, .. }) => {
+            if negative {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    error_family,
+                    Some(name),
+                ));
+            }
+            Some(custom_property_reference(name))
+        }
+        Some(ValueAst::Fraction { .. }) => {
+            return Err(UtilityError::new(UtilityErrorKind::InvalidValue, error_family, None));
+        }
+    };
+    if negative && prelude.is_none() {
+        return Err(UtilityError::new(UtilityErrorKind::UnsupportedNegative, error_family, None));
+    }
+    let stops = "var(--tw-gradient-stops)";
+    Ok(match prelude {
+        Some(prelude) if !prelude.is_empty() => format!("{function}({prelude}, {stops})"),
+        _ => format!("{function}({stops})"),
+    })
+}
+
 fn gradient_stop_position(
     value: ValueAst<'_>,
     family: &str,
@@ -6030,6 +6099,23 @@ mod tests {
     fn resolves_text_wrap_snap_and_column_width_utilities() {
         let registry = UtilityRegistry::new();
         let theme = Theme::default();
+        for (candidate, value) in [
+            ("bg-linear-45", "linear-gradient(45deg, var(--tw-gradient-stops))"),
+            ("-bg-linear-45", "linear-gradient(calc(-1 * 45deg), var(--tw-gradient-stops))"),
+            ("bg-conic-45", "conic-gradient(from 45deg, var(--tw-gradient-stops))"),
+            ("bg-radial", "radial-gradient(var(--tw-gradient-stops))"),
+            (
+                "bg-radial-[circle_at_center]",
+                "radial-gradient(circle at center, var(--tw-gradient-stops))",
+            ),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("gradient image is valid"), &theme, &registry)
+                    .expect("gradient image resolves");
+            assert_eq!(resolved.declarations()[0].property(), "background-image");
+            assert_eq!(resolved.declarations()[0].value(), value);
+        }
+
         for (candidate, property, value) in [
             ("text-wrap", "text-wrap", "wrap"),
             ("text-nowrap", "text-wrap", "nowrap"),

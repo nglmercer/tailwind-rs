@@ -188,7 +188,9 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("shadow-inner", "box-shadow", "inset 0 2px 4px 0 rgb(0 0 0 / 0.05)", 180),
         ("filter-none", "filter", "none", 182),
         ("backdrop-filter-none", "backdrop-filter", "none", 184),
-        ("transform-none", "transform", "none", 190),
+        ("transform-none", "transform", "none", 196),
+        ("transform-flat", "transform-style", "flat", 190),
+        ("transform-3d", "transform-style", "preserve-3d", 190),
         ("perspective-none", "perspective", "none", 191),
         ("perspective-dramatic", "perspective", "100px", 191),
         ("perspective-near", "perspective", "300px", 191),
@@ -291,6 +293,30 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         registry.register(family, UtilityDefinition::filter(kind, true, 183));
     }
 
+    registry.register(
+        "transform",
+        UtilityDefinition::static_declaration("transform", transform_composition(), 190),
+    );
+    for (family, operation, order) in [
+        ("translate", TransformOperation::Translate, 192),
+        ("translate-x", TransformOperation::TranslateX, 192),
+        ("translate-y", TransformOperation::TranslateY, 192),
+        ("translate-z", TransformOperation::TranslateZ, 192),
+        ("rotate", TransformOperation::Rotate, 193),
+        ("rotate-x", TransformOperation::RotateX, 193),
+        ("rotate-y", TransformOperation::RotateY, 193),
+        ("rotate-z", TransformOperation::RotateZ, 193),
+        ("scale", TransformOperation::Scale, 194),
+        ("scale-x", TransformOperation::ScaleX, 194),
+        ("scale-y", TransformOperation::ScaleY, 194),
+        ("scale-z", TransformOperation::ScaleZ, 194),
+        ("skew", TransformOperation::Skew, 195),
+        ("skew-x", TransformOperation::SkewX, 195),
+        ("skew-y", TransformOperation::SkewY, 195),
+    ] {
+        registry.register(family, UtilityDefinition::transform(operation, order));
+    }
+
     for (name, property, namespace, negative, order) in [
         ("aspect", "aspect-ratio", ValueNamespace::Raw, false, 26),
         ("columns", "columns", ValueNamespace::Number, false, 27),
@@ -351,12 +377,6 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("mix-blend", "mix-blend-mode", ValueNamespace::Raw, false, 186),
         ("bg-blend", "background-blend-mode", ValueNamespace::Raw, false, 187),
         ("perspective", "perspective", ValueNamespace::Length, false, 191),
-        ("translate", "translate", ValueNamespace::Spacing, true, 192),
-        ("translate-x", "translate", ValueNamespace::Spacing, true, 192),
-        ("translate-y", "translate", ValueNamespace::Spacing, true, 192),
-        ("rotate", "rotate", ValueNamespace::Raw, true, 193),
-        ("scale", "scale", ValueNamespace::Number, false, 194),
-        ("skew", "skew", ValueNamespace::Raw, false, 195),
         ("delay", "transition-delay", ValueNamespace::Duration, false, 203),
         ("duration", "transition-duration", ValueNamespace::Duration, false, 204),
         ("cursor", "cursor", ValueNamespace::Raw, false, 225),
@@ -1056,6 +1076,79 @@ impl FilterKind {
     }
 }
 
+/// A composable CSS transform operation.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TransformOperation {
+    /// Uniform horizontal and vertical translation.
+    Translate,
+    /// Horizontal translation.
+    TranslateX,
+    /// Vertical translation.
+    TranslateY,
+    /// Z-axis translation.
+    TranslateZ,
+    /// Z-axis rotation.
+    Rotate,
+    /// X-axis rotation.
+    RotateX,
+    /// Y-axis rotation.
+    RotateY,
+    /// Z-axis rotation.
+    RotateZ,
+    /// Uniform horizontal and vertical scaling.
+    Scale,
+    /// Horizontal scaling.
+    ScaleX,
+    /// Vertical scaling.
+    ScaleY,
+    /// Z-axis scaling.
+    ScaleZ,
+    /// Uniform horizontal and vertical skewing.
+    Skew,
+    /// Horizontal skewing.
+    SkewX,
+    /// Vertical skewing.
+    SkewY,
+}
+
+impl TransformOperation {
+    fn variables(self) -> &'static [&'static str] {
+        match self {
+            Self::Translate => &["--tw-translate-x", "--tw-translate-y"],
+            Self::TranslateX => &["--tw-translate-x"],
+            Self::TranslateY => &["--tw-translate-y"],
+            Self::TranslateZ => &["--tw-translate-z"],
+            Self::Rotate | Self::RotateZ => &["--tw-rotate-z"],
+            Self::RotateX => &["--tw-rotate-x"],
+            Self::RotateY => &["--tw-rotate-y"],
+            Self::Scale => &["--tw-scale-x", "--tw-scale-y"],
+            Self::ScaleX => &["--tw-scale-x"],
+            Self::ScaleY => &["--tw-scale-y"],
+            Self::ScaleZ => &["--tw-scale-z"],
+            Self::Skew => &["--tw-skew-x", "--tw-skew-y"],
+            Self::SkewX => &["--tw-skew-x"],
+            Self::SkewY => &["--tw-skew-y"],
+        }
+    }
+
+    fn is_angle(self) -> bool {
+        matches!(
+            self,
+            Self::Rotate
+                | Self::RotateX
+                | Self::RotateY
+                | Self::RotateZ
+                | Self::Skew
+                | Self::SkewX
+                | Self::SkewY
+        )
+    }
+
+    fn is_scale(self) -> bool {
+        matches!(self, Self::Scale | Self::ScaleX | Self::ScaleY | Self::ScaleZ)
+    }
+}
+
 /// A semantic utility definition registered under a family name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UtilityDefinition {
@@ -1091,6 +1184,13 @@ pub enum UtilityDefinition {
     },
     /// A parameterized composable drop-shadow utility.
     DropShadow {
+        /// Stable utility ordering rank.
+        order: u16,
+    },
+    /// A parameterized composable transform operation.
+    Transform {
+        /// Transform operation emitted by the utility.
+        operation: TransformOperation,
         /// Stable utility ordering rank.
         order: u16,
     },
@@ -1243,6 +1343,12 @@ impl UtilityDefinition {
         Self::DropShadow { order }
     }
 
+    /// Creates a composable transform utility.
+    #[must_use]
+    pub const fn transform(operation: TransformOperation, order: u16) -> Self {
+        Self::Transform { operation, order }
+    }
+
     /// Creates a functional one-property utility backed by a value namespace.
     #[must_use]
     pub fn functional(
@@ -1286,6 +1392,11 @@ impl UtilityDefinition {
                 hash_u16(hash, *order)
             }
             Self::DropShadow { order } => hash_u16(hash_tag(hash, 20), *order),
+            Self::Transform { operation, order } => {
+                hash = hash_tag(hash, 21);
+                hash = hash_tag(hash, transform_operation_tag(*operation));
+                hash_u16(hash, *order)
+            }
             Self::Spacing { margin, edge, order } => {
                 hash = hash_tag(hash, 2);
                 hash = hash_bool(hash, *margin);
@@ -1361,6 +1472,7 @@ impl UtilityDefinition {
             | Self::LineClamp { order }
             | Self::Filter { order, .. }
             | Self::DropShadow { order }
+            | Self::Transform { order, .. }
             | Self::Spacing { order, .. }
             | Self::Gap { order, .. }
             | Self::Size { order, .. }
@@ -1415,6 +1527,26 @@ fn spacing_edge_tag(edge: SpacingEdge) -> u8 {
         SpacingEdge::Right => 4,
         SpacingEdge::Bottom => 5,
         SpacingEdge::Left => 6,
+    }
+}
+
+fn transform_operation_tag(operation: TransformOperation) -> u8 {
+    match operation {
+        TransformOperation::Translate => 0,
+        TransformOperation::TranslateX => 1,
+        TransformOperation::TranslateY => 2,
+        TransformOperation::TranslateZ => 3,
+        TransformOperation::Rotate => 4,
+        TransformOperation::RotateX => 5,
+        TransformOperation::RotateY => 6,
+        TransformOperation::RotateZ => 7,
+        TransformOperation::Scale => 8,
+        TransformOperation::ScaleX => 9,
+        TransformOperation::ScaleY => 10,
+        TransformOperation::ScaleZ => 11,
+        TransformOperation::Skew => 12,
+        TransformOperation::SkewX => 13,
+        TransformOperation::SkewY => 14,
     }
 }
 
@@ -1772,6 +1904,36 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 UtilityCategory::Effects,
                 "Emits a composable drop-shadow filter".to_owned(),
             ),
+            UtilityDefinition::Transform { operation, .. } => {
+                let mut properties = operation
+                    .variables()
+                    .iter()
+                    .map(|property| CssProperty::new(*property))
+                    .collect::<Vec<_>>();
+                properties.push(CssProperty::new("transform"));
+                (
+                    ValueSchema::new(
+                        if operation.is_scale() {
+                            ValueNamespace::Number
+                        } else if operation.is_angle() {
+                            ValueNamespace::Raw
+                        } else {
+                            ValueNamespace::Spacing
+                        },
+                        true,
+                        ArbitraryPolicy::Allowed,
+                    ),
+                    if operation.is_scale() {
+                        NegativePolicy::Unsupported
+                    } else {
+                        NegativePolicy::Allowed
+                    },
+                    ArbitraryPolicy::Allowed,
+                    properties,
+                    UtilityCategory::TransformsTransitions,
+                    "Emits a composable transform operation".to_owned(),
+                )
+            }
             UtilityDefinition::Spacing { margin, edge, .. } => (
                 ValueSchema::new(ValueNamespace::Spacing, true, ArbitraryPolicy::Allowed),
                 NegativePolicy::Allowed,
@@ -2472,6 +2634,37 @@ pub fn resolve(
                 })
                 .collect::<Result<Vec<_>, _>>()?
         }
+        UtilityDefinition::Transform { operation, .. } => {
+            ensure_no_modifier(utility.modifier(), family)?;
+            if utility.is_negative() && operation.is_scale() {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
+            let value = required_value(utility.value(), family)?;
+            let value = transform_operation_value(*operation, value, theme, family)?;
+            let value = if utility.is_negative() { negate(value) } else { value };
+            resolved_value = Some(if operation.is_scale() {
+                ResolvedValue::Number(value.clone())
+            } else {
+                ResolvedValue::RawCss(value.clone())
+            });
+            let mut declarations = operation
+                .variables()
+                .iter()
+                .map(|property| {
+                    CssDeclaration::new(*property, value.clone()).with_important(important)
+                })
+                .collect::<Vec<_>>();
+            declarations.push(declaration_with_dependencies(
+                "transform",
+                transform_composition(),
+                important,
+            ));
+            declarations
+        }
         UtilityDefinition::Spacing { margin, edge, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             let value = required_value(utility.value(), family)?;
@@ -3006,6 +3199,109 @@ pub fn resolve(
     })
 }
 
+fn transform_composition() -> &'static str {
+    "translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1))"
+}
+
+fn transform_operation_value(
+    operation: TransformOperation,
+    value: ValueAst<'_>,
+    theme: &Theme,
+    family: &str,
+) -> Result<String, UtilityError> {
+    if operation.is_angle() {
+        transform_angle_value(value, family)
+    } else if operation.is_scale() {
+        transform_scale_value(value, family)
+    } else {
+        if operation == TransformOperation::TranslateZ && matches!(value, ValueAst::Fraction { .. })
+        {
+            return Err(UtilityError::new(
+                UtilityErrorKind::InvalidValue,
+                family,
+                value_text(value),
+            ));
+        }
+        let resolved = spacing_value(value, theme, family)?;
+        if operation == TransformOperation::TranslateZ && resolved.trim_end().ends_with('%') {
+            return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(&resolved)));
+        }
+        Ok(resolved)
+    }
+}
+
+fn value_text(value: ValueAst<'_>) -> Option<&str> {
+    match value {
+        ValueAst::Named(value) => Some(value),
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            Some(content)
+        }
+        ValueAst::Fraction { numerator, .. } => Some(numerator),
+    }
+}
+
+fn transform_angle_value(value: ValueAst<'_>, family: &str) -> Result<String, UtilityError> {
+    match value {
+        ValueAst::Named(key) => {
+            let numeric =
+                key.parse::<f64>().ok().filter(|value| value.is_finite()).ok_or_else(|| {
+                    UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(key))
+                })?;
+            Ok(format!("{}deg", css_number(numeric)))
+        }
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            let value = safe_arbitrary(content, family)?;
+            if valid_angle_value(&value) {
+                Ok(value)
+            } else {
+                Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content)))
+            }
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
+        }
+    }
+}
+
+fn transform_scale_value(value: ValueAst<'_>, family: &str) -> Result<String, UtilityError> {
+    let invalid =
+        |content: &str| UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content));
+    match value {
+        ValueAst::Named(key) => {
+            let numeric = key
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| invalid(key))?;
+            Ok(css_number(numeric / 100.0))
+        }
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            let value = safe_arbitrary(content, family)?;
+            if is_css_function_value(&value) {
+                return Ok(value);
+            }
+            let numeric = value
+                .strip_suffix('%')
+                .unwrap_or(&value)
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| invalid(content))?;
+            let factor = if value.ends_with('%') { numeric / 100.0 } else { numeric };
+            Ok(css_number(factor))
+        }
+        ValueAst::Fraction { numerator, denominator } => {
+            let percentage = fraction_percentage(numerator, denominator, family)?;
+            let numeric = percentage
+                .strip_suffix('%')
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| invalid(numerator))?;
+            Ok(css_number(numeric / 100.0))
+        }
+    }
+}
+
 fn filter_composition(backdrop: bool) -> &'static str {
     if backdrop {
         "var(--tw-backdrop-blur,) var(--tw-backdrop-brightness,) var(--tw-backdrop-contrast,) var(--tw-backdrop-grayscale,) var(--tw-backdrop-hue-rotate,) var(--tw-backdrop-invert,) var(--tw-backdrop-opacity,) var(--tw-backdrop-saturate,) var(--tw-backdrop-sepia,)"
@@ -3190,6 +3486,15 @@ fn validate_typed_value(
             _ => matches!(hint, "number" | "percentage"),
         },
         UtilityDefinition::DropShadow { .. } => true,
+        UtilityDefinition::Transform { operation, .. } => {
+            if operation.is_angle() {
+                hint == "angle"
+            } else if operation.is_scale() {
+                matches!(hint, "number" | "percentage")
+            } else {
+                matches!(hint, "length" | "percentage")
+            }
+        }
         UtilityDefinition::Functional { namespace, .. } => typed_namespace_accepts(namespace, hint),
         UtilityDefinition::Static { .. }
         | UtilityDefinition::Composite { .. }
@@ -4471,6 +4776,90 @@ mod tests {
         assert!(
             registry.descriptor("optionalraw").expect("descriptor exists").value_schema.required
         );
+    }
+
+    #[test]
+    fn resolves_composable_transform_operations() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, property, expected) in [
+            ("translate-x-4", "--tw-translate-x", "1rem"),
+            ("-translate-y-1/2", "--tw-translate-y", "-50%"),
+            ("translate-z-8", "--tw-translate-z", "2rem"),
+            ("rotate-x-45", "--tw-rotate-x", "45deg"),
+            ("rotate-z-[0.25turn]", "--tw-rotate-z", "0.25turn"),
+            ("scale-50", "--tw-scale-x", "0.5"),
+            ("scale-x-[150%]", "--tw-scale-x", "1.5"),
+            ("scale-z-110", "--tw-scale-z", "1.1"),
+            ("-skew-y-6", "--tw-skew-y", "-6deg"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("transform utility is registered");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == "transform"
+                    && declaration.value().contains("translate3d(")
+                    && declaration.value().contains("scale3d(")));
+        }
+
+        for (candidate, property, expected) in [
+            ("translate-x-[length:2rem]", "--tw-translate-x", "2rem"),
+            ("rotate-x-[angle:0.5turn]", "--tw-rotate-x", "0.5turn"),
+            ("scale-x-[number:1.5]", "--tw-scale-x", "1.5"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("typed transform value resolves");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+        }
+
+        assert_eq!(
+            resolve(&parse("transform-3d").expect("candidate is valid"), &theme, &registry)
+                .expect("transform style resolves")
+                .declarations()[0]
+                .value(),
+            "preserve-3d"
+        );
+        assert_eq!(
+            resolve(&parse("transform-flat").expect("candidate is valid"), &theme, &registry)
+                .expect("transform style resolves")
+                .declarations()[0]
+                .value(),
+            "flat"
+        );
+
+        let uniform = resolve(&parse("scale-50").expect("candidate is valid"), &theme, &registry)
+            .expect("scale resolves");
+        assert!(uniform
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-scale-y"
+                && declaration.value() == "0.5"));
+    }
+
+    #[test]
+    fn rejects_invalid_transform_values() {
+        for candidate in
+            ["rotate-[10px]", "skew-x-1/2", "-scale-50", "translate-z-1/2", "translate-z-[50%]"]
+        {
+            assert!(resolve(
+                &parse(candidate).expect("candidate is valid"),
+                &Theme::default(),
+                &UtilityRegistry::default(),
+            )
+            .is_err());
+        }
     }
 
     #[test]

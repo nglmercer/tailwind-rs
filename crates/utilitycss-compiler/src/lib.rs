@@ -825,6 +825,7 @@ impl Compiler {
         stats.unique_candidates = self.candidate_sources.len();
         let mut document = CssDocument::new();
         let mut uses_filter_custom_properties = false;
+        let mut uses_transform_custom_properties = false;
         let mut diagnostics = DiagnosticBag::new();
         for (raw, source_ids) in &self.candidate_sources {
             if source_ids.is_empty() {
@@ -846,6 +847,8 @@ impl Compiler {
                 stats.rules_generated += 1;
                 uses_filter_custom_properties =
                     uses_filter_custom_properties || rule_uses_filter_custom_properties(&rule);
+                uses_transform_custom_properties = uses_transform_custom_properties
+                    || rule_uses_transform_custom_properties(&rule);
                 document.push(rule);
             }
             for diagnostic in entry.diagnostics {
@@ -865,8 +868,11 @@ impl Compiler {
             }
         }
 
-        if uses_filter_custom_properties {
-            let reset = filter_custom_property_reset_rule();
+        if uses_filter_custom_properties || uses_transform_custom_properties {
+            let reset = composable_custom_property_reset_rule(
+                uses_filter_custom_properties,
+                uses_transform_custom_properties,
+            );
             for diagnostic in
                 browser_diagnostics(&reset.browser_support(self.config.browser_target()))
             {
@@ -1624,6 +1630,36 @@ fn rule_uses_filter_custom_properties(rule: &CssRule) -> bool {
         .is_some_and(|children| children.iter().any(rule_uses_filter_custom_properties))
 }
 
+fn rule_uses_transform_custom_properties(rule: &CssRule) -> bool {
+    rule.declarations().is_some_and(|declarations| {
+        declarations.iter().any(|declaration| {
+            declaration
+                .dependencies()
+                .iter()
+                .any(|dependency| is_transform_custom_property(&dependency.name))
+        })
+    }) || rule
+        .children()
+        .is_some_and(|children| children.iter().any(rule_uses_transform_custom_properties))
+}
+
+fn is_transform_custom_property(name: &str) -> bool {
+    matches!(
+        name,
+        "--tw-translate-x"
+            | "--tw-translate-y"
+            | "--tw-translate-z"
+            | "--tw-rotate-x"
+            | "--tw-rotate-y"
+            | "--tw-rotate-z"
+            | "--tw-skew-x"
+            | "--tw-skew-y"
+            | "--tw-scale-x"
+            | "--tw-scale-y"
+            | "--tw-scale-z"
+    )
+}
+
 fn is_filter_custom_property(name: &str) -> bool {
     let name = name.strip_prefix("--tw-").unwrap_or(name);
     let name = name.strip_prefix("backdrop-").unwrap_or(name);
@@ -1642,30 +1678,53 @@ fn is_filter_custom_property(name: &str) -> bool {
     )
 }
 
-fn filter_custom_property_reset_rule() -> CssRule {
-    let declarations = [
-        "--tw-blur",
-        "--tw-brightness",
-        "--tw-contrast",
-        "--tw-drop-shadow",
-        "--tw-grayscale",
-        "--tw-hue-rotate",
-        "--tw-invert",
-        "--tw-saturate",
-        "--tw-sepia",
-        "--tw-backdrop-blur",
-        "--tw-backdrop-brightness",
-        "--tw-backdrop-contrast",
-        "--tw-backdrop-grayscale",
-        "--tw-backdrop-hue-rotate",
-        "--tw-backdrop-invert",
-        "--tw-backdrop-opacity",
-        "--tw-backdrop-saturate",
-        "--tw-backdrop-sepia",
-    ]
-    .into_iter()
-    .map(|property| CssDeclaration::new(property, " "))
-    .collect();
+fn composable_custom_property_reset_rule(filters: bool, transforms: bool) -> CssRule {
+    let mut declarations = Vec::new();
+    if filters {
+        declarations.extend(
+            [
+                "--tw-blur",
+                "--tw-brightness",
+                "--tw-contrast",
+                "--tw-drop-shadow",
+                "--tw-grayscale",
+                "--tw-hue-rotate",
+                "--tw-invert",
+                "--tw-saturate",
+                "--tw-sepia",
+                "--tw-backdrop-blur",
+                "--tw-backdrop-brightness",
+                "--tw-backdrop-contrast",
+                "--tw-backdrop-grayscale",
+                "--tw-backdrop-hue-rotate",
+                "--tw-backdrop-invert",
+                "--tw-backdrop-opacity",
+                "--tw-backdrop-saturate",
+                "--tw-backdrop-sepia",
+            ]
+            .into_iter()
+            .map(|property| CssDeclaration::new(property, " ")),
+        );
+    }
+    if transforms {
+        declarations.extend(
+            [
+                ("--tw-translate-x", "0"),
+                ("--tw-translate-y", "0"),
+                ("--tw-translate-z", "0"),
+                ("--tw-rotate-x", "0deg"),
+                ("--tw-rotate-y", "0deg"),
+                ("--tw-rotate-z", "0deg"),
+                ("--tw-skew-x", "0deg"),
+                ("--tw-skew-y", "0deg"),
+                ("--tw-scale-x", "1"),
+                ("--tw-scale-y", "1"),
+                ("--tw-scale-z", "1"),
+            ]
+            .into_iter()
+            .map(|(property, value)| CssDeclaration::new(property, value)),
+        );
+    }
     let reset = CssRule::style(OrderKey::new(0, 0, 0, 0), "*, ::before, ::after", declarations);
     CssRule::at_rule(OrderKey::new(0, 0, 0, 0), "layer", "utilitycss-reset", vec![reset])
 }
@@ -2162,6 +2221,47 @@ mod tests {
         assert!(
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".blur-md{").expect("filter rule is emitted")
+        );
+    }
+
+    #[test]
+    fn transform_custom_properties_reset_to_neutral_values() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="translate-x-4 rotate-45 scale-105"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("--tw-translate-x:0;"));
+        assert!(css.contains("--tw-rotate-z:0deg;"));
+        assert!(css.contains("--tw-scale-z:1;"));
+        assert!(
+            css.find("@layer utilitycss-reset{").expect("reset is emitted")
+                < css.find(".translate-x-4{").expect("transform rule is emitted")
+        );
+    }
+
+    #[test]
+    fn transform_none_is_ordered_after_composable_transforms() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="transform-none translate-x-4"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(".translate-x-4{").expect("translate is emitted")
+                < css.find(".transform-none{").expect("transform-none is emitted")
         );
     }
 

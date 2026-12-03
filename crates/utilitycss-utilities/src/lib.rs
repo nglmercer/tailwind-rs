@@ -5126,9 +5126,11 @@ fn inset_shadow_layers(shadow: &str) -> String {
         .iter()
         .map(|layer| {
             let layer = layer.trim();
+            let lower = layer.to_ascii_lowercase();
             if layer.is_empty()
-                || layer.to_ascii_lowercase().starts_with("inset ")
-                || layer.eq_ignore_ascii_case("inset")
+                || lower.starts_with("inset ")
+                || lower == "inset"
+                || lower.starts_with("var(")
             {
                 layer.to_owned()
             } else {
@@ -7485,6 +7487,14 @@ mod tests {
         )
         .expect("arbitrary inset shadow resolves");
         assert!(arbitrary.declarations()[0].value().starts_with("inset 0 2px 4px"));
+
+        let custom = resolve(
+            &parse("inset-shadow-(--depth)").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("custom-property inset shadow resolves");
+        assert_eq!(custom.declarations()[0].value(), "var(--depth)");
     }
 
     #[test]

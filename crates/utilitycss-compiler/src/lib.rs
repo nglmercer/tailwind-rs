@@ -12,7 +12,7 @@ use std::{
 };
 
 use serde::Serialize;
-use utilitycss_css_ir::{CssDocument, CssSerializationMode, OrderKey};
+use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode, OrderKey};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticBag, DiagnosticCode, Severity};
 use utilitycss_scanner::{scan_checked, ExtractionMode};
 use utilitycss_span::{validate_source_len, SourceSizeError};
@@ -824,6 +824,7 @@ impl Compiler {
         let mut stats = std::mem::take(&mut self.pending_stats);
         stats.unique_candidates = self.candidate_sources.len();
         let mut document = CssDocument::new();
+        let mut uses_filter_custom_properties = false;
         let mut diagnostics = DiagnosticBag::new();
         for (raw, source_ids) in &self.candidate_sources {
             if source_ids.is_empty() {
@@ -843,6 +844,8 @@ impl Compiler {
             }
             if let Some(rule) = entry.rule {
                 stats.rules_generated += 1;
+                uses_filter_custom_properties =
+                    uses_filter_custom_properties || rule_uses_filter_custom_properties(&rule);
                 document.push(rule);
             }
             for diagnostic in entry.diagnostics {
@@ -860,6 +863,16 @@ impl Compiler {
                     }
                 }
             }
+        }
+
+        if uses_filter_custom_properties {
+            let reset = filter_custom_property_reset_rule();
+            for diagnostic in
+                browser_diagnostics(&reset.browser_support(self.config.browser_target()))
+            {
+                diagnostics.push(diagnostic);
+            }
+            document.push(reset);
         }
 
         CompileOutput { css: document.to_css(self.config.serialization_mode()), diagnostics, stats }
@@ -1598,6 +1611,65 @@ impl Compiler {
     }
 }
 
+fn rule_uses_filter_custom_properties(rule: &CssRule) -> bool {
+    rule.declarations().is_some_and(|declarations| {
+        declarations.iter().any(|declaration| {
+            declaration
+                .dependencies()
+                .iter()
+                .any(|dependency| is_filter_custom_property(&dependency.name))
+        })
+    }) || rule
+        .children()
+        .is_some_and(|children| children.iter().any(rule_uses_filter_custom_properties))
+}
+
+fn is_filter_custom_property(name: &str) -> bool {
+    let name = name.strip_prefix("--tw-").unwrap_or(name);
+    let name = name.strip_prefix("backdrop-").unwrap_or(name);
+    matches!(
+        name,
+        "blur"
+            | "brightness"
+            | "contrast"
+            | "drop-shadow"
+            | "grayscale"
+            | "hue-rotate"
+            | "invert"
+            | "opacity"
+            | "saturate"
+            | "sepia"
+    )
+}
+
+fn filter_custom_property_reset_rule() -> CssRule {
+    let declarations = [
+        "--tw-blur",
+        "--tw-brightness",
+        "--tw-contrast",
+        "--tw-drop-shadow",
+        "--tw-grayscale",
+        "--tw-hue-rotate",
+        "--tw-invert",
+        "--tw-saturate",
+        "--tw-sepia",
+        "--tw-backdrop-blur",
+        "--tw-backdrop-brightness",
+        "--tw-backdrop-contrast",
+        "--tw-backdrop-grayscale",
+        "--tw-backdrop-hue-rotate",
+        "--tw-backdrop-invert",
+        "--tw-backdrop-opacity",
+        "--tw-backdrop-saturate",
+        "--tw-backdrop-sepia",
+    ]
+    .into_iter()
+    .map(|property| CssDeclaration::new(property, " "))
+    .collect();
+    let reset = CssRule::style(OrderKey::new(0, 0, 0, 0), "*, ::before, ::after", declarations);
+    CssRule::at_rule(OrderKey::new(0, 0, 0, 0), "layer", "utilitycss-reset", vec![reset])
+}
+
 fn source_size_error(error: SourceSizeError) -> CompilerError {
     CompilerError::SourceTooLarge { length: error.length() }
 }
@@ -2070,6 +2142,71 @@ mod tests {
             css.find(".motion-reduce\\:transition-all").unwrap()
                 < css.find(".motion-reduce\\:min-md\\:transition-none").unwrap()
         );
+    }
+
+    #[test]
+    fn filter_custom_properties_are_reset_before_filter_rules() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="blur-md brightness-50"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("*, ::before, ::after{--tw-blur: ;"));
+        assert_eq!(css.matches("--tw-brightness: ;").count(), 1);
+        assert!(
+            css.find("@layer utilitycss-reset{").expect("reset is emitted")
+                < css.find(".blur-md{").expect("filter rule is emitted")
+        );
+    }
+
+    #[test]
+    fn safari_target_warns_for_layered_filter_resets() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_browser_target(BrowserTarget::Safari15)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="blur-md"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        assert!(compiler
+            .build()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "browser.unsupported-feature"
+                && diagnostic.message().contains("cascade-layers")));
+    }
+
+    #[test]
+    fn safari_target_warns_for_container_units_in_filters() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_browser_target(BrowserTarget::Safari15)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="blur-[2cqw]"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        assert!(compiler
+            .build()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "browser.unsupported-feature"
+                && diagnostic.message().contains("container-units")));
     }
 
     #[test]

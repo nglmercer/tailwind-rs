@@ -76,6 +76,8 @@ impl BrowserTarget {
                     | CssFeature::FieldSizing
                     | CssFeature::BackdropFilter
                     | CssFeature::Masking
+                    | CssFeature::ContainerUnits
+                    | CssFeature::CascadeLayers
             ),
             Self::Legacy => false,
         }
@@ -99,6 +101,10 @@ pub enum CssFeature {
     BackdropFilter,
     /// The CSS masking property family.
     Masking,
+    /// CSS container query length units such as `cqw` and `cqmin`.
+    ContainerUnits,
+    /// CSS cascade layers.
+    CascadeLayers,
 }
 
 impl CssFeature {
@@ -113,6 +119,8 @@ impl CssFeature {
             Self::FieldSizing => "field-sizing",
             Self::BackdropFilter => "backdrop-filter",
             Self::Masking => "masking",
+            Self::ContainerUnits => "container-units",
+            Self::CascadeLayers => "cascade-layers",
         }
     }
 }
@@ -441,7 +449,10 @@ impl CssRule {
                     features.extend(declaration.required_features());
                 }
             }
-            RuleKind::AtRule { children, .. } => {
+            RuleKind::AtRule { name, children, .. } => {
+                if name.eq_ignore_ascii_case("layer") {
+                    features.push(CssFeature::CascadeLayers);
+                }
                 for child in children {
                     features.extend(child.required_features());
                 }
@@ -575,7 +586,39 @@ fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
     if lower_property.starts_with("mask-") || lower_property == "mask" {
         features.push(CssFeature::Masking);
     }
+    if contains_container_unit(&lower_value) {
+        features.push(CssFeature::ContainerUnits);
+    }
     features
+}
+
+fn contains_container_unit(value: &str) -> bool {
+    let mut input = cssparser::ParserInput::new(value);
+    let mut parser = cssparser::Parser::new(&mut input);
+    parser_contains_container_unit(&mut parser)
+}
+
+fn parser_contains_container_unit(parser: &mut cssparser::Parser<'_, '_>) -> bool {
+    let mut found = false;
+    while let Ok(token) = parser.next() {
+        let token = token.clone();
+        if let cssparser::Token::Dimension { ref unit, .. } = token {
+            found |= matches!(unit.as_ref(), "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax");
+        }
+        if matches!(
+            token,
+            cssparser::Token::Function(_)
+                | cssparser::Token::ParenthesisBlock
+                | cssparser::Token::SquareBracketBlock
+                | cssparser::Token::CurlyBracketBlock
+        ) {
+            let nested = parser.parse_nested_block(|nested| {
+                Ok::<bool, cssparser::ParseError<'_, ()>>(parser_contains_container_unit(nested))
+            });
+            found |= nested.unwrap_or(false);
+        }
+    }
+    found
 }
 
 fn map_rule_kind<F>(kind: &RuleKind, mapper: &mut F) -> RuleKind
@@ -796,6 +839,36 @@ mod tests {
         assert_eq!(report.unsupported, report.required);
         assert!(!report.is_supported());
         assert_eq!(BrowserTarget::parse("safari-15"), Some(BrowserTarget::Safari15));
+    }
+
+    #[test]
+    fn container_unit_detection_ignores_url_contents() {
+        let compatible_url = CssRule::style(
+            OrderKey::default(),
+            ".icon",
+            vec![CssDeclaration::new("background-image", "url(/icons/2cqw.svg)")],
+        );
+        assert!(compatible_url.browser_support(BrowserTarget::Safari15).unsupported.is_empty());
+
+        let container_length = CssRule::style(
+            OrderKey::default(),
+            ".box",
+            vec![CssDeclaration::new("width", "calc(2cqw + 1px)")],
+        );
+        assert_eq!(
+            container_length.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ContainerUnits]
+        );
+
+        let parenthesized_url = CssRule::style(
+            OrderKey::default(),
+            ".icon",
+            vec![CssDeclaration::new("background-image", "url(\"icons/(x.svg\") 2cqw")],
+        );
+        assert_eq!(
+            parenthesized_url.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ContainerUnits]
+        );
     }
 
     #[test]

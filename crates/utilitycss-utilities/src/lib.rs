@@ -186,9 +186,8 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("shadow-xl", "box-shadow", "0 20px 25px -5px rgb(0 0 0 / 0.1)", 180),
         ("shadow-2xl", "box-shadow", "0 25px 50px -12px rgb(0 0 0 / 0.25)", 180),
         ("shadow-inner", "box-shadow", "inset 0 2px 4px 0 rgb(0 0 0 / 0.05)", 180),
-        ("blur-none", "filter", "blur(0)", 181),
-        ("filter-none", "filter", "none", 181),
-        ("backdrop-filter-none", "backdrop-filter", "none", 182),
+        ("filter-none", "filter", "none", 182),
+        ("backdrop-filter-none", "backdrop-filter", "none", 184),
         ("transform-none", "transform", "none", 190),
         ("transform-flat", "transform-style", "flat", 191),
         ("transform-3d", "transform-style", "preserve-3d", 191),
@@ -259,6 +258,32 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         registry.register(name, UtilityDefinition::static_declaration(property, value, order));
     }
 
+    for (family, kind) in [
+        ("blur", FilterKind::Blur),
+        ("brightness", FilterKind::Brightness),
+        ("contrast", FilterKind::Contrast),
+        ("grayscale", FilterKind::Grayscale),
+        ("hue-rotate", FilterKind::HueRotate),
+        ("invert", FilterKind::Invert),
+        ("saturate", FilterKind::Saturate),
+        ("sepia", FilterKind::Sepia),
+    ] {
+        registry.register(family, UtilityDefinition::filter(kind, false, 181));
+    }
+    for (family, kind) in [
+        ("backdrop-blur", FilterKind::Blur),
+        ("backdrop-brightness", FilterKind::Brightness),
+        ("backdrop-contrast", FilterKind::Contrast),
+        ("backdrop-grayscale", FilterKind::Grayscale),
+        ("backdrop-hue-rotate", FilterKind::HueRotate),
+        ("backdrop-invert", FilterKind::Invert),
+        ("backdrop-opacity", FilterKind::Opacity),
+        ("backdrop-saturate", FilterKind::Saturate),
+        ("backdrop-sepia", FilterKind::Sepia),
+    ] {
+        registry.register(family, UtilityDefinition::filter(kind, true, 183));
+    }
+
     for (name, property, namespace, negative, order) in [
         ("aspect", "aspect-ratio", ValueNamespace::Raw, false, 26),
         ("columns", "columns", ValueNamespace::Number, false, 27),
@@ -315,9 +340,9 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("outline-width", "outline-width", ValueNamespace::PixelLength, false, 170),
         ("outline-offset", "outline-offset", ValueNamespace::PixelLength, true, 171),
         ("stroke-width", "stroke-width", ValueNamespace::PixelLength, false, 229),
-        ("opacity", "opacity", ValueNamespace::Percentage, false, 183),
-        ("mix-blend", "mix-blend-mode", ValueNamespace::Raw, false, 184),
-        ("bg-blend", "background-blend-mode", ValueNamespace::Raw, false, 185),
+        ("opacity", "opacity", ValueNamespace::Percentage, false, 185),
+        ("mix-blend", "mix-blend-mode", ValueNamespace::Raw, false, 186),
+        ("bg-blend", "background-blend-mode", ValueNamespace::Raw, false, 187),
         ("translate", "translate", ValueNamespace::Spacing, true, 192),
         ("translate-x", "translate", ValueNamespace::Spacing, true, 192),
         ("translate-y", "translate", ValueNamespace::Spacing, true, 192),
@@ -967,6 +992,54 @@ impl ColorKind {
     }
 }
 
+/// A composable CSS filter function.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum FilterKind {
+    /// The `blur()` filter function.
+    Blur,
+    /// The `brightness()` filter function.
+    Brightness,
+    /// The `contrast()` filter function.
+    Contrast,
+    /// The `grayscale()` filter function.
+    Grayscale,
+    /// The `hue-rotate()` filter function.
+    HueRotate,
+    /// The `invert()` filter function.
+    Invert,
+    /// The `opacity()` filter function.
+    Opacity,
+    /// The `saturate()` filter function.
+    Saturate,
+    /// The `sepia()` filter function.
+    Sepia,
+}
+
+impl FilterKind {
+    fn function_name(self) -> &'static str {
+        match self {
+            Self::Blur => "blur",
+            Self::Brightness => "brightness",
+            Self::Contrast => "contrast",
+            Self::Grayscale => "grayscale",
+            Self::HueRotate => "hue-rotate",
+            Self::Invert => "invert",
+            Self::Opacity => "opacity",
+            Self::Saturate => "saturate",
+            Self::Sepia => "sepia",
+        }
+    }
+
+    fn variable_name(self, backdrop: bool) -> String {
+        let prefix = if backdrop { "--tw-backdrop-" } else { "--tw-" };
+        format!("{prefix}{}", self.function_name())
+    }
+
+    fn value_is_optional(self) -> bool {
+        matches!(self, Self::Blur | Self::Grayscale | Self::Invert | Self::Sepia)
+    }
+}
+
 /// A semantic utility definition registered under a family name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UtilityDefinition {
@@ -988,6 +1061,15 @@ pub enum UtilityDefinition {
     },
     /// A parameterized line-clamping utility.
     LineClamp {
+        /// Stable utility ordering rank.
+        order: u16,
+    },
+    /// A parameterized composable filter function.
+    Filter {
+        /// Filter function emitted by the utility.
+        kind: FilterKind,
+        /// Whether this utility writes `backdrop-filter` instead of `filter`.
+        backdrop: bool,
         /// Stable utility ordering rank.
         order: u16,
     },
@@ -1128,6 +1210,12 @@ impl UtilityDefinition {
         Self::LineClamp { order }
     }
 
+    /// Creates a composable filter utility.
+    #[must_use]
+    pub const fn filter(kind: FilterKind, backdrop: bool, order: u16) -> Self {
+        Self::Filter { kind, backdrop, order }
+    }
+
     /// Creates a functional one-property utility backed by a value namespace.
     #[must_use]
     pub fn functional(
@@ -1164,6 +1252,12 @@ impl UtilityDefinition {
                 hash_u16(hash, *order)
             }
             Self::LineClamp { order } => hash_u16(hash_tag(hash, 18), *order),
+            Self::Filter { kind, backdrop, order } => {
+                hash = hash_tag(hash, 19);
+                hash = hash_tag(hash, filter_kind_tag(*kind));
+                hash = hash_bool(hash, *backdrop);
+                hash_u16(hash, *order)
+            }
             Self::Spacing { margin, edge, order } => {
                 hash = hash_tag(hash, 2);
                 hash = hash_bool(hash, *margin);
@@ -1237,6 +1331,7 @@ impl UtilityDefinition {
             Self::Static { order, .. }
             | Self::Composite { order, .. }
             | Self::LineClamp { order }
+            | Self::Filter { order, .. }
             | Self::Spacing { order, .. }
             | Self::Gap { order, .. }
             | Self::Size { order, .. }
@@ -1291,6 +1386,20 @@ fn spacing_edge_tag(edge: SpacingEdge) -> u8 {
         SpacingEdge::Right => 4,
         SpacingEdge::Bottom => 5,
         SpacingEdge::Left => 6,
+    }
+}
+
+fn filter_kind_tag(kind: FilterKind) -> u8 {
+    match kind {
+        FilterKind::Blur => 0,
+        FilterKind::Brightness => 1,
+        FilterKind::Contrast => 2,
+        FilterKind::Grayscale => 3,
+        FilterKind::HueRotate => 4,
+        FilterKind::Invert => 5,
+        FilterKind::Opacity => 6,
+        FilterKind::Saturate => 7,
+        FilterKind::Sepia => 8,
     }
 }
 
@@ -1606,6 +1715,25 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                     .collect(),
                 UtilityCategory::Typography,
                 "Clamps text to a number of lines".to_owned(),
+            ),
+            UtilityDefinition::Filter { kind, backdrop, .. } => (
+                ValueSchema::new(
+                    ValueNamespace::Raw,
+                    !kind.value_is_optional(),
+                    ArbitraryPolicy::Allowed,
+                ),
+                if matches!(kind, FilterKind::HueRotate) {
+                    NegativePolicy::Allowed
+                } else {
+                    NegativePolicy::Unsupported
+                },
+                ArbitraryPolicy::Allowed,
+                vec![
+                    CssProperty::new(kind.variable_name(*backdrop)),
+                    CssProperty::new(if *backdrop { "backdrop-filter" } else { "filter" }),
+                ],
+                UtilityCategory::Effects,
+                format!("Emits a composable {}() filter", kind.function_name()),
             ),
             UtilityDefinition::Spacing { margin, edge, .. } => (
                 ValueSchema::new(ValueNamespace::Spacing, true, ArbitraryPolicy::Allowed),
@@ -2686,6 +2814,26 @@ pub fn resolve(
                 })
                 .collect()
         }
+        UtilityDefinition::Filter { kind, backdrop, .. } => {
+            ensure_no_modifier(utility.modifier(), family)?;
+            if utility.is_negative() && !matches!(kind, FilterKind::HueRotate) {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
+            let value = filter_function_value(utility.value(), *kind, family)?;
+            let value = if utility.is_negative() { negate(value) } else { value };
+            let function = format!("{}({value})", kind.function_name());
+            let property = if *backdrop { "backdrop-filter" } else { "filter" };
+            resolved_value = Some(ResolvedValue::RawCss(function.clone()));
+            vec![
+                CssDeclaration::new(kind.variable_name(*backdrop), function)
+                    .with_important(important),
+                declaration_with_dependencies(property, filter_composition(*backdrop), important),
+            ]
+        }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             if utility.is_negative() && !negative {
@@ -2730,6 +2878,144 @@ pub fn resolve(
     })
 }
 
+fn filter_composition(backdrop: bool) -> &'static str {
+    if backdrop {
+        "var(--tw-backdrop-blur,) var(--tw-backdrop-brightness,) var(--tw-backdrop-contrast,) var(--tw-backdrop-grayscale,) var(--tw-backdrop-hue-rotate,) var(--tw-backdrop-invert,) var(--tw-backdrop-opacity,) var(--tw-backdrop-saturate,) var(--tw-backdrop-sepia,)"
+    } else {
+        "var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-drop-shadow,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,)"
+    }
+}
+
+fn filter_function_value(
+    value: Option<ValueAst<'_>>,
+    kind: FilterKind,
+    family: &str,
+) -> Result<String, UtilityError> {
+    let Some(value) = value else {
+        return match kind {
+            FilterKind::Blur => Ok("8px".to_owned()),
+            FilterKind::Grayscale | FilterKind::Invert | FilterKind::Sepia => Ok("100%".to_owned()),
+            _ => Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None)),
+        };
+    };
+    match value {
+        ValueAst::Named(key) => filter_named_value(kind, key, family),
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            let value = safe_arbitrary(content, family)?;
+            if valid_filter_arbitrary_value(kind, &value) {
+                Ok(value)
+            } else {
+                Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content)))
+            }
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
+        }
+    }
+}
+
+fn valid_filter_arbitrary_value(kind: FilterKind, value: &str) -> bool {
+    match kind {
+        FilterKind::Blur => valid_length_value(value, true),
+        FilterKind::HueRotate => valid_angle_value(value),
+        _ => valid_number_or_percentage_value(value),
+    }
+}
+
+fn valid_length_value(value: &str, non_negative: bool) -> bool {
+    const UNITS: &[&str] = &[
+        "cap", "ch", "em", "ex", "ic", "lh", "rem", "rlh", "vb", "vi", "vh", "vw", "vmin", "vmax",
+        "svb", "svi", "svh", "svw", "lvb", "lvi", "lvh", "lvw", "dvb", "dvi", "dvh", "dvw", "px",
+        "cm", "mm", "q", "in", "pc", "pt", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+    ];
+    if value == "0" {
+        return true;
+    }
+    numeric_with_unit(&value.to_ascii_lowercase(), UNITS)
+        .is_some_and(|numeric| !non_negative || numeric >= 0.0)
+        || is_css_function_value(value)
+}
+
+fn valid_angle_value(value: &str) -> bool {
+    numeric_with_unit(&value.to_ascii_lowercase(), &["deg", "grad", "rad", "turn"]).is_some()
+        || is_css_function_value(value)
+}
+
+fn valid_number_or_percentage_value(value: &str) -> bool {
+    let numeric = value
+        .strip_suffix('%')
+        .unwrap_or(value)
+        .parse::<f64>()
+        .ok()
+        .filter(|numeric| numeric.is_finite() && *numeric >= 0.0);
+    numeric.is_some() || is_css_function_value(value)
+}
+
+fn numeric_with_unit(value: &str, units: &[&str]) -> Option<f64> {
+    units.iter().find_map(|unit| {
+        value.strip_suffix(unit).and_then(|numeric| {
+            if numeric.is_empty() {
+                None
+            } else {
+                numeric.parse::<f64>().ok().filter(|numeric| numeric.is_finite())
+            }
+        })
+    })
+}
+
+fn is_css_function_value(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    (value.starts_with("var(")
+        || value.starts_with("calc(")
+        || value.starts_with("min(")
+        || value.starts_with("max(")
+        || value.starts_with("clamp("))
+        && value.ends_with(')')
+}
+
+fn filter_named_value(kind: FilterKind, key: &str, family: &str) -> Result<String, UtilityError> {
+    let invalid = || UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(key));
+    match kind {
+        FilterKind::Blur => match key {
+            "none" => Ok("0".to_owned()),
+            "sm" => Ok("4px".to_owned()),
+            "md" => Ok("12px".to_owned()),
+            "lg" => Ok("16px".to_owned()),
+            "xl" => Ok("24px".to_owned()),
+            "2xl" => Ok("40px".to_owned()),
+            "3xl" => Ok("64px".to_owned()),
+            _ => Err(invalid()),
+        },
+        FilterKind::Brightness
+        | FilterKind::Contrast
+        | FilterKind::Opacity
+        | FilterKind::Saturate => filter_factor_value(key).ok_or_else(invalid),
+        FilterKind::Grayscale | FilterKind::Invert | FilterKind::Sepia => {
+            let numeric = key.parse::<f64>().ok().filter(|value| (0.0..=100.0).contains(value));
+            numeric.map(|value| format!("{}%", css_number(value))).ok_or_else(invalid)
+        }
+        FilterKind::HueRotate => key
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(|value| format!("{}deg", css_number(value)))
+            .ok_or_else(invalid),
+    }
+}
+
+fn filter_factor_value(key: &str) -> Option<String> {
+    let value = key.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.0)?;
+    Some(css_number(value / 100.0))
+}
+
+fn css_number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value}")
+    }
+}
+
 fn required_value<'source>(
     value: Option<ValueAst<'source>>,
     family: &str,
@@ -2766,6 +3052,11 @@ fn validate_typed_value(
             matches!(hint, "length" | "number")
         }
         UtilityDefinition::LineClamp { .. } => hint == "number",
+        UtilityDefinition::Filter { kind, .. } => match kind {
+            FilterKind::Blur => hint == "length",
+            FilterKind::HueRotate => hint == "angle",
+            _ => matches!(hint, "number" | "percentage"),
+        },
         UtilityDefinition::Functional { namespace, .. } => typed_namespace_accepts(namespace, hint),
         UtilityDefinition::Static { .. }
         | UtilityDefinition::Composite { .. }
@@ -3812,6 +4103,81 @@ mod tests {
                 .iter()
                 .any(|declaration| declaration.property() == property
                     && declaration.value() == expected));
+        }
+    }
+
+    #[test]
+    fn resolves_composable_filter_functions() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let blur = resolve(&parse("blur-md").expect("candidate is valid"), &theme, &registry)
+            .expect("blur is registered");
+        assert!(blur
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-blur"
+                && declaration.value() == "blur(12px)"));
+        let filter = blur
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.property() == "filter")
+            .expect("filter composition is emitted");
+        assert!(filter.value().contains("var(--tw-blur,)"));
+        assert!(filter.value().contains("var(--tw-brightness,)"));
+
+        for (candidate, variable, function) in [
+            ("brightness-50", "--tw-brightness", "brightness(0.5)"),
+            ("contrast-125", "--tw-contrast", "contrast(1.25)"),
+            ("grayscale", "--tw-grayscale", "grayscale(100%)"),
+            ("-hue-rotate-15", "--tw-hue-rotate", "hue-rotate(-15deg)"),
+            ("invert-0", "--tw-invert", "invert(0%)"),
+            ("saturate-150", "--tw-saturate", "saturate(1.5)"),
+            ("sepia", "--tw-sepia", "sepia(100%)"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("filter utility is registered");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == variable
+                    && declaration.value() == function));
+        }
+
+        let backdrop =
+            resolve(&parse("backdrop-opacity-50").expect("candidate is valid"), &theme, &registry)
+                .expect("backdrop filter is registered");
+        assert!(backdrop
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-backdrop-opacity"
+                && declaration.value() == "opacity(0.5)"));
+        assert!(backdrop
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "backdrop-filter"
+                && declaration.value().contains("var(--tw-backdrop-opacity,)")));
+    }
+
+    #[test]
+    fn rejects_negative_non_angle_filters() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let error =
+            resolve(&parse("-brightness-50").expect("candidate is valid"), &theme, &registry)
+                .expect_err("negative brightness is unsupported");
+        assert_eq!(error.kind(), UtilityErrorKind::UnsupportedNegative);
+    }
+
+    #[test]
+    fn rejects_unitless_arbitrary_filter_lengths() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let error = resolve(&parse("blur-[2]").expect("candidate is valid"), &theme, &registry)
+            .expect_err("unitless nonzero blur radius is invalid");
+        assert_eq!(error.kind(), UtilityErrorKind::InvalidValue);
+        for valid in ["blur-[2px]", "blur-[2cqw]", "blur-[2PX]"] {
+            assert!(resolve(&parse(valid).expect("candidate is valid"), &theme, &registry).is_ok());
         }
     }
 

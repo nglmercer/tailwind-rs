@@ -837,7 +837,7 @@ fn apply_labeled_relational(
     let labeled = escape_labeled_class(marker, label, name)?;
     let prefix = format!("{labeled}{rest}");
     let prefix = safe_selector(&prefix, name)?;
-    Ok(rule.map_selectors(|selector| prefix_selector_list(selector, &prefix)))
+    Ok(rule.map_selectors(|selector| prefix_selector_list(selector, prefix)))
 }
 
 fn apply_definition(

@@ -627,7 +627,7 @@ const FONT_SIZES: &[(&str, &str)] = &[
     ("9xl", "8rem"),
 ];
 
-const LINE_HEIGHTS: &[(&str, &str)] = &[
+const V3_NUMERIC_LINE_HEIGHTS: &[(&str, &str)] = &[
     ("3", "0.75rem"),
     ("4", "1rem"),
     ("5", "1.25rem"),
@@ -636,6 +636,9 @@ const LINE_HEIGHTS: &[(&str, &str)] = &[
     ("8", "2rem"),
     ("9", "2.25rem"),
     ("10", "2.5rem"),
+];
+
+const NAMED_LINE_HEIGHTS: &[(&str, &str)] = &[
     ("none", "1"),
     ("tight", "1.25"),
     ("snug", "1.375"),
@@ -795,7 +798,7 @@ fn with_shared_tokens(mut builder: ThemeBuilder) -> ThemeBuilder {
     for &(key, value) in FONT_SIZES {
         builder = builder.font_size(key, value);
     }
-    for &(key, value) in LINE_HEIGHTS {
+    for &(key, value) in NAMED_LINE_HEIGHTS {
         builder = builder.line_height(key, value);
     }
     for &(key, value) in LETTER_SPACINGS {
@@ -853,6 +856,9 @@ pub(crate) fn tailwind_v4_theme() -> Theme {
 /// Returns a builder for the scoped Tailwind v3 theme used by the compatibility preset.
 pub(crate) fn tailwind_v3_theme_builder() -> ThemeBuilder {
     let mut builder = with_shared_tokens(ThemeBuilder::empty());
+    for &(key, value) in V3_NUMERIC_LINE_HEIGHTS {
+        builder = builder.line_height(key, value);
+    }
     for &(key, value) in TAILWIND_V3_COLORS {
         builder = builder.color(key, value);
     }

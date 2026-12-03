@@ -1189,6 +1189,7 @@ mod tests {
         assert_eq!(v4.theme().color("brand-600"), None);
         assert_eq!(v4.theme().token("text-shadow", "DEFAULT"), None);
         assert_eq!(v4.theme().radius("full"), Some("calc(infinity * 1px)"));
+        assert_eq!(v4.theme().line_height("5"), None);
 
         let v3 = parse_json(r#"{"preset":"tailwind-v3-subset"}"#).expect("v3 preset is valid");
         assert_eq!(v3.theme().color("red-500"), Some("#ef4444"));
@@ -1196,6 +1197,7 @@ mod tests {
         assert_eq!(v3.theme().radius("sm"), Some("0.125rem"));
         assert_eq!(v3.theme().token("text-shadow", "sm"), None);
         assert_eq!(v3.theme().color("light-blue-500"), None);
+        assert_eq!(v3.theme().line_height("5"), Some("1.25rem"));
 
         let override_config = parse_json(
             r##"{

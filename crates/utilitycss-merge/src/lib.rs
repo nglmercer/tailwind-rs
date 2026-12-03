@@ -65,9 +65,48 @@ impl ClassDimensions {
         let mut scope =
             candidate.variants().iter().map(|variant| variant.raw()).collect::<Vec<_>>().join(":");
         scope.push_str(if candidate.is_important() { "|important" } else { "|normal" });
-        let dimensions = resolved.declarations().iter().flat_map(declaration_dimensions).collect();
+        let target = selector_target(resolved.selector()).to_owned();
+        let builtin_container = candidate.utility().raw() == "container"
+            && resolved.order() == 9
+            && resolved.declarations().len() == 1
+            && resolved.declarations()[0].property() == "width"
+            && resolved.declarations()[0].value() == "100%";
+        let mut dimensions: HashSet<String> = resolved
+            .declarations()
+            .iter()
+            .flat_map(declaration_dimensions)
+            .map(|dimension| format!("{target}|{dimension}"))
+            .collect();
+        if builtin_container {
+            dimensions.insert("container-responsive-max-widths".to_owned());
+        }
         Some(Self { scope, dimensions })
     }
+}
+
+fn selector_target(selector: &str) -> &str {
+    let mut escaped = false;
+    let mut parentheses = 0_u32;
+    let mut brackets = 0_u32;
+    for (index, character) in selector.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' => escaped = true,
+            '(' if brackets == 0 => parentheses = parentheses.saturating_add(1),
+            ')' if parentheses > 0 => parentheses -= 1,
+            '[' => brackets = brackets.saturating_add(1),
+            ']' if brackets > 0 => brackets -= 1,
+            '>' | '+' | '~' if parentheses == 0 && brackets == 0 => return &selector[index..],
+            character if character.is_whitespace() && parentheses == 0 && brackets == 0 => {
+                return &selector[index..];
+            }
+            _ => {}
+        }
+    }
+    ""
 }
 
 fn declaration_dimensions(declaration: &CssDeclaration) -> Vec<String> {
@@ -131,6 +170,14 @@ mod tests {
         assert_eq!(merge("hover:p-2 hover:p-4"), "hover:p-4");
         assert_eq!(merge("p-2 hover:p-4"), "p-2 hover:p-4");
         assert_eq!(merge("p-2 p-4!"), "p-2 p-4!");
+    }
+
+    #[test]
+    fn relational_and_composite_utilities_are_not_overmerged() {
+        assert_eq!(merge("space-x-2 ml-4"), "space-x-2 ml-4");
+        assert_eq!(merge("space-x-2 space-x-4"), "space-x-4");
+        assert_eq!(merge("container w-full"), "container w-full");
+        assert_eq!(merge("container container w-full"), "container w-full");
     }
 
     #[test]

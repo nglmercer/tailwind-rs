@@ -3175,6 +3175,13 @@ pub fn resolve(
                     ));
                 }
             };
+            if unsafe_css_fragment(&value) {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::InvalidValue,
+                    family,
+                    Some(&value),
+                ));
+            }
             let declarations = if value == "none" {
                 vec![
                     ("overflow", "visible"),
@@ -4123,6 +4130,13 @@ fn color_modifier(
         }
     };
     if is_css_function_value(&content) {
+        if unsafe_css_fragment(&content) {
+            return Err(UtilityError::new(
+                UtilityErrorKind::InvalidModifier,
+                family,
+                Some(&content),
+            ));
+        }
         return Ok((content.clone(), ResolvedValue::RawCss(content)));
     }
     let numeric = content.strip_suffix('%').unwrap_or(&content).parse::<f64>().ok();
@@ -4275,6 +4289,9 @@ fn primitive_value(
         ValueAst::CustomProperty { name, .. } => custom_property_reference(name),
         ValueAst::Fraction { numerator, denominator } => format!("{numerator}/{denominator}"),
     };
+    if unsafe_css_fragment(&content) {
+        return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(&content)));
+    }
     let valid = match namespace {
         ValueNamespace::Integer => {
             content.parse::<i32>().is_ok() || is_css_function_value(&content)
@@ -5554,6 +5571,20 @@ mod tests {
         )
         .expect("custom property alpha modifier resolves");
         assert!(alpha.declarations()[0].value().contains("var(--alpha)"));
+    }
+
+    #[test]
+    fn rejects_function_like_css_smuggling_in_runtime_values() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for candidate in [
+            "bg-red-500/[calc(1);color:red;calc(2)]",
+            "order-[calc(1);color:red;calc(2)]",
+            "line-clamp-[calc(1);color:red;calc(2)]",
+        ] {
+            let parsed = parse(candidate).expect("smuggling candidate parses structurally");
+            assert!(resolve(&parsed, &theme, &registry).is_err(), "{candidate} must be rejected");
+        }
     }
 
     #[test]

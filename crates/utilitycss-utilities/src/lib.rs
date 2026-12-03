@@ -1975,6 +1975,11 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                     } else {
                         "--tw-ring-width"
                     }),
+                    CssProperty::new(if *offset {
+                        "--tw-ring-offset-color"
+                    } else {
+                        "--tw-ring-color"
+                    }),
                     CssProperty::new("box-shadow"),
                 ],
                 UtilityCategory::Effects,
@@ -2142,13 +2147,14 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 format!("Sets {property}"),
             ),
         };
-    let modifier_schema = if matches!(definition, UtilityDefinition::Color { .. }) {
-        ModifierSchema::optional(ValueNamespace::Percentage, "Optional color alpha modifier")
-    } else if name.starts_with("shadow") {
-        ModifierSchema::utility_specific("Optional shadow alpha modifier")
-    } else {
-        ModifierSchema::unsupported()
-    };
+    let modifier_schema =
+        if matches!(definition, UtilityDefinition::Color { .. } | UtilityDefinition::Ring { .. }) {
+            ModifierSchema::optional(ValueNamespace::Percentage, "Optional color alpha modifier")
+        } else if name.starts_with("shadow") {
+            ModifierSchema::utility_specific("Optional shadow alpha modifier")
+        } else {
+            ModifierSchema::unsupported()
+        };
     let value_schema = if value_schema.description.is_empty() {
         let namespace = value_schema.namespace.as_str();
         value_schema.with_description(format!("{namespace} values"))
@@ -5460,6 +5466,15 @@ mod tests {
         assert_eq!(ring.declarations()[0].property(), "--tw-ring-width");
         assert_eq!(ring.declarations()[0].value(), "3px");
         assert_eq!(ring.declarations()[1].property(), "box-shadow");
+        let descriptor = registry.descriptor("ring").expect("ring descriptor exists");
+        assert!(descriptor
+            .emitted_properties
+            .iter()
+            .any(|property| property.as_str() == "--tw-ring-color"));
+        assert!(
+            descriptor.modifier_schema.required.is_none()
+                || !descriptor.modifier_schema.required.unwrap()
+        );
 
         let ring_4 = resolve(&parse("ring-4").expect("ring width is valid"), &theme, &registry)
             .expect("numeric ring width resolves");

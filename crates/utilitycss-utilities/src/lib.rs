@@ -5577,7 +5577,7 @@ mod tests {
     }
 
     #[test]
-        #[test]
+    #[test]
     fn converts_number_hinted_custom_properties_to_pixel_lengths() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();
@@ -5595,31 +5595,22 @@ mod tests {
             &registry,
         )
         .expect("negative number-hinted custom property resolves");
-        assert_eq!(
-            offset.declarations()[0].value(),
-            "calc(-1 * calc(var(--offset) * 1px))"
-        );
+        assert_eq!(offset.declarations()[0].value(), "calc(-1 * calc(var(--offset) * 1px))");
     }
 
     #[test]
     fn resolves_compound_family_custom_property_values() {
         let theme = Theme::default();
         let registry = UtilityRegistry::default();
-        let blend = resolve(
-            &parse("bg-blend-(--blend)").expect("candidate is valid"),
-            &theme,
-            &registry,
-        )
-        .expect("background blend custom property resolves");
+        let blend =
+            resolve(&parse("bg-blend-(--blend)").expect("candidate is valid"), &theme, &registry)
+                .expect("background blend custom property resolves");
         assert_eq!(blend.declarations()[0].property(), "background-blend-mode");
         assert_eq!(blend.declarations()[0].value(), "var(--blend)");
 
-        let named = resolve(
-            &parse("bg-blend-multiply").expect("candidate is valid"),
-            &theme,
-            &registry,
-        )
-        .expect("named compound blend resolves");
+        let named =
+            resolve(&parse("bg-blend-multiply").expect("candidate is valid"), &theme, &registry)
+                .expect("named compound blend resolves");
         assert_eq!(named.declarations()[0].value(), "multiply");
 
         let mut custom_registry = UtilityRegistry::default();
@@ -5642,7 +5633,7 @@ mod tests {
         assert_eq!(custom.declarations()[0].value(), "var(--value)");
     }
 
-fn rejects_function_like_css_smuggling_in_runtime_values() {
+    fn rejects_function_like_css_smuggling_in_runtime_values() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();
         for candidate in [

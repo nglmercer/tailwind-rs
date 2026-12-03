@@ -343,6 +343,7 @@ mod tests {
         assert_eq!(merge("slashed-zero tabular-nums"), "slashed-zero tabular-nums");
         assert_eq!(merge("lining-nums oldstyle-nums"), "oldstyle-nums");
         assert_eq!(merge("proportional-nums tabular-nums"), "tabular-nums");
+        assert_eq!(merge("slashed-zero normal-nums tabular-nums"), "normal-nums tabular-nums");
     }
 
     #[test]

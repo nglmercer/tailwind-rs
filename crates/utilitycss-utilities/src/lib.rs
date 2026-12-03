@@ -826,6 +826,20 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             ),
         );
     }
+    registry.register(
+        "normal-nums",
+        UtilityDefinition::composite(
+            vec![
+                ("--tw-ordinal".to_owned(), "initial".to_owned()),
+                ("--tw-slashed-zero".to_owned(), "initial".to_owned()),
+                ("--tw-numeric-figure".to_owned(), "initial".to_owned()),
+                ("--tw-numeric-spacing".to_owned(), "initial".to_owned()),
+                ("--tw-numeric-fraction".to_owned(), "initial".to_owned()),
+                ("font-variant-numeric".to_owned(), "normal".to_owned()),
+            ],
+            125,
+        ),
+    );
 }
 
 /// High-level semantic category used by tooling and generated documentation.

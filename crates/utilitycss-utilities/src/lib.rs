@@ -1967,7 +1967,7 @@ impl UtilityRegistry {
             ("rounded-b", SpacingEdge::Bottom),
             ("rounded-l", SpacingEdge::Left),
         ] {
-            registry.register(family, UtilityDefinition::RadiusEdge { edge, order: 50 });
+            registry.register(family, UtilityDefinition::RadiusEdge { edge, order: 51 });
         }
         for (family, edge) in [
             ("border-x", SpacingEdge::X),

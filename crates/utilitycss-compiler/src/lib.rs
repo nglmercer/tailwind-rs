@@ -3033,6 +3033,26 @@ mod tests {
     }
 
     #[test]
+    fn directional_radii_cascade_after_general_radii() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="rounded-e-sm rounded-lg"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(".rounded-lg{").expect("general radius is emitted")
+                < css.find(".rounded-e-sm{").expect("directional radius is emitted"),
+            "directional radius must cascade after the general radius: {css}"
+        );
+    }
+
+    #[test]
     fn directional_border_widths_do_not_jump_after_custom_utilities() {
         let mut utilities = UtilityRegistry::default();
         utilities.register(

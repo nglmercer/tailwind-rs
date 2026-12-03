@@ -3028,8 +3028,8 @@ pub fn resolve(
                 } else {
                     rendered_value.clone()
                 };
-                let (shadow, colored_shadow) = shadow_color_custom_properties(&shadow)
-                    .unwrap_or_else(|| (shadow.clone(), shadow.clone()));
+                let colored_shadow =
+                    shadow_colored_custom_property(&shadow).unwrap_or_else(|| shadow.clone());
                 vec![
                     CssDeclaration::new("--tw-shadow", shadow).with_important(important),
                     CssDeclaration::new("--tw-shadow-colored", colored_shadow)
@@ -4379,8 +4379,7 @@ fn box_shadow_color_value(
     }
 }
 
-fn shadow_color_custom_properties(shadow: &str) -> Option<(String, String)> {
-    let mut fallback = String::with_capacity(shadow.len() + 32);
+fn shadow_colored_custom_property(shadow: &str) -> Option<String> {
     let mut colored = String::with_capacity(shadow.len() + 24);
     let mut cursor = 0;
     let mut replaced = false;
@@ -4399,10 +4398,6 @@ fn shadow_color_custom_properties(shadow: &str) -> Option<(String, String)> {
         let Some((relative, open_end)) = found else { break };
         let function_start = cursor + relative;
         let close = matching_parenthesis(shadow, open_end)?;
-        fallback.push_str(&shadow[cursor..function_start]);
-        fallback.push_str("var(--tw-shadow-color, ");
-        fallback.push_str(&shadow[function_start..=close]);
-        fallback.push(')');
         colored.push_str(&shadow[cursor..function_start]);
         colored.push_str("var(--tw-shadow-color)");
         cursor = close + 1;
@@ -4411,9 +4406,8 @@ fn shadow_color_custom_properties(shadow: &str) -> Option<(String, String)> {
     if !replaced {
         return None;
     }
-    fallback.push_str(&shadow[cursor..]);
     colored.push_str(&shadow[cursor..]);
-    Some((fallback, colored))
+    Some(colored)
 }
 
 fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
@@ -6285,10 +6279,7 @@ mod tests {
 
         let size = resolve(&parse("shadow-md").expect("shadow size is valid"), &theme, &registry)
             .expect("shadow size resolves");
-        assert_eq!(
-            size.declarations()[0].value(),
-            "0 4px 6px -1px var(--tw-shadow-color, rgb(0 0 0 / 0.1))"
-        );
+        assert_eq!(size.declarations()[0].value(), "0 4px 6px -1px rgb(0 0 0 / 0.1)");
         assert_eq!(size.declarations()[1].property(), "--tw-shadow-colored");
         assert_eq!(size.declarations()[1].value(), "0 4px 6px -1px var(--tw-shadow-color)");
         let uppercase_theme = Theme::builder().shadow("md", "0 1px 2px RGB(0 0 0 / 0.2)").build();
@@ -6298,7 +6289,8 @@ mod tests {
             &registry,
         )
         .expect("uppercase rgb shadow resolves");
-        assert!(uppercase.declarations()[0].value().contains("var(--tw-shadow-color, RGB("));
+        assert!(uppercase.declarations()[0].value().contains("RGB(0 0 0 / 0.2)"));
+        assert!(uppercase.declarations()[1].value().contains("var(--tw-shadow-color)"));
 
         let color =
             resolve(&parse("shadow-red-500").expect("shadow color is valid"), &theme, &registry)

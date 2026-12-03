@@ -125,7 +125,6 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("lowercase", "text-transform", "lowercase", 130),
         ("capitalize", "text-transform", "capitalize", 130),
         ("normal-case", "text-transform", "none", 130),
-        ("truncate", "overflow", "hidden", 134),
         ("text-ellipsis", "text-overflow", "ellipsis", 134),
         ("text-clip", "text-overflow", "clip", 134),
         ("whitespace-normal", "white-space", "normal", 135),
@@ -307,6 +306,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("letter-spacing", "letter-spacing", ValueNamespace::LetterSpacing, false, 124),
         ("font-stretch", "font-stretch", ValueNamespace::Raw, false, 125),
         ("font-variant", "font-variant", ValueNamespace::Raw, false, 125),
+        ("indent", "text-indent", ValueNamespace::Spacing, false, 131),
         ("text-indent", "text-indent", ValueNamespace::Spacing, false, 131),
         ("text-wrap", "text-wrap", ValueNamespace::Raw, false, 132),
         ("text-decoration", "text-decoration-color", ValueNamespace::Color, false, 142),
@@ -385,6 +385,8 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("leading-normal", "line-height", "1.5", 123),
         ("leading-relaxed", "line-height", "1.625", 123),
         ("leading-loose", "line-height", "2", 123),
+        ("box-decoration-clone", "box-decoration-break", "clone", 136),
+        ("box-decoration-slice", "box-decoration-break", "slice", 136),
     ] {
         registry.register(name, UtilityDefinition::static_declaration(property, value, order));
     }
@@ -452,6 +454,19 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
     ] {
         registry.register(name, UtilityDefinition::static_declaration(property, value, order));
     }
+
+    registry.register(
+        "truncate",
+        UtilityDefinition::composite(
+            vec![
+                ("overflow".to_owned(), "hidden".to_owned()),
+                ("text-overflow".to_owned(), "ellipsis".to_owned()),
+                ("white-space".to_owned(), "nowrap".to_owned()),
+            ],
+            134,
+        ),
+    );
+    registry.register("line-clamp", UtilityDefinition::line_clamp(137));
 
     registry.register(
         "bg-gradient-to-r",
@@ -922,6 +937,11 @@ pub enum UtilityDefinition {
         /// Stable utility ordering rank.
         order: u16,
     },
+    /// A parameterized line-clamping utility.
+    LineClamp {
+        /// Stable utility ordering rank.
+        order: u16,
+    },
     /// A padding or margin utility.
     Spacing {
         /// Whether the utility writes padding or margin.
@@ -1053,6 +1073,12 @@ impl UtilityDefinition {
         Self::Composite { declarations, order }
     }
 
+    /// Creates a parameterized line-clamping utility.
+    #[must_use]
+    pub const fn line_clamp(order: u16) -> Self {
+        Self::LineClamp { order }
+    }
+
     /// Creates a functional one-property utility backed by a value namespace.
     #[must_use]
     pub fn functional(
@@ -1088,6 +1114,7 @@ impl UtilityDefinition {
                 }
                 hash_u16(hash, *order)
             }
+            Self::LineClamp { order } => hash_u16(hash_tag(hash, 18), *order),
             Self::Spacing { margin, edge, order } => {
                 hash = hash_tag(hash, 2);
                 hash = hash_bool(hash, *margin);
@@ -1160,6 +1187,7 @@ impl UtilityDefinition {
         match self {
             Self::Static { order, .. }
             | Self::Composite { order, .. }
+            | Self::LineClamp { order }
             | Self::Spacing { order, .. }
             | Self::Gap { order, .. }
             | Self::Size { order, .. }
@@ -1517,6 +1545,17 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 declarations.iter().map(|(property, _)| CssProperty::new(property)).collect(),
                 category_for(name),
                 "Emits a deterministic declaration bundle".to_owned(),
+            ),
+            UtilityDefinition::LineClamp { .. } => (
+                ValueSchema::new(ValueNamespace::Integer, true, ArbitraryPolicy::Allowed),
+                NegativePolicy::Unsupported,
+                ArbitraryPolicy::Allowed,
+                ["overflow", "display", "-webkit-box-orient", "-webkit-line-clamp"]
+                    .into_iter()
+                    .map(CssProperty::new)
+                    .collect(),
+                UtilityCategory::Typography,
+                "Clamps text to a number of lines".to_owned(),
             ),
             UtilityDefinition::Spacing { margin, edge, .. } => (
                 ValueSchema::new(ValueNamespace::Spacing, true, ArbitraryPolicy::Allowed),
@@ -2542,6 +2581,61 @@ pub fn resolve(
             resolved_value = Some(ResolvedValue::Integer(value.clone()));
             vec![CssDeclaration::new(property, value).with_important(important)]
         }
+        UtilityDefinition::LineClamp { .. } => {
+            ensure_no_modifier(utility.modifier(), family)?;
+            if utility.is_negative() {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
+            let value = required_value(utility.value(), family)?;
+            let value = match value {
+                ValueAst::Named(value) => value.to_owned(),
+                ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+                    decode_arbitrary(content).map_err(|_| {
+                        UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content))
+                    })?
+                }
+                ValueAst::Fraction { numerator, .. } => {
+                    return Err(UtilityError::new(
+                        UtilityErrorKind::InvalidValue,
+                        family,
+                        Some(numerator),
+                    ));
+                }
+            };
+            let declarations = if value == "none" {
+                vec![
+                    ("overflow", "visible"),
+                    ("display", "block"),
+                    ("-webkit-box-orient", "horizontal"),
+                    ("-webkit-line-clamp", "none"),
+                ]
+            } else {
+                if value.parse::<u16>().is_err() {
+                    return Err(UtilityError::new(
+                        UtilityErrorKind::InvalidValue,
+                        family,
+                        Some(&value),
+                    ));
+                }
+                vec![
+                    ("overflow", "hidden"),
+                    ("display", "-webkit-box"),
+                    ("-webkit-box-orient", "vertical"),
+                    ("-webkit-line-clamp", value.as_str()),
+                ]
+            };
+            resolved_value = Some(ResolvedValue::Integer(value.clone()));
+            declarations
+                .into_iter()
+                .map(|(property, value)| {
+                    CssDeclaration::new(property, value).with_important(important)
+                })
+                .collect()
+        }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             if utility.is_negative() && !negative {
@@ -2621,6 +2715,7 @@ fn validate_typed_value(
         UtilityDefinition::BorderWidth { .. } | UtilityDefinition::Divide { .. } => {
             matches!(hint, "length" | "number")
         }
+        UtilityDefinition::LineClamp { .. } => hint == "number",
         UtilityDefinition::Functional { namespace, .. } => typed_namespace_accepts(namespace, hint),
         UtilityDefinition::Static { .. }
         | UtilityDefinition::Composite { .. }
@@ -2881,7 +2976,7 @@ fn resolve_namespace_value(
         ValueNamespace::Radius => radius_value(value, theme, family),
         ValueNamespace::FontFamily => named_theme_value(value, theme, "font-family", family),
         ValueNamespace::FontSize => named_theme_value(value, theme, "font-size", family),
-        ValueNamespace::LineHeight => named_theme_value(value, theme, "line-height", family),
+        ValueNamespace::LineHeight => line_height_value(value, theme, family),
         ValueNamespace::LetterSpacing => named_theme_value(value, theme, "letter-spacing", family),
         ValueNamespace::Shadow => named_theme_value(value, theme, "shadow", family),
         ValueNamespace::Duration => named_theme_value(value, theme, "duration", family),
@@ -2910,6 +3005,19 @@ fn resolve_namespace_value(
         | ValueNamespace::Length => primitive_value(value, namespace, family),
         ValueNamespace::Raw | ValueNamespace::Keyword => raw_value(value, family),
     }
+}
+
+fn line_height_value(
+    value: ValueAst<'_>,
+    theme: &Theme,
+    family: &str,
+) -> Result<String, UtilityError> {
+    if let ValueAst::Named(key) = value {
+        if theme.token("line-height", key).is_none() {
+            return spacing_value(value, theme, family);
+        }
+    }
+    named_theme_value(value, theme, "line-height", family)
 }
 
 fn named_theme_value(
@@ -3552,6 +3660,55 @@ mod tests {
                 resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
                     .expect("interactivity utility is registered");
             assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+        }
+    }
+
+    #[test]
+    fn resolves_typography_layout_and_composite_coverage() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, property, expected) in [
+            ("gap-x-4", "column-gap", "1rem"),
+            ("leading-4", "line-height", "1rem"),
+            ("indent-4", "text-indent", "1rem"),
+            ("box-decoration-clone", "box-decoration-break", "clone"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("utility coverage is registered");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+        }
+
+        let clamped =
+            resolve(&parse("line-clamp-3").expect("candidate is valid"), &theme, &registry)
+                .expect("line-clamp is registered");
+        for (property, expected) in [
+            ("overflow", "hidden"),
+            ("display", "-webkit-box"),
+            ("-webkit-box-orient", "vertical"),
+            ("-webkit-line-clamp", "3"),
+        ] {
+            assert!(clamped
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+        }
+
+        let truncate = resolve(&parse("truncate").expect("candidate is valid"), &theme, &registry)
+            .expect("truncate is registered");
+        for (property, expected) in
+            [("overflow", "hidden"), ("text-overflow", "ellipsis"), ("white-space", "nowrap")]
+        {
+            assert!(truncate
                 .declarations()
                 .iter()
                 .any(|declaration| declaration.property() == property

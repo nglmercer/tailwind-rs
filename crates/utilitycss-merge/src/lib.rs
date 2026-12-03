@@ -1,0 +1,216 @@
+//! Semantic conflict merging for utility class lists.
+//!
+//! The merger is intentionally conservative: it removes an earlier class only when every CSS
+//! dimension produced by that class is produced again by a later class in the same variant and
+//! importance scope. Composable custom properties therefore merge independently while unrelated
+//! classes are preserved.
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+use std::collections::{HashMap, HashSet};
+
+use utilitycss_css_ir::CssDeclaration;
+use utilitycss_syntax::parse;
+use utilitycss_theme::Theme;
+use utilitycss_utilities::{resolve, UtilityRegistry};
+
+/// Merges conflicting classes in `input` using the semantic utility registry.
+///
+/// Variants must match exactly for two classes to conflict. Unknown or invalid classes are
+/// preserved because the merger cannot prove which declarations they control. Whitespace is
+/// normalized to single spaces.
+#[must_use]
+pub fn merge_classes(input: &str, theme: &Theme, registry: &UtilityRegistry) -> String {
+    let tokens = input.split_whitespace().collect::<Vec<_>>();
+    if tokens.len() < 2 {
+        return tokens.join(" ");
+    }
+
+    let classes =
+        tokens.iter().map(|token| ClassDimensions::new(token, theme, registry)).collect::<Vec<_>>();
+    let mut covered_by_scope = HashMap::<String, HashSet<String>>::new();
+    let mut keep = vec![true; classes.len()];
+
+    for index in (0..classes.len()).rev() {
+        let Some(class) = classes[index].as_ref() else {
+            continue;
+        };
+        let covered = covered_by_scope.entry(class.scope.clone()).or_default();
+        if class.dimensions.iter().all(|dimension| covered.contains(dimension)) {
+            keep[index] = false;
+        } else {
+            covered.extend(class.dimensions.iter().cloned());
+        }
+    }
+
+    tokens
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(token, keep)| keep.then_some(token))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ClassDimensions {
+    scope: String,
+    dimensions: HashSet<String>,
+}
+
+impl ClassDimensions {
+    fn new(token: &str, theme: &Theme, registry: &UtilityRegistry) -> Option<Self> {
+        let candidate = parse(token).ok()?;
+        let resolved = resolve(&candidate, theme, registry).ok()?;
+        let mut scope =
+            candidate.variants().iter().map(|variant| variant.raw()).collect::<Vec<_>>().join(":");
+        scope.push_str(if candidate.is_important() { "|important" } else { "|normal" });
+        let target = selector_target(resolved.selector()).to_owned();
+        let builtin_container = candidate.utility().raw() == "container"
+            && resolved.order() == 9
+            && resolved.declarations().len() == 1
+            && resolved.declarations()[0].property() == "width"
+            && resolved.declarations()[0].value() == "100%";
+        let mut dimensions: HashSet<String> = resolved
+            .declarations()
+            .iter()
+            .flat_map(declaration_dimensions)
+            .map(|dimension| format!("{target}|{dimension}"))
+            .collect();
+        if builtin_container {
+            dimensions.insert("container-responsive-max-widths".to_owned());
+        }
+        Some(Self { scope, dimensions })
+    }
+}
+
+fn selector_target(selector: &str) -> &str {
+    let bytes = selector.as_bytes();
+    let mut index = 0;
+    let mut parentheses = 0_u32;
+    let mut brackets = 0_u32;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                index += 1;
+                if index < bytes.len() {
+                    if bytes[index].is_ascii_hexdigit() {
+                        let mut digits = 0;
+                        while index < bytes.len() && digits < 6 && bytes[index].is_ascii_hexdigit()
+                        {
+                            index += 1;
+                            digits += 1;
+                        }
+                        if index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                            index += 1;
+                        }
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
+            b'(' if brackets == 0 => {
+                parentheses = parentheses.saturating_add(1);
+                index += 1;
+            }
+            b')' if parentheses > 0 => {
+                parentheses -= 1;
+                index += 1;
+            }
+            b'[' => {
+                brackets = brackets.saturating_add(1);
+                index += 1;
+            }
+            b']' if brackets > 0 => {
+                brackets -= 1;
+                index += 1;
+            }
+            b'>' | b'+' | b'~' if parentheses == 0 && brackets == 0 => {
+                return &selector[index..];
+            }
+            byte if byte.is_ascii_whitespace() && parentheses == 0 && brackets == 0 => {
+                return &selector[index..];
+            }
+            _ => index += 1,
+        }
+    }
+    ""
+}
+
+fn declaration_dimensions(declaration: &CssDeclaration) -> Vec<String> {
+    let property = declaration.property();
+    let expanded: &[&str] = match property {
+        "margin" => &["margin-top", "margin-right", "margin-bottom", "margin-left"],
+        "padding" => &["padding-top", "padding-right", "padding-bottom", "padding-left"],
+        "inset" => &["top", "right", "bottom", "left"],
+        "overflow" => &["overflow-x", "overflow-y"],
+        "gap" => &["row-gap", "column-gap"],
+        "scroll-margin" => &[
+            "scroll-margin-top",
+            "scroll-margin-right",
+            "scroll-margin-bottom",
+            "scroll-margin-left",
+        ],
+        "scroll-padding" => &[
+            "scroll-padding-top",
+            "scroll-padding-right",
+            "scroll-padding-bottom",
+            "scroll-padding-left",
+        ],
+        _ => &[],
+    };
+    if expanded.is_empty() {
+        vec![property.to_owned()]
+    } else {
+        expanded.iter().map(|property| (*property).to_owned()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use utilitycss_theme::Theme;
+    use utilitycss_utilities::UtilityRegistry;
+
+    use super::merge_classes;
+
+    fn merge(input: &str) -> String {
+        merge_classes(input, &Theme::default(), &UtilityRegistry::new())
+    }
+
+    #[test]
+    fn later_shorthand_overrides_earlier_axis_padding() {
+        assert_eq!(merge("px-2 p-4"), "p-4");
+        assert_eq!(merge("p-4 px-2"), "p-4 px-2");
+        assert_eq!(merge("pt-1 px-2 p-4"), "p-4");
+    }
+
+    #[test]
+    fn composable_custom_properties_merge_independently() {
+        assert_eq!(merge("translate-x-2 translate-x-4"), "translate-x-4");
+        assert_eq!(merge("translate-x-2 rotate-45"), "translate-x-2 rotate-45");
+        assert_eq!(merge("ring-2 ring-4"), "ring-4");
+        assert_eq!(merge("ring-2 ring-red-500"), "ring-2 ring-red-500");
+        assert_eq!(merge("blur-sm brightness-50"), "blur-sm brightness-50");
+    }
+
+    #[test]
+    fn variants_and_importance_scope_conflicts() {
+        assert_eq!(merge("hover:p-2 hover:p-4"), "hover:p-4");
+        assert_eq!(merge("2xl:p-2 2xl:p-4"), "2xl:p-4");
+        assert_eq!(merge("p-2 hover:p-4"), "p-2 hover:p-4");
+        assert_eq!(merge("p-2 p-4!"), "p-2 p-4!");
+    }
+
+    #[test]
+    fn relational_and_composite_utilities_are_not_overmerged() {
+        assert_eq!(merge("space-x-2 ml-4"), "space-x-2 ml-4");
+        assert_eq!(merge("space-x-2 space-x-4"), "space-x-4");
+        assert_eq!(merge("container w-full"), "container w-full");
+        assert_eq!(merge("container container w-full"), "container w-full");
+    }
+
+    #[test]
+    fn unknown_classes_are_preserved() {
+        assert_eq!(merge("p-2 unknown-class p-4"), "unknown-class p-4");
+    }
+}

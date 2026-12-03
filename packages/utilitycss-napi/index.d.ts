@@ -18,6 +18,8 @@ export declare class Compiler {
   validate(candidate: string): string
   /** Returns the active machine-readable capability manifest as JSON. */
   capabilities(): string
+  /** Merges conflicting classes using the configured semantic registry. */
+  mergeClasses(classes: string): string
   /** Transforms authored CSS and resolves explicit `@apply` directives. */
   transformStylesheet(id: string, content: string, path?: string | undefined | null): JsStylesheetResult
 }

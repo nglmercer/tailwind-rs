@@ -1809,6 +1809,7 @@ dependencies = [
  "utilitycss-css-ir",
  "utilitycss-diagnostics",
  "utilitycss-extractor",
+ "utilitycss-merge",
  "utilitycss-scanner",
  "utilitycss-span",
  "utilitycss-stylesheet",
@@ -1902,6 +1903,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "utilitycss-merge"
+version = "0.1.0"
+dependencies = [
+ "utilitycss-css-ir",
+ "utilitycss-syntax",
+ "utilitycss-theme",
+ "utilitycss-utilities",
+]
+
+[[package]]
 name = "utilitycss-napi"
 version = "0.1.0"
 dependencies = [
@@ -1914,10 +1925,13 @@ dependencies = [
  "utilitycss-css-ir",
  "utilitycss-diagnostics",
  "utilitycss-extractor",
+ "utilitycss-merge",
  "utilitycss-scanner",
  "utilitycss-span",
  "utilitycss-stylesheet",
  "utilitycss-swc",
+ "utilitycss-theme",
+ "utilitycss-utilities",
 ]
 
 [[package]]
@@ -2029,10 +2043,13 @@ dependencies = [
  "utilitycss-css-ir",
  "utilitycss-diagnostics",
  "utilitycss-extractor",
+ "utilitycss-merge",
  "utilitycss-scanner",
  "utilitycss-span",
  "utilitycss-stylesheet",
  "utilitycss-swc",
+ "utilitycss-theme",
+ "utilitycss-utilities",
  "wasm-bindgen",
 ]
 

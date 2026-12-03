@@ -16,6 +16,8 @@ use utilitycss_scanner::ExtractionMode;
 use utilitycss_span::{validate_source_len, SourceId, Span};
 use utilitycss_stylesheet::{transform_stylesheet, StylesheetInput};
 use utilitycss_swc::{extract as extract_swc, SourceKind as SwcSourceKind};
+use utilitycss_theme::Theme;
+use utilitycss_utilities::UtilityRegistry;
 
 /// A diagnostic returned across the N-API boundary.
 #[napi(object)]
@@ -98,6 +100,8 @@ pub struct JsStylesheetResult {
 #[napi]
 pub struct Compiler {
     inner: CoreCompiler,
+    theme: Theme,
+    utilities: UtilityRegistry,
 }
 
 #[napi]
@@ -133,6 +137,9 @@ impl Compiler {
                 }
             },
         );
+        let theme = config.as_ref().map_or_else(Theme::default, |config| config.theme().clone());
+        let utilities =
+            config.as_ref().map_or_else(UtilityRegistry::new, |config| config.utilities().clone());
         let mut compiler_config =
             CompilerConfig::new().with_serialization_mode(mode).with_browser_target(browser_target);
         if let Some(config) = config {
@@ -142,7 +149,7 @@ impl Compiler {
                 .with_variant_registry(config.variants().clone())
                 .with_preset_name(config.preset().name());
         }
-        Ok(Self { inner: CoreCompiler::new(compiler_config) })
+        Ok(Self { inner: CoreCompiler::new(compiler_config), theme, utilities })
     }
 
     /// Inserts or replaces one source unit.
@@ -270,6 +277,12 @@ impl Compiler {
     #[napi]
     pub fn capabilities(&self) -> String {
         self.inner.capability_manifest_json()
+    }
+
+    /// Merges conflicting classes using the configured semantic registry.
+    #[napi]
+    pub fn merge_classes(&self, classes: String) -> String {
+        utilitycss_merge::merge_classes(&classes, &self.theme, &self.utilities)
     }
 
     /// Transforms authored CSS and resolves explicit `@apply` directives.

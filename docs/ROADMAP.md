@@ -113,7 +113,8 @@ Delivered in the current production-readiness increment:
 - Vue/Svelte/Astro framework-specific static extractors,
 - declarative utility/variant plugin descriptions,
 - IDE/LSP diagnostics, completion, and hover services,
-- explicitly scoped compatibility presets.
+- explicitly scoped compatibility presets,
+- conservative semantic class-list conflict merging through `utilitycss-merge` and `utilitycss merge`.
 
 Remaining release work is broader compatibility coverage, workspace-aware IDE configuration, and
 platform/package release verification. These MUST be accompanied by conformance fixtures before

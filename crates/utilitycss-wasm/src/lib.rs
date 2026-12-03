@@ -17,12 +17,16 @@ use utilitycss_scanner::ExtractionMode;
 use utilitycss_span::{validate_source_len, SourceId, Span};
 use utilitycss_stylesheet::{transform_stylesheet, StylesheetInput};
 use utilitycss_swc::{extract as extract_swc, SourceKind as SwcSourceKind};
+use utilitycss_theme::Theme;
+use utilitycss_utilities::UtilityRegistry;
 use wasm_bindgen::prelude::*;
 
 /// A reusable WebAssembly-facing compiler instance.
 #[wasm_bindgen]
 pub struct WasmCompiler {
     inner: Compiler,
+    theme: Theme,
+    utilities: UtilityRegistry,
 }
 
 #[derive(Serialize)]
@@ -134,7 +138,7 @@ impl WasmCompiler {
         browser_target: Option<String>,
     ) -> Result<Self, JsValue> {
         build_compiler(pretty, config_source.as_deref(), browser_target.as_deref())
-            .map(|inner| Self { inner })
+            .map(|(inner, theme, utilities)| Self { inner, theme, utilities })
             .map_err(|error| JsValue::from_str(&error))
     }
 
@@ -266,6 +270,12 @@ impl WasmCompiler {
         self.inner.capability_manifest_json()
     }
 
+    /// Merges conflicting classes using the configured semantic registry.
+    #[wasm_bindgen(js_name = mergeClasses)]
+    pub fn merge_classes(&self, classes: String) -> String {
+        utilitycss_merge::merge_classes(&classes, &self.theme, &self.utilities)
+    }
+
     /// Transforms authored CSS and returns CSS plus structured diagnostics.
     #[wasm_bindgen(js_name = transformStylesheet)]
     pub fn transform_stylesheet(
@@ -300,7 +310,7 @@ fn build_compiler(
     pretty: Option<bool>,
     config_source: Option<&str>,
     browser_target: Option<&str>,
-) -> Result<Compiler, String> {
+) -> Result<(Compiler, Theme, UtilityRegistry), String> {
     let config = config_source.map(parse_config_source).transpose()?;
     let target = match browser_target {
         Some(target) => BrowserTarget::parse(target)
@@ -322,6 +332,9 @@ fn build_compiler(
             }
         },
     );
+    let theme = config.as_ref().map_or_else(Theme::default, |config| config.theme().clone());
+    let utilities =
+        config.as_ref().map_or_else(UtilityRegistry::new, |config| config.utilities().clone());
     let mut compiler_config =
         CompilerConfig::new().with_serialization_mode(mode).with_browser_target(target);
     if let Some(config) = config {
@@ -331,7 +344,7 @@ fn build_compiler(
             .with_variant_registry(config.variants().clone())
             .with_preset_name(config.preset().name());
     }
-    Ok(Compiler::new(compiler_config))
+    Ok((Compiler::new(compiler_config), theme, utilities))
 }
 
 enum SourceKind {

@@ -50,6 +50,7 @@ export interface NativeCompiler {
   explain?(candidate: string): unknown;
   validate?(candidate: string): unknown;
   capabilities?(): unknown;
+  mergeClasses?(classes: string): string;
   transformStylesheet?(id: string, content: string, path?: string): unknown;
 }
 
@@ -153,6 +154,15 @@ export class Compiler {
       throw new Error("native compiler does not expose capability metadata");
     }
     return normalizeIntrospectionResult(native.capabilities());
+  }
+
+  /** Merges conflicting classes through the native semantic registry. */
+  public mergeClasses(classes: string): string {
+    const native = this.activeNative();
+    if (!native.mergeClasses) {
+      throw new Error("native compiler does not expose class merging");
+    }
+    return native.mergeClasses(classes);
   }
 
   /** Transforms authored CSS and normalizes native stylesheet diagnostics. */

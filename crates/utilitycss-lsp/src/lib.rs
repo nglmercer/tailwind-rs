@@ -41,11 +41,23 @@ pub struct Backend {
     state: Mutex<ServerState>,
 }
 
+#[derive(Debug)]
+struct WorkspaceState {
+    compiler: Compiler,
+    config_path: PathBuf,
+}
+
+impl Default for WorkspaceState {
+    fn default() -> Self {
+        Self { compiler: Compiler::default(), config_path: PathBuf::new() }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ServerState {
     compiler: Compiler,
     documents: BTreeMap<Url, String>,
-    config_path: Option<PathBuf>,
+    workspaces: BTreeMap<PathBuf, WorkspaceState>,
 }
 
 impl Backend {
@@ -104,29 +116,28 @@ impl Backend {
 #[tower_lsp::async_trait]
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
-        if let Some(root) = workspace_root(&params) {
+        for root in workspace_roots(&params) {
             let config_path = root.join("utilitycss.json");
+            let mut workspace =
+                WorkspaceState { compiler: Compiler::default(), config_path: config_path.clone() };
             let message = match load_workspace_config(&config_path) {
                 Ok(Some(config)) => {
-                    if let Ok(mut state) = self.state.lock() {
-                        state.compiler.replace_config(config);
-                        state.config_path = Some(config_path.clone());
-                    }
+                    workspace.compiler.replace_config(config);
                     format!("loaded workspace configuration {}", config_path.display())
                 }
                 Ok(None) => {
-                    if let Ok(mut state) = self.state.lock() {
-                        state.config_path = Some(config_path);
-                    }
-                    "no workspace utilitycss.json found; using built-in defaults".to_owned()
+                    format!(
+                        "no utilitycss.json found for {}; using built-in defaults",
+                        root.display()
+                    )
                 }
                 Err(error) => {
-                    if let Ok(mut state) = self.state.lock() {
-                        state.config_path = Some(config_path);
-                    }
                     format!("workspace configuration error: {error}; using built-in defaults")
                 }
             };
+            if let Ok(mut state) = self.state.lock() {
+                state.workspaces.insert(root, workspace);
+            }
             self.client.log_message(MessageType::INFO, message).await;
         }
         Ok(InitializeResult {
@@ -173,39 +184,50 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
-        let changed = {
-            let Ok(state) = self.state.lock() else { return };
-            state.config_path.as_ref().is_some_and(|config| {
-                params.changes.iter().any(|event| {
-                    event
-                        .uri
-                        .clone()
-                        .to_file_path()
-                        .ok()
-                        .is_some_and(|path| same_path(&path, config))
+        let results = {
+            let Ok(mut state) = self.state.lock() else { return };
+            let roots = state
+                .workspaces
+                .iter()
+                .filter(|(_, workspace)| {
+                    params.changes.iter().any(|event| {
+                        event
+                            .uri
+                            .clone()
+                            .to_file_path()
+                            .ok()
+                            .is_some_and(|path| same_path(&path, &workspace.config_path))
+                    })
                 })
-            })
+                .map(|(root, _)| root.clone())
+                .collect::<Vec<_>>();
+            roots
+                .into_iter()
+                .filter_map(|root| state.workspaces.get_mut(&root).map(reload_workspace_config))
+                .collect::<Vec<_>>()
         };
-        if !changed {
+        if results.is_empty() {
             return;
         }
-        let result = {
-            let Ok(mut state) = self.state.lock() else { return };
-            reload_workspace_config(&mut state)
-        };
-        match result {
-            Ok(message) => {
-                self.client.log_message(MessageType::INFO, message).await;
-                self.refresh_documents().await;
+        let mut reloaded = false;
+        for result in results {
+            match result {
+                Ok(message) => {
+                    reloaded = true;
+                    self.client.log_message(MessageType::INFO, message).await;
+                }
+                Err(error) => {
+                    self.client
+                        .log_message(
+                            MessageType::ERROR,
+                            format!("workspace configuration reload failed: {error}; keeping previous semantics"),
+                        )
+                        .await;
+                }
             }
-            Err(error) => {
-                self.client
-                    .log_message(
-                        MessageType::ERROR,
-                        format!("workspace configuration reload failed: {error}; keeping previous semantics"),
-                    )
-                    .await;
-            }
+        }
+        if reloaded {
+            self.refresh_documents().await;
         }
     }
 
@@ -224,19 +246,19 @@ impl LanguageServer for Backend {
         let uri = params.text_document.uri;
         if let Ok(mut state) = self.state.lock() {
             state.documents.remove(&uri);
-            state.compiler.remove_source(&SourceId::new(uri.to_string()));
+            compiler_for_uri_mut(&mut state, &uri).remove_source(&SourceId::new(uri.to_string()));
         }
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
     }
 
-    async fn completion(&self, _: CompletionParams) -> Result<Option<CompletionResponse>> {
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        let uri = params.text_document_position.text_document.uri;
         let items = self
             .state
             .lock()
             .ok()
-            .map(|state| {
-                state
-                    .compiler
+            .map(|mut state| {
+                compiler_for_uri_mut(&mut state, &uri)
                     .completions("")
                     .into_iter()
                     .map(|item| CompletionItem {
@@ -264,7 +286,11 @@ impl LanguageServer for Backend {
         let Some(word) = word else {
             return Ok(None);
         };
-        let Some(info) = self.state.lock().ok().and_then(|state| state.compiler.hover(&word))
+        let Some(info) = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|mut state| compiler_for_uri_mut(&mut state, &uri).hover(&word))
         else {
             return Ok(None);
         };
@@ -279,13 +305,40 @@ impl LanguageServer for Backend {
     }
 }
 
-fn workspace_root(params: &InitializeParams) -> Option<PathBuf> {
-    params
+fn workspace_roots(params: &InitializeParams) -> Vec<PathBuf> {
+    let folders = params
         .workspace_folders
         .as_ref()
-        .and_then(|folders| folders.first())
-        .and_then(|folder| folder.uri.clone().to_file_path().ok())
-        .or_else(|| params.root_uri.clone().and_then(|uri| uri.to_file_path().ok()))
+        .map(|folders| {
+            folders
+                .iter()
+                .filter_map(|folder| folder.uri.clone().to_file_path().ok())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !folders.is_empty() {
+        return folders;
+    }
+    params.root_uri.clone().and_then(|uri| uri.to_file_path().ok()).into_iter().collect()
+}
+
+fn workspace_for_uri(state: &ServerState, uri: &Url) -> Option<PathBuf> {
+    let path = uri.clone().to_file_path().ok()?;
+    state
+        .workspaces
+        .keys()
+        .filter(|root| path.starts_with(root))
+        .max_by_key(|root| root.components().count())
+        .cloned()
+}
+
+fn compiler_for_uri_mut<'a>(state: &'a mut ServerState, uri: &Url) -> &'a mut Compiler {
+    if let Some(root) = workspace_for_uri(state, uri) {
+        if let Some(workspace) = state.workspaces.get_mut(&root) {
+            return &mut workspace.compiler;
+        }
+    }
+    &mut state.compiler
 }
 
 fn compiler_config(file: &ConfigFile) -> CompilerConfig {
@@ -306,17 +359,15 @@ fn load_workspace_config(path: &Path) -> std::result::Result<Option<CompilerConf
     Ok(Some(compiler_config(&file)))
 }
 
-fn reload_workspace_config(state: &mut ServerState) -> std::result::Result<String, String> {
-    let Some(path) = state.config_path.clone() else {
-        return Ok("no workspace configuration path is active".to_owned());
-    };
+fn reload_workspace_config(workspace: &mut WorkspaceState) -> std::result::Result<String, String> {
+    let path = workspace.config_path.clone();
     match load_workspace_config(&path) {
         Ok(Some(config)) => {
-            state.compiler.replace_config(config);
+            workspace.compiler.replace_config(config);
             Ok(format!("reloaded workspace configuration {}", path.display()))
         }
         Ok(None) => {
-            state.compiler.replace_config(CompilerConfig::new());
+            workspace.compiler.replace_config(CompilerConfig::new());
             Ok("workspace configuration removed; using built-in defaults".to_owned())
         }
         Err(error) => Err(error),
@@ -333,26 +384,26 @@ fn compile_document(state: &mut ServerState, uri: &Url, content: &str) -> Vec<Ls
     let source_id = SourceId::new(uri.to_string());
     let source = SourceInput::new(source_id.clone(), content.to_owned()).with_path(uri.path());
     let candidates = extract_candidates(uri, content);
+    let compiler = compiler_for_uri_mut(state, uri);
     match candidates {
         Ok(candidates) => {
-            if let Err(error) = state.compiler.update_source_with_candidates(source, candidates) {
-                state.compiler.remove_source(&source_id);
+            if let Err(error) = compiler.update_source_with_candidates(source, candidates) {
+                compiler.remove_source(&source_id);
                 return vec![error_diagnostic(content, error.to_string(), None)];
             }
         }
         Err(error) => {
-            state.compiler.remove_source(&source_id);
+            compiler.remove_source(&source_id);
             let span = error.offset().and_then(|offset| Span::new(offset, offset));
             return vec![error_diagnostic(content, error.to_string(), span)];
         }
     }
 
-    state
-        .compiler
+    compiler
         .build()
         .diagnostics()
         .iter()
-        .filter(|diagnostic| diagnostic.source().is_some_and(|source| source == &source_id))
+        .filter(|diagnostic| diagnostic.source().is_none_or(|source| source == &source_id))
         .map(|diagnostic| {
             let span = diagnostic.span();
             LspDiagnostic {
@@ -548,9 +599,11 @@ fn offset_at(source: &str, position: Position) -> Option<usize> {
 mod tests {
     use super::{
         compile_document, file_kind, load_workspace_config, lsp_range, offset_at, position_at,
-        reload_workspace_config, word_at_position, FileKind, ServerState,
+        reload_workspace_config, word_at_position, FileKind, ServerState, WorkspaceState,
     };
     use tower_lsp::lsp_types::{NumberOrString, Position, Url};
+    use utilitycss_compiler::BrowserTarget;
+    use utilitycss_compiler::CompilerConfig;
     use utilitycss_span::Span;
 
     #[test]
@@ -610,15 +663,92 @@ mod tests {
             .expect("configuration exists");
         assert!(config.theme().color("brand").is_some());
 
-        let mut state =
-            ServerState { config_path: Some(config_path.clone()), ..Default::default() };
-        reload_workspace_config(&mut state).expect("configuration reloads");
-        assert!(state.compiler.hover("bg-brand").and_then(|info| info.css).is_some());
+        let mut workspace =
+            WorkspaceState { config_path: config_path.clone(), ..Default::default() };
+        reload_workspace_config(&mut workspace).expect("configuration reloads");
+        assert!(workspace.compiler.hover("bg-brand").and_then(|info| info.css).is_some());
 
         std::fs::remove_file(&config_path).expect("configuration removes");
-        reload_workspace_config(&mut state).expect("missing configuration falls back");
-        assert!(state.compiler.hover("bg-brand").and_then(|info| info.css).is_none());
+        reload_workspace_config(&mut workspace).expect("missing configuration falls back");
+        assert!(workspace.compiler.hover("bg-brand").and_then(|info| info.css).is_none());
         std::fs::remove_dir(&root).expect("temporary workspace removes");
+    }
+
+    #[test]
+    fn uses_workspace_specific_configuration_in_multiroot_sessions() {
+        let suffix = std::process::id();
+        let first = std::env::temp_dir().join(format!("utilitycss-lsp-one-{suffix}"));
+        let second = std::env::temp_dir().join(format!("utilitycss-lsp-two-{suffix}"));
+        std::fs::create_dir_all(&first).expect("first workspace exists");
+        std::fs::create_dir_all(&second).expect("second workspace exists");
+        let first_config = first.join("utilitycss.json");
+        let second_config = second.join("utilitycss.json");
+        std::fs::write(&first_config, r##"{"theme":{"colors":{"brand":"#111111"}}}"##)
+            .expect("first configuration writes");
+        std::fs::write(&second_config, r##"{"theme":{"colors":{"brand":"#222222"}}}"##)
+            .expect("second configuration writes");
+
+        let mut state = ServerState::default();
+        for (root, path) in
+            [(first.clone(), first_config.clone()), (second.clone(), second_config.clone())]
+        {
+            let config = load_workspace_config(&path)
+                .expect("configuration parses")
+                .expect("configuration exists");
+            let mut workspace = WorkspaceState { config_path: path, ..Default::default() };
+            workspace.compiler.replace_config(config);
+            state.workspaces.insert(root, workspace);
+        }
+
+        let first_uri = Url::from_file_path(first.join("index.html")).expect("URI is valid");
+        compile_document(&mut state, &first_uri, r#"<div class="bg-brand"></div>"#);
+        let second_uri = Url::from_file_path(second.join("index.html")).expect("URI is valid");
+        compile_document(&mut state, &second_uri, r#"<div class="bg-brand"></div>"#);
+
+        let first_css = state
+            .workspaces
+            .get_mut(&first)
+            .expect("first workspace exists")
+            .compiler
+            .build()
+            .css()
+            .to_owned();
+        let second_css = state
+            .workspaces
+            .get_mut(&second)
+            .expect("second workspace exists")
+            .compiler
+            .build()
+            .css()
+            .to_owned();
+        assert!(first_css.contains("#111111"));
+        assert!(!first_css.contains("#222222"));
+        assert!(second_css.contains("#222222"));
+        assert!(!second_css.contains("#111111"));
+
+        for root in [&first, &second] {
+            std::fs::remove_file(root.join("utilitycss.json")).expect("configuration removes");
+            std::fs::remove_dir(root).expect("workspace removes");
+        }
+    }
+
+    #[test]
+    fn reports_global_browser_compatibility_warnings_for_open_documents() {
+        let uri = Url::parse("file:///src/App.html").expect("URI is valid");
+        let mut state = ServerState::default();
+        state
+            .compiler
+            .replace_config(CompilerConfig::new().with_browser_target(BrowserTarget::Safari15));
+        let diagnostics = compile_document(&mut state, &uri, r#"<div class="blur-sm"></div>"#);
+        assert!(state.compiler.build().diagnostics().iter().any(|diagnostic| {
+            diagnostic.code().as_str() == "browser.unsupported-feature"
+                && diagnostic.source().is_none()
+        }));
+
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code
+                == Some(NumberOrString::String("browser.unsupported-feature".to_owned()))
+        }));
     }
 
     #[test]

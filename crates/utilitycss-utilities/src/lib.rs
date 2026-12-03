@@ -751,22 +751,53 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
     }
     registry.register("line-clamp", UtilityDefinition::line_clamp(137));
 
+    for (name, direction) in [
+        ("bg-gradient-to-t", "to top"),
+        ("bg-gradient-to-tr", "to top right"),
+        ("bg-gradient-to-r", "to right"),
+        ("bg-gradient-to-br", "to bottom right"),
+        ("bg-gradient-to-b", "to bottom"),
+        ("bg-gradient-to-bl", "to bottom left"),
+        ("bg-gradient-to-l", "to left"),
+        ("bg-gradient-to-tl", "to top left"),
+    ] {
+        registry.register(
+            name,
+            UtilityDefinition::composite(
+                vec![(
+                    "background-image".to_owned(),
+                    format!("linear-gradient({direction}, var(--tw-gradient-stops))"),
+                )],
+                156,
+            ),
+        );
+        registry.register(
+            name.replacen("bg-gradient", "bg-linear", 1),
+            UtilityDefinition::composite(
+                vec![(
+                    "background-image".to_owned(),
+                    format!("linear-gradient({direction}, var(--tw-gradient-stops))"),
+                )],
+                156,
+            ),
+        );
+    }
     registry.register(
-        "bg-gradient-to-r",
+        "bg-radial",
         UtilityDefinition::composite(
             vec![(
                 "background-image".to_owned(),
-                "linear-gradient(to right, var(--tw-gradient-stops))".to_owned(),
+                "radial-gradient(var(--tw-gradient-stops))".to_owned(),
             )],
             156,
         ),
     );
     registry.register(
-        "bg-gradient-to-b",
+        "bg-conic",
         UtilityDefinition::composite(
             vec![(
                 "background-image".to_owned(),
-                "linear-gradient(to bottom, var(--tw-gradient-stops))".to_owned(),
+                "conic-gradient(var(--tw-gradient-stops))".to_owned(),
             )],
             156,
         ),
@@ -3847,6 +3878,63 @@ pub fn resolve(
                     }
                 }
             }
+            if matches!(family, "from" | "via" | "to") {
+                let value = required_value(utility.value(), family)?;
+                if let Some(position) = gradient_stop_position(value, family)? {
+                    ensure_no_modifier(utility.modifier(), family)?;
+                    resolved_value = Some(ResolvedValue::RawCss(position.clone()));
+                    return Ok(ResolvedUtility {
+                        selector: escape_class_selector(candidate.raw()),
+                        declarations: vec![CssDeclaration::new(
+                            format!("--tw-gradient-{family}-position"),
+                            position,
+                        )
+                        .with_important(important)],
+                        order: definition.order(),
+                        value: resolved_value,
+                        modifier: resolved_modifier,
+                    });
+                }
+                let base_color = resolve_namespace_value(value, theme, namespace, family)?;
+                let mut color = base_color.clone();
+                if let Some(modifier) = utility.modifier() {
+                    let (css_modifier, typed_modifier) = color_modifier(modifier, family)?;
+                    resolved_modifier = Some(typed_modifier);
+                    color = format!("color-mix(in srgb, {color} {css_modifier}, transparent)");
+                }
+                let transparent = format!("color-mix(in srgb, {base_color} 0%, transparent)");
+                let declarations = match family {
+                    "from" => vec![
+                        CssDeclaration::new("--tw-gradient-from", color.clone())
+                            .with_important(important),
+                        CssDeclaration::new(
+                            "--tw-gradient-stops",
+                            format!(
+                                "var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to, {transparent}) var(--tw-gradient-to-position, 100%)"
+                            ),
+                        )
+                        .with_important(important),
+                    ],
+                    "via" => vec![CssDeclaration::new(
+                        "--tw-gradient-stops",
+                        format!(
+                            "var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), {color} var(--tw-gradient-via-position, 50%), var(--tw-gradient-to, {transparent}) var(--tw-gradient-to-position, 100%)"
+                        ),
+                    )
+                    .with_important(important)],
+                    "to" => vec![CssDeclaration::new("--tw-gradient-to", color.clone())
+                        .with_important(important)],
+                    _ => unreachable!("caller only dispatches gradient stop families"),
+                };
+                resolved_value = Some(ResolvedValue::Color(color));
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations,
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: resolved_modifier,
+                });
+            }
             ensure_no_modifier(utility.modifier(), family)?;
             if family == "text-shadow" && property == "text-shadow" {
                 if let Some(ValueAst::Named(key)) = utility.value() {
@@ -5742,6 +5830,30 @@ fn border_width_value(value: ValueAst<'_>, family: &str) -> Result<String, Utili
     }
 }
 
+fn gradient_stop_position(
+    value: ValueAst<'_>,
+    family: &str,
+) -> Result<Option<String>, UtilityError> {
+    let candidate = match value {
+        ValueAst::Named(name) => Some(name.to_owned()),
+        ValueAst::Arbitrary { content, .. } => Some(safe_arbitrary(content, family)?),
+        ValueAst::TypedArbitrary { hint: "length" | "percentage", content, .. } => {
+            Some(safe_arbitrary(content, family)?)
+        }
+        ValueAst::CustomProperty { hint: Some("length" | "percentage"), name, .. } => {
+            Some(custom_property_reference(name))
+        }
+        _ => None,
+    };
+    let Some(candidate) = candidate else { return Ok(None) };
+    let percentage = candidate
+        .strip_suffix('%')
+        .and_then(|numeric| numeric.parse::<f64>().ok())
+        .is_some_and(|numeric| (0.0..=100.0).contains(&numeric));
+    Ok((percentage || valid_length_value(&candidate, true) || candidate.starts_with("var(--"))
+        .then_some(candidate))
+}
+
 fn border_style_value(value: ValueAst<'_>) -> Option<&'static str> {
     let ValueAst::Named(name) = value else { return None };
     match name {
@@ -6097,6 +6209,60 @@ mod tests {
             let resolved = resolve(&parse(candidate).expect("size is valid"), &theme, &registry)
                 .expect("size resolves");
             assert_eq!(resolved.declarations()[0].value(), "18rem");
+        }
+    }
+
+    #[test]
+    #[test]
+    fn composes_gradient_directions_and_color_stops() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let from = resolve(&parse("from-red-500").expect("from stop is valid"), &theme, &registry)
+            .expect("from stop resolves");
+        assert_eq!(from.declarations()[0].property(), "--tw-gradient-from");
+        assert_eq!(from.declarations()[0].value(), "#ef4444");
+        assert!(from.declarations()[1].value().contains("var(--tw-gradient-from)"));
+        assert!(from.declarations()[1].value().contains("var(--tw-gradient-to,"));
+
+        let via = resolve(&parse("via-blue-500").expect("via stop is valid"), &theme, &registry)
+            .expect("via stop resolves");
+        assert_eq!(via.declarations()[0].property(), "--tw-gradient-stops");
+        assert!(via.declarations()[0].value().contains(", #3b82f6 "));
+
+        let alpha = resolve(
+            &parse("from-red-500/50").expect("alpha from stop is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("alpha from stop resolves");
+        assert!(alpha.declarations()[0].value().contains("color-mix(in srgb, #ef4444 50%"));
+
+        for (candidate, property, value) in [
+            ("from-10%", "--tw-gradient-from-position", "10%"),
+            ("via-30%", "--tw-gradient-via-position", "30%"),
+            ("to-90%", "--tw-gradient-to-position", "90%"),
+            ("from-[2rem]", "--tw-gradient-from-position", "2rem"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("gradient position is valid"), &theme, &registry)
+                    .expect("gradient position resolves");
+            assert_eq!(resolved.declarations()[0].property(), property);
+            assert_eq!(resolved.declarations()[0].value(), value);
+        }
+
+        for candidate in [
+            "bg-gradient-to-t",
+            "bg-gradient-to-tr",
+            "bg-gradient-to-br",
+            "bg-gradient-to-bl",
+            "bg-gradient-to-l",
+            "bg-gradient-to-tl",
+            "bg-linear-to-r",
+            "bg-radial",
+            "bg-conic",
+        ] {
+            resolve(&parse(candidate).expect("gradient direction is valid"), &theme, &registry)
+                .expect("gradient direction resolves");
         }
     }
 

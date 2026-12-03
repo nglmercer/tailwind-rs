@@ -493,5 +493,65 @@
     "profile": "native",
     "candidate": "backface-visible",
     "expected_css": ".backface-visible{backface-visibility:visible;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-gradient-to-tr",
+    "expected_css": ".bg-gradient-to-tr{background-image:linear-gradient(to top right, var(--tw-gradient-stops));}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-linear-to-r",
+    "expected_css": ".bg-linear-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops));}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-radial",
+    "expected_css": ".bg-radial{background-image:radial-gradient(var(--tw-gradient-stops));}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-conic",
+    "expected_css": ".bg-conic{background-image:conic-gradient(var(--tw-gradient-stops));}"
+  },
+  {
+    "profile": "native",
+    "candidate": "from-red-500",
+    "expected_css": ".from-red-500{--tw-gradient-from:#ef4444;--tw-gradient-stops:var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to, color-mix(in srgb, #ef4444 0%, transparent)) var(--tw-gradient-to-position, 100%);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "via-blue-500",
+    "expected_css": ".via-blue-500{--tw-gradient-stops:var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), #3b82f6 var(--tw-gradient-via-position, 50%), var(--tw-gradient-to, color-mix(in srgb, #3b82f6 0%, transparent)) var(--tw-gradient-to-position, 100%);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "to-green-500",
+    "expected_css": ".to-green-500{--tw-gradient-to:#22c55e;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "from-red-500/50",
+    "expected_css": ".from-red-500\\/50{--tw-gradient-from:color-mix(in srgb, #ef4444 50%, transparent);--tw-gradient-stops:var(--tw-gradient-from) var(--tw-gradient-from-position, 0%), var(--tw-gradient-to, color-mix(in srgb, #ef4444 0%, transparent)) var(--tw-gradient-to-position, 100%);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "from-10%",
+    "expected_css": ".from-10\\%{--tw-gradient-from-position:10%;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "via-30%",
+    "expected_css": ".via-30\\%{--tw-gradient-via-position:30%;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "to-90%",
+    "expected_css": ".to-90\\%{--tw-gradient-to-position:90%;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "from-[2rem]",
+    "expected_css": ".from-\\[2rem\\]{--tw-gradient-from-position:2rem;}"
   }
 ]

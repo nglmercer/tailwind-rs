@@ -41,4 +41,12 @@ test("release check does not fail Bun example smoke when workspace install evide
     "Bun example smoke checks must be skipped instead of failed when their workspace dependencies were never installed"
   );
 });
+test("release check runs malformed-input property tests", () => {
+  const source = readFileSync(join(root, "scripts", "release-check.mjs"), "utf8");
+  assert.match(
+    source,
+    /run\("Malformed input property tests", "cargo", \["test", "malformed", "--workspace", "--all-features"\]\)/,
+    "release evidence must include malformed-input property tests"
+  );
+});
 

@@ -648,6 +648,7 @@ fn comment_ranges(bytes: &[u8]) -> Vec<Range<usize>> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
     use utilitycss_scanner::ExtractionMode;
 
     use super::{extract, extract_for_framework, extract_with_mode, Framework};
@@ -801,5 +802,26 @@ mod tests {
         let source = r#"function cn(value) { return value; } cn("flex");"#;
 
         assert!(extract(source).expect("fixture fits").is_empty());
+    }
+
+    proptest! {
+        #[test]
+        fn malformed_input_never_panics_and_preserves_valid_spans(source in any::<String>()) {
+            for framework in [Framework::Html, Framework::Vue, Framework::Svelte, Framework::Astro] {
+                let first = extract_for_framework(&source, framework);
+                let second = extract_for_framework(&source, framework);
+                prop_assert_eq!(first.clone(), second);
+                if let Ok(candidates) = first {
+                    for candidate in candidates {
+                        let start = usize::try_from(candidate.span().start()).expect("span fits");
+                        let end = usize::try_from(candidate.span().end()).expect("span fits");
+                        prop_assert!(end <= source.len());
+                        prop_assert!(source.is_char_boundary(start));
+                        prop_assert!(source.is_char_boundary(end));
+                        prop_assert_eq!(&source[start..end], candidate.raw());
+                    }
+                }
+            }
+        }
     }
 }

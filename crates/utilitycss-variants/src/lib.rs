@@ -647,6 +647,9 @@ fn apply_one(
                 if matches!(name, "min" | "max") {
                     return apply_width_variant(name, value, rule, theme);
                 }
+                if matches!(name, "cq" | "cq-max") {
+                    return apply_container_width_variant(name, value, rule, theme);
+                }
                 return Err(VariantError::new(
                     VariantErrorKind::InvalidValue,
                     name,
@@ -668,6 +671,12 @@ fn apply_one(
                 {
                     return apply_named_relational_variant(prefix, inner, rule, registry);
                 }
+            }
+            if let Some(breakpoint) = name.strip_prefix("cq-max-") {
+                return apply_named_container_width_variant("cq-max", breakpoint, rule, theme);
+            }
+            if let Some(breakpoint) = name.strip_prefix("cq-") {
+                return apply_named_container_width_variant("cq", breakpoint, rule, theme);
             }
             if let Some(breakpoint) = name.strip_prefix("min-") {
                 return apply_named_width_variant("min", breakpoint, rule, theme);
@@ -843,6 +852,55 @@ fn apply_width_variant(
         }
     };
     apply_width_fragment(name, &width, rule)
+}
+
+fn apply_container_width_variant(
+    name: &str,
+    value: ValueAst<'_>,
+    rule: CssRule,
+    theme: &Theme,
+) -> Result<CssRule, VariantError> {
+    if let Some(hint) = value.type_hint() {
+        if hint != "length" {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(hint)));
+        }
+    }
+    let width = match value {
+        ValueAst::Named(key) => resolve_width_value(name, key, theme)?,
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            decode_arbitrary(content).map_err(|_| {
+                VariantError::new(VariantErrorKind::InvalidValue, name, Some(content))
+            })?
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
+        }
+    };
+    apply_container_width_fragment(name, &width, rule)
+}
+
+fn apply_named_container_width_variant(
+    name: &str,
+    key: &str,
+    rule: CssRule,
+    theme: &Theme,
+) -> Result<CssRule, VariantError> {
+    let width = resolve_width_value(name, key, theme)?;
+    apply_container_width_fragment(name, &width, rule)
+}
+
+fn apply_container_width_fragment(
+    name: &str,
+    width: &str,
+    rule: CssRule,
+) -> Result<CssRule, VariantError> {
+    let width = safe_selector(width, name)?;
+    if width.is_empty() {
+        return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(width)));
+    }
+    let prelude =
+        if name == "cq" { format!("(min-width: {width})") } else { format!("(width < {width})") };
+    Ok(CssRule::at_rule(rule.order(), "container", prelude, vec![rule]))
 }
 
 fn apply_named_width_variant(
@@ -1241,7 +1299,7 @@ fn width_variant<'a>(
     theme: &Theme,
 ) -> Option<WidthVariant<'a>> {
     if let Some(value) = value {
-        if !matches!(name, "min" | "max") {
+        if !matches!(name, "min" | "max" | "cq" | "cq-max") {
             return None;
         }
         let (named_key, width) = match value {
@@ -1263,10 +1321,18 @@ fn width_variant<'a>(
             }
             _ => return None,
         };
-        return Some(WidthVariant { is_max: name == "max", named_key, width });
+        return Some(WidthVariant { is_max: matches!(name, "max" | "cq-max"), named_key, width });
     }
     if let Some(width) = theme.breakpoint(name).and_then(breakpoint_width_px) {
         return Some(WidthVariant { is_max: false, named_key: Some(name), width });
+    }
+    if let Some(key) = name.strip_prefix("cq-max-") {
+        let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+        return Some(WidthVariant { is_max: true, named_key: Some(key), width });
+    }
+    if let Some(key) = name.strip_prefix("cq-") {
+        let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
+        return Some(WidthVariant { is_max: false, named_key: Some(key), width });
     }
     if let Some(key) = name.strip_prefix("min-") {
         let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
@@ -1395,6 +1461,22 @@ mod tests {
         let data_rule = apply(&data, base_rule(), &Theme::default(), &VariantRegistry::new())
             .expect("attribute selector is safe");
         assert_eq!(data_rule.selector(), Some(".hover\\:bg-red-500[data-state=open]"));
+    }
+
+    #[test]
+    fn applies_container_width_variants() {
+        for (candidate, expected) in [
+            ("cq-md:p-4", "@container (min-width: 768px){.hover\\:bg-red-500{color:red;}}"),
+            ("cq-max-md:p-4", "@container (width < 768px){.hover\\:bg-red-500{color:red;}}"),
+            ("cq-[30rem]:p-4", "@container (min-width: 30rem){.hover\\:bg-red-500{color:red;}}"),
+        ] {
+            let parsed = parse(candidate).expect("container variant is valid");
+            let rule = apply(&parsed, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("container variant resolves");
+            let mut document = utilitycss_css_ir::CssDocument::new();
+            document.push(rule);
+            assert_eq!(document.to_css(CssSerializationMode::Minified), expected);
+        }
     }
 
     #[test]

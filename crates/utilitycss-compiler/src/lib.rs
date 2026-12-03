@@ -2256,6 +2256,24 @@ mod tests {
     }
 
     #[test]
+    fn container_variants_emit_container_queries_in_width_order() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="container-type-inline-size cq-lg:p-6 cq-md:p-2 cq-max-lg:m-2 cq-max-md:m-6"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("container-type:inline-size"));
+        assert!(css.contains("@container (min-width: 768px)"));
+        assert!(css.find(r".cq-md\:p-2").unwrap() < css.find(r".cq-lg\:p-6").unwrap());
+        assert!(css.find(r".cq-max-lg\:m-2").unwrap() < css.find(r".cq-max-md\:m-6").unwrap());
+    }
+
+    #[test]
     fn width_variants_cascade_from_outer_to_inner_widths() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

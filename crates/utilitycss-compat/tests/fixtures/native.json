@@ -628,5 +628,20 @@
     "profile": "native",
     "candidate": "drop-shadow-xs",
     "expected_css": ".drop-shadow-xs{--tw-drop-shadow:drop-shadow(0 1px 1px rgb(0 0 0 / 0.05));filter:var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-drop-shadow,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-[paint(foo)]",
+    "expected_css": ".bg-\\[paint\\(foo\\)\\]{background-image:paint(foo);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-[none,url(x)]",
+    "expected_css": ".bg-\\[none\\,url\\(x\\)\\]{background-image:none,url(x);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-[var(--a),linear-gradient(red,blue)]",
+    "expected_css": ".bg-\\[var\\(--a\\)\\,linear-gradient\\(red\\,blue\\)\\]{background-image:var(--a),linear-gradient(red,blue);}"
   }
 ]

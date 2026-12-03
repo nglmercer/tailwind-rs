@@ -4730,22 +4730,45 @@ fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<Stri
 }
 
 fn is_background_image_value(value: &str) -> bool {
-    let value = value.trim_start().to_ascii_lowercase();
-    [
-        "url(",
-        "image-set(",
-        "-webkit-image-set(",
-        "linear-gradient(",
-        "radial-gradient(",
-        "conic-gradient(",
-        "repeating-linear-gradient(",
-        "repeating-radial-gradient(",
-        "repeating-conic-gradient(",
-        "cross-fade(",
-        "element(",
-    ]
-    .iter()
-    .any(|prefix| value.starts_with(prefix))
+    top_level_comma_parts(value).iter().any(|part| {
+        let part = part.trim_start().to_ascii_lowercase();
+        part == "none"
+            || [
+                "url(",
+                "image-set(",
+                "-webkit-image-set(",
+                "linear-gradient(",
+                "radial-gradient(",
+                "conic-gradient(",
+                "repeating-linear-gradient(",
+                "repeating-radial-gradient(",
+                "repeating-conic-gradient(",
+                "cross-fade(",
+                "element(",
+                "paint(",
+            ]
+            .iter()
+            .any(|prefix| part.starts_with(prefix))
+    })
+}
+
+fn top_level_comma_parts(value: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0_u32;
+    for (index, character) in value.char_indices() {
+        match character {
+            '(' | '[' => depth = depth.saturating_add(1),
+            ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&value[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&value[start..]);
+    parts
 }
 
 fn custom_property_reference(name: &str) -> String {

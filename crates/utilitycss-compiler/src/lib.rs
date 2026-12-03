@@ -1827,6 +1827,9 @@ fn is_ring_custom_property(name: &str) -> bool {
             | "--tw-inset-shadow"
             | "--tw-inset-shadow-colored"
             | "--tw-inset-shadow-color"
+            | "--tw-text-shadow"
+            | "--tw-text-shadow-colored"
+            | "--tw-text-shadow-color"
             | "--tw-shadow"
             | "--tw-shadow-colored"
     )
@@ -1958,6 +1961,8 @@ pub fn composable_custom_property_reset_rule_with_layout(
                 ("--tw-inset-ring-color", "currentColor"),
                 ("--tw-inset-shadow", "0 0 #0000"),
                 ("--tw-inset-shadow-colored", "0 0 #0000"),
+                ("--tw-text-shadow", "0 0 #0000"),
+                ("--tw-text-shadow-colored", "0 0 #0000"),
                 ("--tw-shadow", "0 0 #0000"),
                 ("--tw-shadow-colored", "0 0 #0000"),
             ]

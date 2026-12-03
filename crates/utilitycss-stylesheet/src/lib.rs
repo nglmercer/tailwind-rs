@@ -151,6 +151,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         diagnostics,
         uses_filter_custom_properties: false,
         uses_transform_custom_properties: false,
+        uses_ring_custom_properties: false,
     };
     let document = match parse_nodes(&mut transformer, 0, content.len(), ScopeKind::Root) {
         Ok(nodes) => nodes,
@@ -168,10 +169,14 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         }
     };
     let mut css = serialize_nodes(&document, mode, 0, &mut CssSerializationContext { mode });
-    if transformer.uses_filter_custom_properties || transformer.uses_transform_custom_properties {
+    if transformer.uses_filter_custom_properties
+        || transformer.uses_transform_custom_properties
+        || transformer.uses_ring_custom_properties
+    {
         let reset_rule = composable_custom_property_reset_rule(
             transformer.uses_filter_custom_properties,
             transformer.uses_transform_custom_properties,
+            transformer.uses_ring_custom_properties,
         );
         transformer
             .diagnostics
@@ -187,7 +192,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         );
     }
     StylesheetOutput::new(css, transformer.diagnostics).with_composable_reset(
-        transformer.uses_filter_custom_properties || transformer.uses_transform_custom_properties,
+        transformer.uses_filter_custom_properties
+            || transformer.uses_transform_custom_properties
+            || transformer.uses_ring_custom_properties,
     )
 }
 
@@ -211,6 +218,7 @@ struct Transformer<'a> {
     diagnostics: Vec<Diagnostic>,
     uses_filter_custom_properties: bool,
     uses_transform_custom_properties: bool,
+    uses_ring_custom_properties: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -852,6 +860,8 @@ fn transform_style_body(
                             output.uses_filter_custom_properties;
                         transformer.uses_transform_custom_properties |=
                             output.uses_transform_custom_properties;
+                        transformer.uses_ring_custom_properties |=
+                            output.uses_ring_custom_properties;
                         transformer.diagnostics.extend(output.diagnostics);
                         let mut declarations = Vec::new();
                         for rule in output.rules {
@@ -1269,6 +1279,19 @@ mod tests {
             imported.css().find(".button").expect("button rule is emitted")
                 < imported.css().find("@layer utilitycss-reset{").expect("reset block is emitted")
         );
+    }
+
+    #[test]
+    fn composable_ring_apply_emits_a_custom_property_reset() {
+        let output = transform(".button { @apply ring ring-offset-2 shadow-md; }");
+
+        assert!(output.diagnostics().is_empty());
+        assert!(output.css().starts_with("@layer utilitycss-reset;"));
+        assert!(output.css().contains("--tw-ring-width:3px"));
+        assert!(output.css().contains("--tw-ring-offset-width:2px"));
+        assert!(output.css().contains("--tw-shadow:0 4px 6px -1px"));
+        assert!(output.css().contains("--tw-ring-width:0px"));
+        assert!(output.uses_composable_reset());
     }
 
     #[test]

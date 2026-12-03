@@ -279,6 +279,18 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         registry.register(family, UtilityDefinition::filter(kind, false, 181));
     }
     registry.register("drop-shadow", UtilityDefinition::drop_shadow(181));
+    registry.register("ring", UtilityDefinition::ring(false, 181));
+    registry.register("ring-offset", UtilityDefinition::ring(true, 181));
+    registry.register(
+        "ring-inset",
+        UtilityDefinition::composite(
+            vec![
+                ("--tw-ring-inset".to_owned(), "inset".to_owned()),
+                ("box-shadow".to_owned(), ring_composition().to_owned()),
+            ],
+            181,
+        ),
+    );
     for (family, kind) in [
         ("backdrop-blur", FilterKind::Blur),
         ("backdrop-brightness", FilterKind::Brightness),
@@ -1194,6 +1206,13 @@ pub enum UtilityDefinition {
         /// Stable utility ordering rank.
         order: u16,
     },
+    /// A composable ring width or color utility.
+    Ring {
+        /// Whether this utility writes ring-offset variables.
+        offset: bool,
+        /// Stable utility ordering rank.
+        order: u16,
+    },
     /// A padding or margin utility.
     Spacing {
         /// Whether the utility writes padding or margin.
@@ -1349,6 +1368,12 @@ impl UtilityDefinition {
         Self::Transform { operation, order }
     }
 
+    /// Creates a composable ring utility.
+    #[must_use]
+    pub const fn ring(offset: bool, order: u16) -> Self {
+        Self::Ring { offset, order }
+    }
+
     /// Creates a functional one-property utility backed by a value namespace.
     #[must_use]
     pub fn functional(
@@ -1395,6 +1420,11 @@ impl UtilityDefinition {
             Self::Transform { operation, order } => {
                 hash = hash_tag(hash, 21);
                 hash = hash_tag(hash, transform_operation_tag(*operation));
+                hash_u16(hash, *order)
+            }
+            Self::Ring { offset, order } => {
+                hash = hash_tag(hash, 22);
+                hash = hash_bool(hash, *offset);
                 hash_u16(hash, *order)
             }
             Self::Spacing { margin, edge, order } => {
@@ -1473,6 +1503,7 @@ impl UtilityDefinition {
             | Self::Filter { order, .. }
             | Self::DropShadow { order }
             | Self::Transform { order, .. }
+            | Self::Ring { order, .. }
             | Self::Spacing { order, .. }
             | Self::Gap { order, .. }
             | Self::Size { order, .. }
@@ -1934,6 +1965,26 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                     "Emits a composable transform operation".to_owned(),
                 )
             }
+            UtilityDefinition::Ring { offset, .. } => (
+                ValueSchema::new(ValueNamespace::Raw, !offset, ArbitraryPolicy::Allowed),
+                NegativePolicy::Unsupported,
+                ArbitraryPolicy::Allowed,
+                vec![
+                    CssProperty::new(if *offset {
+                        "--tw-ring-offset-width"
+                    } else {
+                        "--tw-ring-width"
+                    }),
+                    CssProperty::new(if *offset {
+                        "--tw-ring-offset-color"
+                    } else {
+                        "--tw-ring-color"
+                    }),
+                    CssProperty::new("box-shadow"),
+                ],
+                UtilityCategory::Effects,
+                "Emits a composable ring shadow".to_owned(),
+            ),
             UtilityDefinition::Spacing { margin, edge, .. } => (
                 ValueSchema::new(ValueNamespace::Spacing, true, ArbitraryPolicy::Allowed),
                 NegativePolicy::Allowed,
@@ -2096,13 +2147,14 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 format!("Sets {property}"),
             ),
         };
-    let modifier_schema = if matches!(definition, UtilityDefinition::Color { .. }) {
-        ModifierSchema::optional(ValueNamespace::Percentage, "Optional color alpha modifier")
-    } else if name.starts_with("shadow") {
-        ModifierSchema::utility_specific("Optional shadow alpha modifier")
-    } else {
-        ModifierSchema::unsupported()
-    };
+    let modifier_schema =
+        if matches!(definition, UtilityDefinition::Color { .. } | UtilityDefinition::Ring { .. }) {
+            ModifierSchema::optional(ValueNamespace::Percentage, "Optional color alpha modifier")
+        } else if name.starts_with("shadow") {
+            ModifierSchema::utility_specific("Optional shadow alpha modifier")
+        } else {
+            ModifierSchema::unsupported()
+        };
     let value_schema = if value_schema.description.is_empty() {
         let namespace = value_schema.namespace.as_str();
         value_schema.with_description(format!("{namespace} values"))
@@ -2602,7 +2654,26 @@ pub fn resolve(
                 resolved_modifier = Some(typed_modifier);
             }
             resolved_value = Some(ResolvedValue::RawCss(rendered_value.clone()));
-            vec![CssDeclaration::new(property.clone(), rendered_value).with_important(important)]
+            if property == "box-shadow" && is_css_wide_keyword(&rendered_value) {
+                let shadow = if is_reverting_keyword(&rendered_value) {
+                    rendered_value.as_str()
+                } else {
+                    "0 0 #0000"
+                };
+                vec![
+                    CssDeclaration::new("--tw-shadow", shadow).with_important(important),
+                    CssDeclaration::new(property.clone(), rendered_value).with_important(important),
+                ]
+            } else if property == "box-shadow" {
+                let shadow =
+                    if is_none_shadow(&rendered_value) { "0 0 #0000" } else { &rendered_value };
+                vec![
+                    CssDeclaration::new("--tw-shadow", shadow).with_important(important),
+                    declaration_with_dependencies("box-shadow", ring_composition(), important),
+                ]
+            } else {
+                vec![CssDeclaration::new(property.clone(), rendered_value).with_important(important)]
+            }
         }
         UtilityDefinition::Composite { declarations, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
@@ -2633,6 +2704,49 @@ pub fn resolve(
                     Ok(declaration_with_dependencies(property.clone(), value.clone(), important))
                 })
                 .collect::<Result<Vec<_>, _>>()?
+        }
+        UtilityDefinition::Ring { offset, .. } => {
+            if utility.is_negative() {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
+            let Some(value) = utility.value() else {
+                if *offset {
+                    return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
+                }
+                ensure_no_modifier(utility.modifier(), family)?;
+                resolved_value = Some(ResolvedValue::Length("3px".to_owned()));
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations: ring_declarations("--tw-ring-width", "3px", important),
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: None,
+                });
+            };
+            let is_width = ring_value_is_width(value, theme);
+            if is_width {
+                ensure_no_modifier(utility.modifier(), family)?;
+                let width = ring_width_value(value, family)?;
+                resolved_value = Some(ResolvedValue::Length(width.clone()));
+                let property = if *offset { "--tw-ring-offset-width" } else { "--tw-ring-width" };
+                ring_declarations(property, &width, important)
+            } else {
+                let color = color_value(value, theme, family, ColorKind::Border)?;
+                let color = if let Some(modifier) = utility.modifier() {
+                    let (alpha, typed_modifier) = color_modifier(modifier, family)?;
+                    resolved_modifier = Some(typed_modifier);
+                    format!("color-mix(in srgb, {color} {alpha}, transparent)")
+                } else {
+                    color
+                };
+                resolved_value = Some(ResolvedValue::Color(color.clone()));
+                let property = if *offset { "--tw-ring-offset-color" } else { "--tw-ring-color" };
+                ring_declarations(property, &color, important)
+            }
         }
         UtilityDefinition::Transform { operation, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
@@ -3204,6 +3318,68 @@ pub fn resolve(
     })
 }
 
+fn is_css_wide_keyword(value: &str) -> bool {
+    ["inherit", "initial", "revert", "revert-layer", "unset"]
+        .into_iter()
+        .any(|keyword| value.trim().eq_ignore_ascii_case(keyword))
+}
+
+fn is_reverting_keyword(value: &str) -> bool {
+    value.trim().eq_ignore_ascii_case("revert") || value.trim().eq_ignore_ascii_case("revert-layer")
+}
+
+fn is_none_shadow(value: &str) -> bool {
+    value.trim().eq_ignore_ascii_case("none")
+}
+
+fn ring_composition() -> &'static str {
+    "var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), var(--tw-shadow,0 0 #0000)"
+}
+
+fn ring_declarations(property: &str, value: &str, important: bool) -> Vec<CssDeclaration> {
+    vec![
+        CssDeclaration::new(property, value).with_important(important),
+        declaration_with_dependencies("box-shadow", ring_composition(), important),
+    ]
+}
+
+fn ring_value_is_width(value: ValueAst<'_>, theme: &Theme) -> bool {
+    match value {
+        ValueAst::Named(key) => key.parse::<f64>().is_ok() && theme.color(key).is_none(),
+        ValueAst::Arbitrary { content, .. } => {
+            safe_arbitrary(content, "ring").is_ok_and(|value| valid_length_value(&value, true))
+        }
+        ValueAst::TypedArbitrary { hint, .. } => hint == "length",
+        ValueAst::Fraction { .. } => false,
+    }
+}
+
+fn ring_width_value(value: ValueAst<'_>, family: &str) -> Result<String, UtilityError> {
+    match value {
+        ValueAst::Named(key) => {
+            let numeric = key
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .ok_or_else(|| {
+                    UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(key))
+                })?;
+            Ok(format!("{}px", css_number(numeric)))
+        }
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            let value = safe_arbitrary(content, family)?;
+            if valid_length_value(&value, true) {
+                Ok(if value == "0" { "0px".to_owned() } else { value })
+            } else {
+                Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content)))
+            }
+        }
+        ValueAst::Fraction { numerator, .. } => {
+            Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
+        }
+    }
+}
+
 fn transform_composition() -> &'static str {
     "translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1))"
 }
@@ -3625,6 +3801,7 @@ fn validate_typed_value(
                 matches!(hint, "length" | "percentage")
             }
         }
+        UtilityDefinition::Ring { .. } => matches!(hint, "length" | "color"),
         UtilityDefinition::Functional { namespace, .. } => typed_namespace_accepts(namespace, hint),
         UtilityDefinition::Static { .. }
         | UtilityDefinition::Composite { .. }
@@ -5287,5 +5464,158 @@ mod tests {
         )
         .expect_err("padding does not define a modifier");
         assert_eq!(error.kind(), UtilityErrorKind::UnsupportedModifier);
+    }
+    #[test]
+    fn resolves_composable_ring_utilities() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let ring = resolve(&parse("ring").expect("ring is valid"), &theme, &registry)
+            .expect("bare ring resolves");
+        assert_eq!(ring.declarations()[0].property(), "--tw-ring-width");
+        assert_eq!(ring.declarations()[0].value(), "3px");
+        assert_eq!(ring.declarations()[1].property(), "box-shadow");
+        let descriptor = registry.descriptor("ring").expect("ring descriptor exists");
+        assert!(descriptor
+            .emitted_properties
+            .iter()
+            .any(|property| property.as_str() == "--tw-ring-color"));
+        assert!(!descriptor.modifier_schema.required);
+
+        let ring_4 = resolve(&parse("ring-4").expect("ring width is valid"), &theme, &registry)
+            .expect("numeric ring width resolves");
+        assert_eq!(ring_4.declarations()[0].value(), "4px");
+
+        let arbitrary = resolve(
+            &parse("ring-[0.5rem]").expect("arbitrary ring width is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("arbitrary ring width resolves");
+        assert_eq!(arbitrary.declarations()[0].value(), "0.5rem");
+
+        let color =
+            resolve(&parse("ring-red-500/50").expect("ring color is valid"), &theme, &registry)
+                .expect("ring color resolves");
+        assert_eq!(color.declarations()[0].property(), "--tw-ring-color");
+        assert!(color.declarations()[0].value().contains("color-mix"));
+        assert_eq!(color.modifier().map(|value| value.css()), Some("50%"));
+
+        let offset_width = resolve(
+            &parse("ring-offset-2").expect("ring offset width is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("ring offset width resolves");
+        assert_eq!(offset_width.declarations()[0].property(), "--tw-ring-offset-width");
+        assert_eq!(offset_width.declarations()[0].value(), "2px");
+
+        let offset_color = resolve(
+            &parse("ring-offset-red-500").expect("ring offset color is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("ring offset color resolves");
+        assert_eq!(offset_color.declarations()[0].property(), "--tw-ring-offset-color");
+
+        let inset = resolve(&parse("ring-inset").expect("ring inset is valid"), &theme, &registry)
+            .expect("ring inset resolves");
+        assert_eq!(inset.declarations()[0].property(), "--tw-ring-inset");
+        assert_eq!(inset.declarations()[0].value(), "inset");
+        assert_eq!(inset.declarations()[1].property(), "box-shadow");
+
+        let typed_width = resolve(
+            &parse("ring-[length:var(--ring-size)]").expect("typed ring width is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("typed ring width resolves");
+        assert_eq!(typed_width.declarations()[0].property(), "--tw-ring-width");
+
+        let typed_color = resolve(
+            &parse("ring-[color:var(--brand)]").expect("typed ring color is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("typed ring color resolves");
+        assert_eq!(typed_color.declarations()[0].property(), "--tw-ring-color");
+        assert_eq!(typed_color.declarations()[0].value(), "var(--brand)");
+
+        let zero = resolve(&parse("ring-[0]").expect("zero ring is valid"), &theme, &registry)
+            .expect("zero ring width resolves");
+        assert_eq!(zero.declarations()[0].value(), "0px");
+        let zero_offset = resolve(
+            &parse("ring-offset-[0]").expect("zero ring offset is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("zero ring offset width resolves");
+        assert_eq!(zero_offset.declarations()[0].value(), "0px");
+
+        assert!(resolve(&parse("ring-1/2").expect("candidate parses"), &theme, &registry).is_err());
+        assert!(
+            resolve(&parse("ring-offset").expect("candidate parses"), &theme, &registry).is_err()
+        );
+    }
+
+    #[test]
+    fn shadow_utilities_compose_with_ring_variables() {
+        let resolved = resolve(
+            &parse("shadow-md").expect("shadow is valid"),
+            &Theme::default(),
+            &UtilityRegistry::default(),
+        )
+        .expect("shadow resolves");
+        assert_eq!(resolved.declarations()[0].property(), "--tw-shadow");
+        assert_eq!(resolved.declarations()[1].property(), "box-shadow");
+        assert!(resolved.declarations()[1].value().contains("--tw-ring-width"));
+        assert!(resolved.declarations()[1]
+            .dependencies()
+            .iter()
+            .any(|dependency| dependency.name == "--tw-shadow"));
+
+        let none = resolve(
+            &parse("shadow-none").expect("shadow none is valid"),
+            &Theme::default(),
+            &UtilityRegistry::default(),
+        )
+        .expect("shadow none resolves");
+        assert_eq!(none.declarations().len(), 2);
+        assert_eq!(none.declarations()[0].property(), "--tw-shadow");
+        assert_eq!(none.declarations()[0].value(), "0 0 #0000");
+        assert_eq!(none.declarations()[1].property(), "box-shadow");
+        assert!(none.declarations()[1].value().contains("--tw-ring-width"));
+
+        let theme = Theme::builder().shadow("md", "inherit").build();
+        let inherited = resolve(
+            &parse("shadow-md").expect("shadow is valid"),
+            &theme,
+            &UtilityRegistry::default(),
+        )
+        .expect("inheriting shadow resolves");
+        assert_eq!(inherited.declarations().len(), 2);
+        assert_eq!(inherited.declarations()[0].property(), "--tw-shadow");
+        assert_eq!(inherited.declarations()[0].value(), "0 0 #0000");
+        assert_eq!(inherited.declarations()[1].property(), "box-shadow");
+        assert_eq!(inherited.declarations()[1].value(), "inherit");
+
+        let uppercase_theme = Theme::builder().shadow("md", " INHERIT ").build();
+        let uppercase = resolve(
+            &parse("shadow-md").expect("shadow is valid"),
+            &uppercase_theme,
+            &UtilityRegistry::default(),
+        )
+        .expect("case-insensitive CSS-wide shadow resolves");
+        assert_eq!(uppercase.declarations()[1].value(), " INHERIT ");
+
+        let reverting_theme = Theme::builder().shadow("md", "revert-layer").build();
+        let reverting = resolve(
+            &parse("shadow-md").expect("shadow is valid"),
+            &reverting_theme,
+            &UtilityRegistry::default(),
+        )
+        .expect("reverting shadow resolves");
+        assert_eq!(reverting.declarations()[0].value(), "revert-layer");
+        assert_eq!(reverting.declarations()[1].value(), "revert-layer");
     }
 }

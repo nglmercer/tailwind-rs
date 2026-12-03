@@ -76,7 +76,7 @@ fn benchmark_spans(iterations: u32) {
 }
 
 fn benchmark_scan_and_parse(iterations: u32) {
-    let source = r#"<div class="flex gap-4 p-4 hover:bg-red-500/50 md:grid"></div>"#;
+    let source = r#"<div class="flex gap-4 p-4 hover:bg-red-500/50 md:grid ring ring-offset-2 shadow-md"></div>"#;
     let started = Instant::now();
     let mut scanned = 0_u64;
     let mut parsed = 0_u64;
@@ -99,7 +99,7 @@ fn benchmark_scan_and_parse(iterations: u32) {
 
 fn benchmark_compiler(iterations: u32) {
     let source_id = SourceId::new("src/app.html");
-    let source = r#"<main class="flex gap-4 p-4 hover:bg-red-500/50 md:grid"></main>"#;
+    let source = r#"<main class="flex gap-4 p-4 hover:bg-red-500/50 md:grid ring ring-offset-2 shadow-md"></main>"#;
 
     let started = Instant::now();
     let mut css_bytes = 0_u64;

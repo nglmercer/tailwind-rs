@@ -948,6 +948,7 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "scale-z",
     "skew-x",
     "skew-y",
+    "ring-offset",
     "max-w",
     "min-w",
     "max-h",

@@ -19,10 +19,10 @@ use utilitycss_span::{validate_source_len, SourceSizeError};
 use utilitycss_span::{SourceId, Span};
 use utilitycss_syntax::{parse, CandidateAstOwned, GRAMMAR_VERSION};
 use utilitycss_theme::Theme;
-use utilitycss_utilities::{resolve, UtilityErrorKind, UtilityRegistry};
+use utilitycss_utilities::{resolve, ResolvedUtility, UtilityErrorKind, UtilityRegistry};
 use utilitycss_variants::{
-    apply, container_width_constraint_ordering, validate_selector, width_variant_ordering,
-    VariantRegistry,
+    apply, container_width_constraint_ordering, ordered_theme_breakpoints, validate_selector,
+    width_variant_ordering, VariantRegistry,
 };
 
 pub use utilitycss_css_ir::{BrowserSupportReport, BrowserTarget, CssFeature};
@@ -686,7 +686,7 @@ impl CompileStats {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CandidateCacheEntry {
-    rule: Option<utilitycss_css_ir::CssRule>,
+    rules: Vec<utilitycss_css_ir::CssRule>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -859,7 +859,7 @@ impl Compiler {
             } else {
                 stats.candidates_parsed += 1;
             }
-            if let Some(rule) = entry.rule {
+            for rule in entry.rules {
                 stats.rules_generated += 1;
                 uses_filter_custom_properties =
                     uses_filter_custom_properties || rule_uses_filter_custom_properties(&rule);
@@ -921,7 +921,7 @@ impl Compiler {
         selector: &str,
         source: SourceId,
         span: Span,
-    ) -> Result<utilitycss_css_ir::CssRule, Diagnostic> {
+    ) -> Result<Vec<utilitycss_css_ir::CssRule>, Diagnostic> {
         if selector.trim().is_empty() {
             return Err(apply_diagnostic(
                 "apply.invalid-selector",
@@ -963,38 +963,22 @@ impl Compiler {
                 apply_diagnostic(code, error.to_string(), source.clone(), span, help)
             })?;
 
-        let utility_order = utility.order();
-        let width_order =
-            width_variant_ordering(&candidate, self.config.theme(), self.config.variants());
-        let container_width_order =
-            container_width_constraint_ordering(&candidate, self.config.theme());
-        let tie_breaker = stable_hash(raw.as_bytes());
-        let Some(rule) = utility.into_rule(tie_breaker).with_selector(selector.to_owned()) else {
-            return Err(apply_diagnostic(
-                "apply.invalid-selector",
-                format!("cannot compose `{raw}` into a style selector"),
-                source,
+        lower_candidate_rules(
+            &candidate,
+            utility,
+            Some(selector),
+            self.config.theme(),
+            self.config.variants(),
+        )
+        .map_err(|error| {
+            apply_diagnostic(
+                "apply.variant-error",
+                error.to_string(),
+                source.clone(),
                 span,
-                Some("use @apply inside a CSS style rule"),
-            ));
-        };
-        let rule = apply(&candidate, rule, self.config.theme(), self.config.variants()).map_err(
-            |error| {
-                apply_diagnostic(
-                    "apply.variant-error",
-                    error.to_string(),
-                    source.clone(),
-                    span,
-                    Some("use a variant supported by the active variant registry"),
-                )
-            },
-        )?;
-        let variant_order = self.config.variants().order(&candidate, self.config.theme());
-        Ok(rule.with_order(
-            OrderKey::new(0, variant_order, utility_order, tie_breaker)
-                .with_width_order(width_order)
-                .with_container_width_order(container_width_order),
-        ))
+                Some("use a variant supported by the active variant registry"),
+            )
+        })
     }
 
     /// Compiles all candidates in one explicit composition batch.
@@ -1009,7 +993,7 @@ impl Compiler {
                 input.source.clone(),
                 candidate.span(),
             ) {
-                Ok(rule) => rules.push(rule),
+                Ok(composed) => rules.extend(composed),
                 Err(diagnostic) => diagnostics.push(diagnostic),
             }
         }
@@ -1139,13 +1123,14 @@ impl Compiler {
         if let Some(value) = parsed.utility().value() {
             provenance.push(value_provenance(&parsed, value, config));
         }
-        let utility_order = utility.order();
-        let width_order = width_variant_ordering(&parsed, config.theme(), config.variants());
-        let container_width_order = container_width_constraint_ordering(&parsed, config.theme());
-        let tie_breaker = stable_hash(request.candidate.as_bytes());
-        let rule = utility.into_rule(tie_breaker);
-        let rule = match apply(&parsed, rule, config.theme(), config.variants()) {
-            Ok(rule) => rule,
+        let rules = match lower_candidate_rules(
+            &parsed,
+            utility,
+            None,
+            config.theme(),
+            config.variants(),
+        ) {
+            Ok(rules) => rules,
             Err(error) => {
                 let diagnostic = error.to_diagnostic(SourceId::new(""), Span::empty(0));
                 let alternatives = candidate_alternatives(
@@ -1168,21 +1153,18 @@ impl Compiler {
                 };
             }
         };
-        let variant_order = config.variants().order(&parsed, config.theme());
-        let ordered_rule = rule.with_order(
-            OrderKey::new(0, variant_order, utility_order, tie_breaker)
-                .with_width_order(width_order)
-                .with_container_width_order(container_width_order),
-        );
-        let browser_report = ordered_rule.browser_support(config.browser_target());
-        let diagnostics = browser_diagnostics(&browser_report);
-        let status = if browser_report.is_supported() {
-            ResolutionStatus::Valid
-        } else {
-            ResolutionStatus::UnsupportedBrowser
-        };
+        let mut diagnostics = Vec::new();
+        let mut supported = true;
         let mut document = CssDocument::new();
-        document.push(ordered_rule);
+        for rule in rules {
+            let browser_report = rule.browser_support(config.browser_target());
+            supported = supported && browser_report.is_supported();
+            diagnostics.extend(browser_diagnostics(&browser_report));
+            document.push(rule);
+        }
+        diagnostics.dedup();
+        let status =
+            if supported { ResolutionStatus::Valid } else { ResolutionStatus::UnsupportedBrowser };
         ExplainResult {
             candidate: candidate_text,
             grammar_version: GRAMMAR_VERSION,
@@ -1660,8 +1642,9 @@ impl Compiler {
         }
         if remove_candidate {
             self.candidate_sources.remove(raw);
-            self.candidate_cache.remove(raw);
-            self.pending_stats.rules_removed += 1;
+            let removed_rules =
+                self.candidate_cache.remove(raw).map_or(0, |entry| entry.rules.len());
+            self.pending_stats.rules_removed += removed_rules;
         }
     }
 }
@@ -1909,6 +1892,82 @@ fn source_size_error(error: SourceSizeError) -> CompilerError {
     CompilerError::SourceTooLarge { length: error.length() }
 }
 
+fn container_rule_bases(base: CssRule, theme: &Theme) -> Vec<(CssRule, u16)> {
+    let Some(selector) = base.selector().map(str::to_owned) else {
+        return vec![(base, 0)];
+    };
+    let important = base
+        .declarations()
+        .and_then(|declarations| declarations.first())
+        .is_some_and(CssDeclaration::is_important);
+    let mut rules = vec![(base.clone(), 0)];
+    for (index, (_, breakpoint)) in ordered_theme_breakpoints(theme)
+        .into_iter()
+        .filter(|(_, breakpoint)| validate_selector(breakpoint).is_ok())
+        .enumerate()
+    {
+        let order_delta = u16::try_from(index.saturating_add(1)).unwrap_or(u16::MAX);
+        let child = CssRule::style(
+            base.order(),
+            selector.clone(),
+            vec![CssDeclaration::new("max-width", breakpoint).with_important(important)],
+        );
+        rules.push((
+            CssRule::at_rule(
+                base.order(),
+                "media",
+                format!("(min-width: {breakpoint})"),
+                vec![child],
+            ),
+            order_delta,
+        ));
+    }
+    rules
+}
+
+fn lower_candidate_rules(
+    candidate: &utilitycss_syntax::CandidateAst<'_>,
+    utility: ResolvedUtility,
+    selector_override: Option<&str>,
+    theme: &Theme,
+    variants: &VariantRegistry,
+) -> Result<Vec<CssRule>, utilitycss_variants::VariantError> {
+    let utility_order = utility.order();
+    let width_order = width_variant_ordering(candidate, theme, variants);
+    let container_width_order = container_width_constraint_ordering(candidate, theme);
+    let tie_breaker = stable_hash(candidate.raw().as_bytes());
+    let builtin_container = candidate.utility().raw() == "container"
+        && utility.order() == 9
+        && utility.declarations().len() == 1
+        && utility.declarations()[0].property() == "width"
+        && utility.declarations()[0].value() == "100%";
+    let base = utility.into_rule(tie_breaker);
+    let base = if let Some(selector) = selector_override {
+        base.with_selector(selector.to_owned()).unwrap_or(base)
+    } else {
+        base
+    };
+    let bases = if builtin_container { container_rule_bases(base, theme) } else { vec![(base, 0)] };
+    let variant_order = variants.order(candidate, theme);
+    let mut rules = Vec::new();
+    for (base, order_delta) in bases {
+        let rule = apply(candidate, base, theme, variants)?;
+        rules.push(
+            rule.with_order(
+                OrderKey::new(
+                    0,
+                    variant_order,
+                    utility_order,
+                    tie_breaker.saturating_add(u64::from(order_delta)),
+                )
+                .with_width_order(width_order)
+                .with_container_width_order(container_width_order),
+            ),
+        );
+    }
+    Ok(rules)
+}
+
 fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry {
     let diagnostic_source = SourceId::new("");
     let diagnostic_span = Span::empty(0);
@@ -1916,7 +1975,7 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
         Ok(candidate) => candidate,
         Err(error) => {
             return CandidateCacheEntry {
-                rule: None,
+                rules: Vec::new(),
                 diagnostics: vec![error.to_diagnostic(diagnostic_source, diagnostic_span)],
             };
         }
@@ -1924,37 +1983,31 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
     let utility = match resolve(&candidate, config.theme(), config.utilities()) {
         Ok(utility) => utility,
         Err(error) if error.kind() == UtilityErrorKind::UnknownUtility => {
-            return CandidateCacheEntry { rule: None, diagnostics: Vec::new() };
+            return CandidateCacheEntry { rules: Vec::new(), diagnostics: Vec::new() };
         }
         Err(error) => {
             return CandidateCacheEntry {
-                rule: None,
+                rules: Vec::new(),
                 diagnostics: vec![error.to_diagnostic(diagnostic_source, diagnostic_span)],
             };
         }
     };
-    let utility_order = utility.order();
-    let width_order = width_variant_ordering(&candidate, config.theme(), config.variants());
-    let container_width_order = container_width_constraint_ordering(&candidate, config.theme());
-    let tie_breaker = stable_hash(raw.as_bytes());
-    let rule = utility.into_rule(tie_breaker);
-    let rule = match apply(&candidate, rule, config.theme(), config.variants()) {
-        Ok(rule) => rule,
-        Err(error) => {
-            return CandidateCacheEntry {
-                rule: None,
-                diagnostics: vec![error.to_diagnostic(diagnostic_source, diagnostic_span)],
-            };
-        }
-    };
-    let variant_order = config.variants().order(&candidate, config.theme());
-    let rule = rule.with_order(
-        OrderKey::new(0, variant_order, utility_order, tie_breaker)
-            .with_width_order(width_order)
-            .with_container_width_order(container_width_order),
-    );
-    let browser_report = rule.browser_support(config.browser_target());
-    CandidateCacheEntry { rule: Some(rule), diagnostics: browser_diagnostics(&browser_report) }
+    let rules =
+        match lower_candidate_rules(&candidate, utility, None, config.theme(), config.variants()) {
+            Ok(rules) => rules,
+            Err(error) => {
+                return CandidateCacheEntry {
+                    rules: Vec::new(),
+                    diagnostics: vec![error.to_diagnostic(diagnostic_source, diagnostic_span)],
+                };
+            }
+        };
+    let mut diagnostics = Vec::new();
+    for rule in &rules {
+        diagnostics.extend(browser_diagnostics(&rule.browser_support(config.browser_target())));
+    }
+    diagnostics.dedup();
+    CandidateCacheEntry { rules, diagnostics }
 }
 
 fn browser_diagnostics(report: &BrowserSupportReport) -> Vec<Diagnostic> {
@@ -2306,12 +2359,13 @@ fn compatibility_report_json(manifest: &CapabilityManifest) -> String {
 mod tests {
     use utilitycss_css_ir::{BrowserTarget, CssSerializationMode};
     use utilitycss_span::SourceId;
+    use utilitycss_utilities::{UtilityDefinition, UtilityRegistry};
 
     use utilitycss_span::Span;
 
     use super::{
         ApplyCandidate, CandidateInput, Compiler, CompilerConfig, CompilerError, CompositionInput,
-        SourceInput,
+        ExplainRequest, SourceInput,
     };
 
     #[test]
@@ -2619,6 +2673,82 @@ mod tests {
         assert!(
             css.find(r".mask-t-from-25\%{").expect("edge mask rule is emitted")
                 < css.find(".mask-none{").expect("mask-none rule is emitted")
+        );
+    }
+
+    #[test]
+    fn container_important_applies_to_responsive_max_widths() {
+        let compiler = Compiler::new(CompilerConfig::new());
+        let explanation = compiler.explain(ExplainRequest::new("container!"));
+
+        assert!(explanation
+            .css
+            .as_deref()
+            .is_some_and(|css| css.contains("max-width:640px!important")));
+    }
+
+    #[test]
+    fn container_type_utilities_do_not_emit_container_media_rules() {
+        let compiler = Compiler::new(CompilerConfig::new());
+        let explanation = compiler.explain(ExplainRequest::new("container-type-inline-size"));
+
+        assert_eq!(
+            explanation.css.as_deref(),
+            Some(".container-type-inline-size{container-type:inline-size;}")
+        );
+    }
+
+    #[test]
+    fn container_emits_ordered_responsive_max_widths() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="container"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains(".container{width:100%;}"));
+        for breakpoint in ["640px", "768px", "1024px", "1280px"] {
+            assert!(css.contains(&format!(
+                "@media (min-width: {breakpoint}){{.container{{max-width:{breakpoint};}}}}"
+            )));
+        }
+        assert!(
+            css.find("(min-width: 640px)").expect("sm emitted")
+                < css.find("(min-width: 768px)").expect("md emitted")
+        );
+        assert!(
+            css.find("(min-width: 768px)").expect("md emitted")
+                < css.find("(min-width: 1024px)").expect("lg emitted")
+        );
+    }
+
+    #[test]
+    fn container_uses_custom_breakpoints_in_width_order() {
+        let theme = utilitycss_theme::Theme::builder()
+            .breakpoint("wide", "90rem")
+            .breakpoint("compact", "20rem")
+            .build();
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_theme(theme)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="container"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find("(min-width: 20rem)").expect("compact emitted")
+                < css.find("(min-width: 90rem)").expect("wide emitted")
         );
     }
 
@@ -3101,5 +3231,15 @@ mod tests {
         assert!(explanation.css.as_deref().is_some_and(|css| css.contains("color-mix")));
         assert_eq!(explanation.diagnostics[0].code, "browser.unsupported-feature");
         assert_eq!(explanation.browser_target, "safari-15");
+    }
+    #[test]
+    fn custom_container_definitions_do_not_emit_builtin_media_rules() {
+        let mut utilities = UtilityRegistry::new();
+        utilities
+            .register("container", UtilityDefinition::static_declaration("display", "grid", 9));
+        let compiler = Compiler::new(CompilerConfig::new().with_utility_registry(utilities));
+        let explanation = compiler.explain(ExplainRequest::new("container"));
+
+        assert_eq!(explanation.css.as_deref(), Some(".container{display:grid;}"));
     }
 }

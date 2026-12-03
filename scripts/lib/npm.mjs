@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { win32 as win32Path } from "node:path";
 
 import { nodeExecutable } from "./exec.mjs";
 
@@ -19,7 +19,7 @@ export function npmCommand({
     return [node, npmCli];
   }
   if (platform === "win32" && node !== "node") {
-    return [node, join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js")];
+    return [node, win32Path.join(win32Path.dirname(node), "node_modules", "npm", "bin", "npm-cli.js")];
   }
   return ["npm"];
 }

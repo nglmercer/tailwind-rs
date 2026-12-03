@@ -12,7 +12,7 @@ use serde::Serialize;
 use utilitycss_css_ir::{CssDeclaration, CssRule, OrderKey};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{SourceId, Span};
-use utilitycss_syntax::{decode_arbitrary, CandidateAst, ValueAst};
+use utilitycss_syntax::{decode_arbitrary, parse_value_at, CandidateAst, ValueAst};
 use utilitycss_theme::Theme;
 
 /// Stable semantic identifier for a utility family.
@@ -389,6 +389,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
     registry.register("drop-shadow", UtilityDefinition::drop_shadow(181));
     registry.register("ring", UtilityDefinition::ring(false, 181));
     registry.register("ring-offset", UtilityDefinition::ring(true, 181));
+    registry.register("inset-ring", UtilityDefinition::inset_ring(181));
     registry.register(
         "ring-inset",
         UtilityDefinition::composite(
@@ -1564,6 +1565,8 @@ pub enum UtilityDefinition {
     Ring {
         /// Whether this utility writes ring-offset variables.
         offset: bool,
+        /// Whether this utility writes inset-ring variables.
+        inset: bool,
         /// Stable utility ordering rank.
         order: u16,
     },
@@ -1749,7 +1752,13 @@ impl UtilityDefinition {
     /// Creates a composable ring utility.
     #[must_use]
     pub const fn ring(offset: bool, order: u16) -> Self {
-        Self::Ring { offset, order }
+        Self::Ring { offset, inset: false, order }
+    }
+
+    /// Creates a composable inset-ring width or color utility.
+    #[must_use]
+    pub const fn inset_ring(order: u16) -> Self {
+        Self::Ring { offset: false, inset: true, order }
     }
 
     /// Creates a composable mask utility.
@@ -1818,9 +1827,10 @@ impl UtilityDefinition {
                 hash = hash_tag(hash, transform_operation_tag(*operation));
                 hash_u16(hash, *order)
             }
-            Self::Ring { offset, order } => {
+            Self::Ring { offset, inset, order } => {
                 hash = hash_tag(hash, 22);
                 hash = hash_bool(hash, *offset);
+                hash = hash_bool(hash, *inset);
                 hash_u16(hash, *order)
             }
             Self::Spacing { margin, edge, order } => {
@@ -2414,17 +2424,21 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                     "Emits a composable transform operation".to_owned(),
                 )
             }
-            UtilityDefinition::Ring { offset, .. } => (
-                ValueSchema::new(ValueNamespace::Raw, !offset, ArbitraryPolicy::Allowed),
+            UtilityDefinition::Ring { offset, inset, .. } => (
+                ValueSchema::new(ValueNamespace::Raw, !offset && !inset, ArbitraryPolicy::Allowed),
                 NegativePolicy::Unsupported,
                 ArbitraryPolicy::Allowed,
                 vec![
-                    CssProperty::new(if *offset {
+                    CssProperty::new(if *inset {
+                        "--tw-inset-ring-width"
+                    } else if *offset {
                         "--tw-ring-offset-width"
                     } else {
                         "--tw-ring-width"
                     }),
-                    CssProperty::new(if *offset {
+                    CssProperty::new(if *inset {
+                        "--tw-inset-ring-color"
+                    } else if *offset {
                         "--tw-ring-offset-color"
                     } else {
                         "--tw-ring-color"
@@ -3110,9 +3124,37 @@ pub fn resolve(
             modifier: None,
         });
     }
-    let family = utility.family();
+    let mut family_override = None;
+    let mut value_override = None;
+    if registry.get(utility.raw()).is_some() && utility.raw() != utility.family() {
+        family_override = Some(utility.raw().to_owned());
+        value_override = Some(None);
+    } else if let Some(original_value) = utility.value() {
+        let mut longest = None;
+        for (index, _) in original_value.raw().match_indices('-') {
+            let prefix = &original_value.raw()[..index];
+            if prefix.is_empty() || prefix.starts_with('[') || prefix.starts_with('(') {
+                continue;
+            }
+            let candidate_family = format!("{}-{}", utility.family(), prefix);
+            if registry.get(&candidate_family).is_some() {
+                longest = Some((index, candidate_family));
+            }
+        }
+        if let Some((index, candidate_family)) = longest {
+            if let Ok(value) = parse_value_at(original_value.raw(), index + 1) {
+                family_override = Some(candidate_family);
+                value_override = Some(Some(value));
+            }
+        }
+    }
+    let family = family_override.as_deref().unwrap_or_else(|| utility.family());
+    let effective_value = match &value_override {
+        Some(value) => value.as_ref().copied(),
+        None => utility.value(),
+    };
     let family_definition = registry.get(family);
-    let exact_base_name = utility.value().map(|value| format!("{}-{}", family, value.raw()));
+    let exact_base_name = effective_value.map(|value| format!("{}-{}", family, value.raw()));
     let exact_definition = registry
         .get(utility.raw())
         .or_else(|| exact_base_name.as_deref().and_then(|name| registry.get(name)));
@@ -3120,8 +3162,8 @@ pub fn resolve(
     let definition =
         if exact_name_match { exact_definition } else { family_definition.or(exact_definition) }
             .ok_or_else(|| UtilityError::new(UtilityErrorKind::UnknownUtility, family, None))?;
-    validate_typed_value(utility.value(), definition, family)?;
-    let value_text = utility.value().map(ValueAst::content);
+    validate_typed_value(effective_value, definition, family)?;
+    let value_text = effective_value.map(ValueAst::content);
     let important = candidate.is_important();
     let mut resolved_value = None;
     let mut resolved_modifier = None;
@@ -3153,9 +3195,9 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            if property == "box-shadow" && !exact_name_match && utility.value().is_some() {
+            if property == "box-shadow" && !exact_name_match && effective_value.is_some() {
                 if let Some(color) =
-                    box_shadow_color_value(required_value(utility.value(), family)?, theme, family)?
+                    box_shadow_color_value(required_value(effective_value, family)?, theme, family)?
                 {
                     let mut color = color;
                     resolved_value = Some(ResolvedValue::Color(color.clone()));
@@ -3179,7 +3221,7 @@ pub fn resolve(
                 }
             }
             if property == "outline-style" && value_text.is_some() && !exact_name_match {
-                let value = required_value(utility.value(), family)?;
+                let value = required_value(effective_value, family)?;
                 ensure_no_modifier(utility.modifier(), family)?;
                 if let Some(style) = border_style_value(value) {
                     if style == "hidden" {
@@ -3226,7 +3268,7 @@ pub fn resolve(
             let mut rendered_value = static_theme_value(utility.raw(), property, value, theme);
             if value_text.is_some() && !exact_name_match {
                 rendered_value =
-                    shadow_value(required_value(utility.value(), family)?, theme, family)?;
+                    shadow_value(required_value(effective_value, family)?, theme, family)?;
             }
             if unsafe_css_fragment(&rendered_value) {
                 return Err(UtilityError::new(
@@ -3307,7 +3349,7 @@ pub fn resolve(
                 })
                 .collect::<Result<Vec<_>, _>>()?
         }
-        UtilityDefinition::Ring { offset, .. } => {
+        UtilityDefinition::Ring { offset, inset, .. } => {
             if utility.is_negative() {
                 return Err(UtilityError::new(
                     UtilityErrorKind::UnsupportedNegative,
@@ -3315,7 +3357,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let Some(value) = utility.value() else {
+            let Some(value) = effective_value else {
                 if *offset {
                     return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
                 }
@@ -3323,7 +3365,11 @@ pub fn resolve(
                 resolved_value = Some(ResolvedValue::Length("3px".to_owned()));
                 return Ok(ResolvedUtility {
                     selector: escape_class_selector(candidate.raw()),
-                    declarations: ring_declarations("--tw-ring-width", "3px", important),
+                    declarations: ring_declarations(
+                        if *inset { "--tw-inset-ring-width" } else { "--tw-ring-width" },
+                        if *inset { "1px" } else { "3px" },
+                        important,
+                    ),
                     order: definition.order(),
                     value: resolved_value,
                     modifier: None,
@@ -3334,7 +3380,13 @@ pub fn resolve(
                 ensure_no_modifier(utility.modifier(), family)?;
                 let width = ring_width_value(value, family)?;
                 resolved_value = Some(ResolvedValue::Length(width.clone()));
-                let property = if *offset { "--tw-ring-offset-width" } else { "--tw-ring-width" };
+                let property = if *inset {
+                    "--tw-inset-ring-width"
+                } else if *offset {
+                    "--tw-ring-offset-width"
+                } else {
+                    "--tw-ring-width"
+                };
                 ring_declarations(property, &width, important)
             } else {
                 let color = color_value(value, theme, family, ColorKind::Border)?;
@@ -3346,7 +3398,13 @@ pub fn resolve(
                     color
                 };
                 resolved_value = Some(ResolvedValue::Color(color.clone()));
-                let property = if *offset { "--tw-ring-offset-color" } else { "--tw-ring-color" };
+                let property = if *inset {
+                    "--tw-inset-ring-color"
+                } else if *offset {
+                    "--tw-ring-offset-color"
+                } else {
+                    "--tw-ring-color"
+                };
                 ring_declarations(property, &color, important)
             }
         }
@@ -3359,7 +3417,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = transform_operation_value(*operation, value, theme, family)?;
             let values = transform_component_values(*operation, &value, family)?;
             let values = values
@@ -3388,7 +3446,7 @@ pub fn resolve(
         }
         UtilityDefinition::Spacing { margin, edge, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = spacing_value(value, theme, family)?;
             let value = if utility.is_negative() { negate(value) } else { value };
             resolved_value = Some(ResolvedValue::Length(value.clone()));
@@ -3396,7 +3454,7 @@ pub fn resolve(
         }
         UtilityDefinition::Reverse { variable, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
-            if utility.is_negative() || (utility.value().is_some() && !exact_name_match) {
+            if utility.is_negative() || (effective_value.is_some() && !exact_name_match) {
                 return Err(if utility.is_negative() {
                     UtilityError::new(UtilityErrorKind::UnsupportedNegative, family, value_text)
                 } else {
@@ -3414,7 +3472,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = spacing_value(value, theme, family)?;
             resolved_value = Some(ResolvedValue::Length(value.clone()));
             gap_declarations(*edge, value, important)
@@ -3428,7 +3486,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = size_value(value, theme, *dimension, family)?;
             resolved_value = Some(ResolvedValue::Length(value.clone()));
             vec![CssDeclaration::new(dimension.property(), value).with_important(important)]
@@ -3441,7 +3499,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            if *kind == ColorKind::Border && utility.value().is_none() {
+            if *kind == ColorKind::Border && effective_value.is_none() {
                 ensure_no_modifier(utility.modifier(), family)?;
                 resolved_value = Some(ResolvedValue::Length("1px".to_owned()));
                 return Ok(ResolvedUtility {
@@ -3455,12 +3513,12 @@ pub fn resolve(
                 });
             }
             if *kind == ColorKind::Border
-                && utility.value().is_some_and(|value| {
+                && effective_value.is_some_and(|value| {
                     matches!(value, ValueAst::Named(name) if name == "0" || name.parse::<u16>().is_ok())
                 })
             {
                 ensure_no_modifier(utility.modifier(), family)?;
-                let value = border_width_value(required_value(utility.value(), family)?, family)?;
+                let value = border_width_value(required_value(effective_value, family)?, family)?;
                 resolved_value = Some(ResolvedValue::Length(value.clone()));
                 return Ok(ResolvedUtility {
                     selector: escape_class_selector(candidate.raw()),
@@ -3473,10 +3531,10 @@ pub fn resolve(
                 });
             }
             if *kind == ColorKind::Border
-                && utility.value().is_some_and(|value| value.type_hint() == Some("length"))
+                && effective_value.is_some_and(|value| value.type_hint() == Some("length"))
             {
                 ensure_no_modifier(utility.modifier(), family)?;
-                let value = border_width_value(required_value(utility.value(), family)?, family)?;
+                let value = border_width_value(required_value(effective_value, family)?, family)?;
                 resolved_value = Some(ResolvedValue::Length(value.clone()));
                 return Ok(ResolvedUtility {
                     selector: escape_class_selector(candidate.raw()),
@@ -3488,7 +3546,7 @@ pub fn resolve(
                     modifier: None,
                 });
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             if let Some(hint) = value.type_hint() {
                 if *kind == ColorKind::Background && hint == "image" {
                     ensure_no_modifier(utility.modifier(), family)?;
@@ -3576,7 +3634,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = match utility.value() {
+            let value = match effective_value {
                 Some(value) => radius_value(value, theme, family)?,
                 None => theme
                     .radius("DEFAULT")
@@ -3592,7 +3650,7 @@ pub fn resolve(
         UtilityDefinition::AlignItems { .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             let value = named_choice(
-                utility.value(),
+                effective_value,
                 family,
                 &["start", "end", "center", "baseline", "stretch"],
             )?;
@@ -3602,7 +3660,7 @@ pub fn resolve(
         UtilityDefinition::JustifyContent { .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             let value = named_choice(
-                utility.value(),
+                effective_value,
                 family,
                 &["normal", "start", "end", "center", "between", "around", "evenly", "stretch"],
             )?;
@@ -3624,7 +3682,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = grid_columns_value(value, family)?;
             resolved_value = Some(ResolvedValue::RawCss(value.clone()));
             vec![CssDeclaration::new("grid-template-columns", value).with_important(important)]
@@ -3637,7 +3695,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             if let Some(style) = border_style_value(value) {
                 ensure_no_modifier(utility.modifier(), family)?;
                 resolved_order = 161;
@@ -3671,7 +3729,7 @@ pub fn resolve(
                 ));
             }
             let legacy_value = if matches!(edge, SpacingEdge::Start | SpacingEdge::End) {
-                legacy_logical_radius_key(family, utility.value())
+                legacy_logical_radius_key(family, effective_value)
                     .and_then(|key| theme.radius(&key))
             } else {
                 None
@@ -3682,7 +3740,7 @@ pub fn resolve(
                 resolved_value = Some(ResolvedValue::Length(value.clone()));
                 vec![CssDeclaration::new("border-radius", value).with_important(important)]
             } else {
-                let value = directional_radius_value(utility.value(), theme, family, value_text)?;
+                let value = directional_radius_value(effective_value, theme, family, value_text)?;
                 resolved_value = Some(ResolvedValue::Length(value.clone()));
                 radius_declarations(*edge, value, important)
             }
@@ -3695,7 +3753,7 @@ pub fn resolve(
                     utility.modifier().map(ValueAst::content),
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = spacing_value(value, theme, family)?;
             let value = if utility.is_negative() { negate(value) } else { value };
             resolved_value = Some(ResolvedValue::Length(value.clone()));
@@ -3812,7 +3870,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             if let ValueAst::Named(name) = value {
                 if matches!(name, "solid" | "dashed" | "dotted" | "double" | "hidden" | "none") {
                     ensure_no_modifier(utility.modifier(), family)?;
@@ -3860,7 +3918,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = size_value(value, theme, Dimension::Width, family)?;
             resolved_value = Some(ResolvedValue::Length(value.clone()));
             vec![
@@ -3877,7 +3935,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let ValueAst::Named(value) = value else {
                 return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, value_text));
             };
@@ -3906,7 +3964,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = match value {
                 ValueAst::Named(value) => value.to_owned(),
                 ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
@@ -3938,7 +3996,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let value = match value {
                 ValueAst::Named(value) => value.to_owned(),
                 ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
@@ -4001,7 +4059,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = filter_function_value(utility.value(), *kind, family)?;
+            let value = filter_function_value(effective_value, *kind, family)?;
             let value = if utility.is_negative() { negate(value) } else { value };
             let function = format!("{}({value})", kind.function_name());
             let property = if *backdrop { "backdrop-filter" } else { "filter" };
@@ -4021,7 +4079,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = match utility.value() {
+            let value = match effective_value {
                 Some(ValueAst::Named(key)) => {
                     theme.token("drop-shadow", key).map(str::to_owned).ok_or_else(|| {
                         UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, Some(key))
@@ -4063,7 +4121,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
+            let value = required_value(effective_value, family)?;
             let pairs = mask_value_pairs(
                 *kind,
                 value,
@@ -4084,14 +4142,14 @@ pub fn resolve(
         }
         UtilityDefinition::ObjectPosition { .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
-            if utility.is_negative() || !has_explicit_object_position_value(utility.value()) {
+            if utility.is_negative() || !has_explicit_object_position_value(effective_value) {
                 return Err(if utility.is_negative() {
                     UtilityError::new(UtilityErrorKind::UnsupportedNegative, family, value_text)
                 } else {
                     UtilityError::new(UtilityErrorKind::UnknownUtility, family, None)
                 });
             }
-            let value = raw_value(required_value(utility.value(), family)?, family)?;
+            let value = raw_value(required_value(effective_value, family)?, family)?;
             resolved_value = Some(ResolvedValue::RawCss(value.clone()));
             vec![CssDeclaration::new("object-position", value).with_important(important)]
         }
@@ -4104,7 +4162,7 @@ pub fn resolve(
                 ));
             }
             if family == "bg-blend" && property == "background-blend-mode" {
-                if let Some(ValueAst::Named(key)) = utility.value() {
+                if let Some(ValueAst::Named(key)) = effective_value {
                     if !is_blend_mode(key) && !is_css_wide_keyword(key) {
                         let color_key = format!("blend-{key}");
                         if let Some(color) = theme.color(&color_key) {
@@ -4136,7 +4194,7 @@ pub fn resolve(
             if matches!(family, "bg-linear" | "bg-radial" | "bg-conic") {
                 ensure_no_modifier(utility.modifier(), family)?;
                 let image =
-                    gradient_image_value(family, utility.value(), utility.is_negative(), family)?;
+                    gradient_image_value(family, effective_value, utility.is_negative(), family)?;
                 resolved_value = Some(ResolvedValue::RawCss(image.clone()));
                 return Ok(ResolvedUtility {
                     selector: escape_class_selector(candidate.raw()),
@@ -4152,7 +4210,7 @@ pub fn resolve(
                 });
             }
             if matches!(family, "from" | "via" | "to") {
-                let value = required_value(utility.value(), family)?;
+                let value = required_value(effective_value, family)?;
                 if let Some(position) = gradient_stop_position(value, family)? {
                     ensure_no_modifier(utility.modifier(), family)?;
                     resolved_value = Some(ResolvedValue::RawCss(position.clone()));
@@ -4219,7 +4277,7 @@ pub fn resolve(
             }
             ensure_no_modifier(utility.modifier(), family)?;
             if family == "text-shadow" && property == "text-shadow" {
-                if let Some(ValueAst::Named(key)) = utility.value() {
+                if let Some(ValueAst::Named(key)) = effective_value {
                     let color_key = format!("shadow-{key}");
                     if theme.token("text-shadow", key).is_none() {
                         if let Some(color) = theme.color(&color_key) {
@@ -4249,10 +4307,10 @@ pub fn resolve(
                     }
                 }
             }
-            let has_explicit_value = utility.value().is_some();
+            let has_explicit_value = effective_value.is_some();
             let value = if *required {
-                required_value(utility.value(), family)?
-            } else if let Some(value) = utility.value() {
+                required_value(effective_value, family)?
+            } else if let Some(value) = effective_value {
                 value
             } else if namespace_has_theme_defaults(namespace) {
                 ValueAst::Named("DEFAULT")
@@ -4627,7 +4685,7 @@ fn is_none_shadow(value: &str) -> bool {
 }
 
 fn ring_composition() -> &'static str {
-    "var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), var(--tw-shadow,0 0 #0000)"
+    "var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), inset 0 0 0 var(--tw-inset-ring-width,0px) var(--tw-inset-ring-color,currentColor), var(--tw-shadow,0 0 #0000)"
 }
 
 fn ring_declarations(property: &str, value: &str, important: bool) -> Vec<CssDeclaration> {
@@ -8254,6 +8312,28 @@ mod tests {
         assert!(
             resolve(&parse("ring-offset").expect("candidate parses"), &theme, &registry).is_err()
         );
+    }
+
+    #[test]
+    fn resolves_compound_inset_ring_utilities() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let bare = resolve(&parse("inset-ring").expect("candidate is valid"), &theme, &registry)
+            .expect("bare inset ring resolves");
+        assert_eq!(bare.declarations()[0].property(), "--tw-inset-ring-width");
+        assert_eq!(bare.declarations()[0].value(), "1px");
+
+        let width = resolve(&parse("inset-ring-2").expect("candidate is valid"), &theme, &registry)
+            .expect("inset ring width resolves");
+        assert_eq!(width.declarations()[0].value(), "2px");
+
+        let color =
+            resolve(&parse("inset-ring-red-500").expect("candidate is valid"), &theme, &registry)
+                .expect("inset ring color resolves");
+        assert_eq!(color.declarations()[0].property(), "--tw-inset-ring-color");
+        assert_eq!(color.declarations()[0].value(), "#ef4444");
+        assert!(color.declarations()[1].value().contains("--tw-inset-ring-width"));
     }
 
     #[test]

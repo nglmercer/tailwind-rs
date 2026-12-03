@@ -1101,6 +1101,13 @@ fn split_modifier(segment: &str) -> (&str, Option<&str>) {
         .map_or((segment, None), |index| (&segment[..index], Some(&segment[index + 1..])))
 }
 
+/// Parses one utility value beginning at `start` within `input`.
+///
+/// This is primarily used by semantic registries that support compound utility family names.
+pub fn parse_value_at(input: &str, start: usize) -> Result<ValueAst<'_>, ParseError> {
+    parse_value_exact(input, start)
+}
+
 fn parse_value_exact(input: &str, start: usize) -> Result<ValueAst<'_>, ParseError> {
     if start >= input.len() {
         return Err(ParseError::new(ParseErrorKind::MissingValue, start));

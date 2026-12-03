@@ -592,6 +592,45 @@ fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
     features
 }
 
+fn skip_string(bytes: &[u8], mut index: usize, quote: u8) -> usize {
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            index += 2;
+        } else if bytes[index] == quote {
+            return index + 1;
+        } else {
+            index += 1;
+        }
+    }
+    bytes.len()
+}
+
+fn skip_url_contents(bytes: &[u8], mut index: usize) -> usize {
+    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+        index += 1;
+    }
+    if index < bytes.len() && matches!(bytes[index], b'\'' | b'"') {
+        index = skip_string(bytes, index + 1, bytes[index]);
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index < bytes.len() && bytes[index] == b')' {
+            return index + 1;
+        }
+        return index;
+    }
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            index += 2;
+        } else if bytes[index] == b')' {
+            return index + 1;
+        } else {
+            index += 1;
+        }
+    }
+    bytes.len()
+}
+
 fn contains_container_unit(value: &str) -> bool {
     let bytes = value.as_bytes();
     let mut index = 0;
@@ -612,16 +651,7 @@ fn contains_container_unit(value: &str) -> bool {
                 }
             }
             b'u' if value[index..].starts_with("url(") => {
-                index += 4;
-                let mut depth = 1;
-                while index < bytes.len() && depth > 0 {
-                    match bytes[index] {
-                        b'(' => depth += 1,
-                        b')' => depth -= 1,
-                        _ => {}
-                    }
-                    index += 1;
-                }
+                index = skip_url_contents(bytes, index + 4);
             }
             b'0'..=b'9' | b'.' | b'+' | b'-' => {
                 let number_start = index;
@@ -898,6 +928,16 @@ mod tests {
             CssRule::style(OrderKey::default(), ".box", vec![CssDeclaration::new("width", "2cqw")]);
         assert_eq!(
             container_length.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ContainerUnits]
+        );
+
+        let parenthesized_url = CssRule::style(
+            OrderKey::default(),
+            ".icon",
+            vec![CssDeclaration::new("background-image", "url(\"icons/(x.svg\") 2cqw")],
+        );
+        assert_eq!(
+            parenthesized_url.browser_support(BrowserTarget::Safari15).unsupported,
             vec![CssFeature::ContainerUnits]
         );
     }

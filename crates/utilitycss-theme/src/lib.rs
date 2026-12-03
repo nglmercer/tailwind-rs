@@ -300,6 +300,7 @@ impl ThemeBuilder {
     fn with_defaults() -> Self {
         let mut builder = Self::default();
         for (key, value) in [
+            ("DEFAULT", "0.25rem"),
             ("0", "0px"),
             ("px", "1px"),
             ("0.5", "0.125rem"),

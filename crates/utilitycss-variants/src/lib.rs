@@ -309,7 +309,7 @@ impl VariantRegistry {
         }
         registry.register("rtl", VariantDefinition::selector("[dir=\"rtl\"] &", 320));
         registry.register("ltr", VariantDefinition::selector("[dir=\"ltr\"] &", 321));
-        registry.register("inert", VariantDefinition::selector("&:is(:where([inert]) *)", 322));
+        registry.register("inert", VariantDefinition::selector("&:is([inert], [inert] *)", 322));
         registry.register(
             "supports-grid",
             VariantDefinition::at_rule("supports", "(display: grid)", 330),
@@ -797,12 +797,22 @@ fn apply_relational_fragment(
         return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(fragment)));
     }
     let pattern = match name {
-        "has" => format!("&:has({fragment})"),
+        "has" => format!("&:has({})", descendant_subject(fragment)),
         "not" => format!("&:not({fragment})"),
-        "in" => format!(":is({fragment} *) &"),
+        "in" => format!(":where({}) &", descendant_subject(fragment)),
         _ => unreachable!("caller only dispatches relational variant names"),
     };
     Ok(rule.map_selectors(|selector| apply_selector(&pattern, selector)))
+}
+
+fn descendant_subject(fragment: &str) -> String {
+    if fragment.contains('&') {
+        fragment.replace('&', "*")
+    } else if fragment.starts_with(':') {
+        format!("*{fragment}")
+    } else {
+        fragment.to_owned()
+    }
 }
 
 fn apply_width_variant(
@@ -1031,7 +1041,13 @@ mod tests {
         let inside = parse("in-focus:p-4").expect("in variant is valid");
         let in_rule = apply(&inside, base_rule(), &Theme::default(), &VariantRegistry::new())
             .expect("registered pseudo variant can match an ancestor");
-        assert_eq!(in_rule.selector(), Some(":is(:focus *) .hover\\:bg-red-500"));
+        assert_eq!(in_rule.selector(), Some(":where(*:focus) .hover\\:bg-red-500"));
+
+        let has_focus = parse("has-focus:p-4").expect("named has variant is valid");
+        let has_focus_rule =
+            apply(&has_focus, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("named has variant matches descendants");
+        assert_eq!(has_focus_rule.selector(), Some(".hover\\:bg-red-500:has(*:focus)"));
 
         for (candidate, expected) in [
             ("min-md:p-4", "@media (min-width: 768px)"),

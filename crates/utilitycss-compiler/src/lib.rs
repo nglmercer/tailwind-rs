@@ -1952,8 +1952,8 @@ fn lower_candidate_rules(
                 OrderKey::new(
                     0,
                     variant_order,
-                    utility_order.saturating_add(order_delta),
-                    tie_breaker,
+                    utility_order,
+                    tie_breaker.saturating_add(u64::from(order_delta)),
                 )
                 .with_width_order(width_order)
                 .with_container_width_order(container_width_order),

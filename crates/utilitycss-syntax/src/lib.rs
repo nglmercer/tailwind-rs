@@ -1331,6 +1331,9 @@ pub fn decode_arbitrary(input: &str) -> Result<String, DecodeError> {
 
     for character in input.chars() {
         if escaped {
+            if matches!(character, ';' | '{' | '}') {
+                output.push('\\');
+            }
             output.push(character);
             escaped = false;
             continue;

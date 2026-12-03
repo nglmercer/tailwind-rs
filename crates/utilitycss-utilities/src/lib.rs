@@ -5783,6 +5783,17 @@ mod tests {
     }
 
     #[test]
+    fn accepts_escaped_semicolons_inside_mask_urls() {
+        let resolved = resolve(
+            &parse(r"mask-[url(mask\;small.png)]").unwrap(),
+            &Theme::default(),
+            &UtilityRegistry::default(),
+        )
+        .unwrap();
+        assert!(resolved.declarations()[0].value().contains(r"mask\;small.png"));
+    }
+
+    #[test]
     fn resolves_mask_image_and_clip_utilities() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();

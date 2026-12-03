@@ -846,6 +846,7 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "divide-y",
     "outline-width",
     "outline-offset",
+    "stroke-width",
     "mix-blend",
     "background-blend",
     "backdrop-blur",

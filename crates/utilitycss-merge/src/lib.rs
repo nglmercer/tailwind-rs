@@ -140,8 +140,26 @@ fn selector_target(selector: &str) -> &str {
 fn declaration_dimensions(declaration: &CssDeclaration) -> Vec<String> {
     let property = declaration.property();
     let expanded: &[&str] = match property {
-        "margin" => &["margin-top", "margin-right", "margin-bottom", "margin-left"],
-        "padding" => &["padding-top", "padding-right", "padding-bottom", "padding-left"],
+        "margin" => &[
+            "margin-top",
+            "margin-right",
+            "margin-bottom",
+            "margin-left",
+            "margin-inline",
+            "margin-inline-start",
+            "margin-inline-end",
+        ],
+        "padding" => &[
+            "padding-top",
+            "padding-right",
+            "padding-bottom",
+            "padding-left",
+            "padding-inline",
+            "padding-inline-start",
+            "padding-inline-end",
+        ],
+        "grid-column" => &["grid-column", "grid-column-start", "grid-column-end"],
+        "grid-row" => &["grid-row", "grid-row-start", "grid-row-end"],
         "inset" => &["top", "right", "bottom", "left"],
         "overflow" => &["overflow-x", "overflow-y"],
         "gap" => &["row-gap", "column-gap"],
@@ -207,6 +225,14 @@ mod tests {
         assert_eq!(merge("space-x-2 space-x-4"), "space-x-4");
         assert_eq!(merge("container w-full"), "container w-full");
         assert_eq!(merge("container container w-full"), "container w-full");
+    }
+
+    #[test]
+    fn grid_and_logical_shorthands_cover_their_longhands() {
+        assert_eq!(merge("col-start-2 col-end-3 col-span-full"), "col-span-full");
+        assert_eq!(merge("row-start-2 row-end-3 row-span-full"), "row-span-full");
+        assert_eq!(merge("ms-4 me-2 m-4"), "m-4");
+        assert_eq!(merge("ps-4 pe-2 p-4"), "p-4");
     }
 
     #[test]

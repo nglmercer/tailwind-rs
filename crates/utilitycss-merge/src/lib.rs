@@ -123,11 +123,14 @@ fn is_gradient_image(candidate: &CandidateAst<'_>) -> bool {
         || candidate.utility().raw().starts_with("bg-gradient-to-")
 }
 
-fn strip_gradient_infrastructure(dimensions: &mut HashSet<String>, include_endpoints: bool) {
+fn strip_gradient_infrastructure(dimensions: &mut HashSet<String>, image_context: bool) {
     dimensions.retain(|dimension| {
         dimension.split_once('|').is_none_or(|(_, property)| {
-            !property.starts_with("--tw-gradient-")
-                && !(include_endpoints && property.starts_with("gradient-"))
+            if image_context {
+                !property.starts_with("gradient-")
+            } else {
+                !property.starts_with("--tw-gradient-")
+            }
         })
     });
 }
@@ -394,6 +397,14 @@ mod tests {
         assert_eq!(
             merge("bg-linear-to-r from-red-500 to-blue-500"),
             "bg-linear-to-r from-red-500 to-blue-500"
+        );
+    }
+
+    #[test]
+    fn custom_gradient_image_preserves_native_stop_initialization() {
+        assert_eq!(
+            merge("bg-linear-to-r [background-image:linear-gradient(var(--tw-gradient-stops))]"),
+            "bg-linear-to-r [background-image:linear-gradient(var(--tw-gradient-stops))]"
         );
     }
 

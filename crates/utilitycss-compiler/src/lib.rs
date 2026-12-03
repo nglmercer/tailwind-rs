@@ -1861,12 +1861,12 @@ pub fn composable_custom_property_reset_rule_with_masks(
                 ("--tw-mask-linear-to-position", "100%"),
                 ("--tw-mask-linear-from-color", "black"),
                 ("--tw-mask-linear-to-color", "transparent"),
-                ("--tw-mask-radial-stops", "var(--tw-mask-radial-shape) var(--tw-mask-radial-size) at var(--tw-mask-radial-position), black 0%, transparent 100%"),
+                ("--tw-mask-radial-stops", "var(--tw-mask-radial-shape, ) var(--tw-mask-radial-size) at var(--tw-mask-radial-position), black 0%, transparent 100%"),
                 ("--tw-mask-radial-from-position", "0%"),
                 ("--tw-mask-radial-to-position", "100%"),
                 ("--tw-mask-radial-from-color", "black"),
                 ("--tw-mask-radial-to-color", "transparent"),
-                ("--tw-mask-radial-shape", "ellipse"),
+                ("--tw-mask-radial-shape", " "),
                 ("--tw-mask-radial-size", "farthest-corner"),
                 ("--tw-mask-radial-position", "center"),
                 ("--tw-mask-conic-stops", "from var(--tw-mask-conic-position), black 0%, transparent 100%"),
@@ -2566,7 +2566,7 @@ mod tests {
 
         let css = compiler.build().css().to_owned();
         assert!(css.contains("--tw-mask-linear:linear-gradient(#fff, #fff);"));
-        assert!(css.contains("--tw-mask-radial-shape:ellipse;"));
+        assert!(css.contains("--tw-mask-radial-shape: ;"));
         assert!(css.contains(
             "--tw-mask-linear-stops:var(--tw-mask-linear-position), black 0%, transparent 100%;"
         ));

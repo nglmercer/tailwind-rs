@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use std::{collections::BTreeMap, error::Error, fmt, fs, path::Path};
+use std::{collections::BTreeMap, error::Error, fmt, fs, io::Read, path::Path};
 
 use serde::Deserialize;
 use utilitycss_css_ir::{BrowserTarget, CssSerializationMode};
@@ -225,6 +225,18 @@ pub enum ConfigError {
         /// Host I/O error message.
         message: String,
     },
+    /// The configuration path does not identify a regular file.
+    NotRegularFile {
+        /// Path that failed to load.
+        path: String,
+    },
+    /// The configuration file exceeds the bounded host input size.
+    TooLarge {
+        /// Path that failed to load.
+        path: String,
+        /// Maximum accepted size in bytes.
+        limit: u64,
+    },
     /// The configured output mode is not recognized.
     InvalidMode(String),
     /// The configured compatibility profile is not recognized.
@@ -252,6 +264,12 @@ impl fmt::Display for ConfigError {
             }
             Self::Io { path, message } => {
                 write!(formatter, "could not read configuration `{path}`: {message}")
+            }
+            Self::NotRegularFile { path } => {
+                write!(formatter, "configuration `{path}` is not a regular file")
+            }
+            Self::TooLarge { path, limit } => {
+                write!(formatter, "configuration `{path}` exceeds the {limit} byte limit")
             }
             Self::InvalidMode(mode) => write!(formatter, "invalid output mode `{mode}`"),
             Self::InvalidPreset(preset) => {
@@ -438,23 +456,43 @@ pub fn parse_css(input: &str) -> Result<ConfigFile, ConfigError> {
     Ok(config)
 }
 
-/// Loads a CSS-first configuration file from disk.
-pub fn load_css(path: impl AsRef<Path>) -> Result<ConfigFile, ConfigError> {
-    let path = path.as_ref();
-    let input = fs::read_to_string(path).map_err(|error| ConfigError::Io {
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+fn read_config_file(path: &Path) -> Result<String, ConfigError> {
+    let file = fs::File::open(path).map_err(|error| ConfigError::Io {
         path: path.display().to_string(),
         message: error.to_string(),
     })?;
-    parse_css(&input)
+    let metadata = file.metadata().map_err(|error| ConfigError::Io {
+        path: path.display().to_string(),
+        message: error.to_string(),
+    })?;
+    if !metadata.is_file() {
+        return Err(ConfigError::NotRegularFile { path: path.display().to_string() });
+    }
+    let mut input = String::new();
+    file.take(MAX_CONFIG_BYTES.saturating_add(1)).read_to_string(&mut input).map_err(|error| {
+        ConfigError::Io { path: path.display().to_string(), message: error.to_string() }
+    })?;
+    if u64::try_from(input.len()).unwrap_or(u64::MAX) > MAX_CONFIG_BYTES {
+        return Err(ConfigError::TooLarge {
+            path: path.display().to_string(),
+            limit: MAX_CONFIG_BYTES,
+        });
+    }
+    Ok(input)
+}
+
+/// Loads a CSS-first configuration file from disk.
+pub fn load_css(path: impl AsRef<Path>) -> Result<ConfigFile, ConfigError> {
+    let path = path.as_ref();
+    parse_css(&read_config_file(path)?)
 }
 
 /// Loads and parses a JSON configuration file from disk.
 pub fn load(path: impl AsRef<Path>) -> Result<ConfigFile, ConfigError> {
     let path = path.as_ref();
-    let input = fs::read_to_string(path).map_err(|error| ConfigError::Io {
-        path: path.display().to_string(),
-        message: error.to_string(),
-    })?;
+    let input = read_config_file(path)?;
     if path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -1321,6 +1359,21 @@ mod tests {
         );
         assert!(!config.utilities().contains("fake"));
         assert!(!config.variants().names().contains(&"fake"));
+    }
+
+    #[test]
+    fn bounded_file_reads_reject_oversized_configuration() {
+        let path = std::env::temp_dir()
+            .join(format!("utilitycss-oversized-config-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            serde_json::json!({ "theme": { "colors": { "large": "x".repeat(1024 * 1024) } } })
+                .to_string(),
+        )
+        .expect("oversized fixture writes");
+        let error = super::load(&path).expect_err("oversized configuration is rejected");
+        assert!(matches!(error, ConfigError::TooLarge { .. }));
+        std::fs::remove_file(path).expect("oversized fixture removes");
     }
 
     #[test]

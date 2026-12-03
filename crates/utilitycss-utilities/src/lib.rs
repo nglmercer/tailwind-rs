@@ -3274,6 +3274,41 @@ pub fn resolve(
             ]
         }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
+            if family == "bg-blend" && property == "background-blend-mode" {
+                if let Some(ValueAst::Named(key)) = utility.value() {
+                    if !is_blend_mode(key) && !is_css_wide_keyword(key) {
+                        let color_key = format!("blend-{key}");
+                        if let Some(color) = theme.color(&color_key) {
+                            let mut color = validated_theme_value(color, family)?;
+                            resolved_value = Some(ResolvedValue::Color(color.clone()));
+                            if let Some(modifier) = utility.modifier() {
+                                let (css_modifier, typed_modifier) =
+                                    color_modifier(modifier, family)?;
+                                resolved_modifier = Some(typed_modifier);
+                                color = format!(
+                                    "color-mix(in srgb, {color} {css_modifier}, transparent)"
+                                );
+                            }
+                            return Ok(ResolvedUtility {
+                                selector: escape_class_selector(candidate.raw()),
+                                declarations: vec![CssDeclaration::new("background-color", color)
+                                    .with_important(important)],
+                                order: registry
+                                    .get("bg")
+                                    .map(UtilityDefinition::order)
+                                    .unwrap_or(40),
+                                value: resolved_value,
+                                modifier: resolved_modifier,
+                            });
+                        }
+                        return Err(UtilityError::new(
+                            UtilityErrorKind::InvalidValue,
+                            family,
+                            Some(key),
+                        ));
+                    }
+                }
+            }
             ensure_no_modifier(utility.modifier(), family)?;
             if utility.is_negative() && !negative {
                 return Err(UtilityError::new(
@@ -3372,6 +3407,28 @@ fn is_css_wide_keyword(value: &str) -> bool {
 
 fn is_reverting_keyword(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("revert") || value.trim().eq_ignore_ascii_case("revert-layer")
+}
+
+fn is_blend_mode(value: &str) -> bool {
+    matches!(
+        value,
+        "normal"
+            | "multiply"
+            | "screen"
+            | "overlay"
+            | "darken"
+            | "lighten"
+            | "color-dodge"
+            | "color-burn"
+            | "hard-light"
+            | "soft-light"
+            | "difference"
+            | "exclusion"
+            | "hue"
+            | "saturation"
+            | "color"
+            | "luminosity"
+    )
 }
 
 fn is_none_shadow(value: &str) -> bool {
@@ -5595,6 +5652,17 @@ mod tests {
         )
         .expect("negative number-hinted custom property resolves");
         assert_eq!(offset.declarations()[0].value(), "calc(-1 * calc(var(--offset) * 1px))");
+    }
+
+    #[test]
+    fn prefers_theme_colors_for_non_blend_bg_blend_names() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder().color("blend-blue", "rgb(0 0 255)").build();
+        let color =
+            resolve(&parse("bg-blend-blue").expect("candidate is valid"), &theme, &registry)
+                .expect("blend-prefixed theme color resolves");
+        assert_eq!(color.declarations()[0].property(), "background-color");
+        assert_eq!(color.declarations()[0].value(), "rgb(0 0 255)");
     }
 
     #[test]

@@ -247,16 +247,16 @@
   {
     "profile": "native",
     "candidate": "divide-red-500",
-    "expected_css": ".divide-red-500 > :not(:last-child) ~ :not(:last-child){border-color:#ef4444;}"
+    "expected_css": ".divide-red-500 > :not(:last-child) ~ *{border-color:#ef4444;}"
   },
   {
     "profile": "native",
     "candidate": "divide-dashed",
-    "expected_css": ".divide-dashed > :not(:last-child) ~ :not(:last-child){border-style:dashed;}"
+    "expected_css": ".divide-dashed > :not(:last-child) ~ *{border-style:dashed;}"
   },
   {
     "profile": "native",
     "candidate": "divide-current",
-    "expected_css": ".divide-current > :not(:last-child) ~ :not(:last-child){border-color:currentColor;}"
+    "expected_css": ".divide-current > :not(:last-child) ~ *{border-color:currentColor;}"
   }
 ]

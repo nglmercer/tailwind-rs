@@ -17,7 +17,7 @@ use utilitycss_diagnostics::{Diagnostic, DiagnosticBag, DiagnosticCode, Severity
 use utilitycss_scanner::{scan_checked, ExtractionMode};
 use utilitycss_span::{validate_source_len, SourceSizeError};
 use utilitycss_span::{SourceId, Span};
-use utilitycss_syntax::{parse, CandidateAstOwned, GRAMMAR_VERSION};
+use utilitycss_syntax::{parse, selector_subject_end, CandidateAstOwned, GRAMMAR_VERSION};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::{resolve, ResolvedUtility, UtilityErrorKind, UtilityRegistry};
 use utilitycss_variants::{
@@ -1941,9 +1941,19 @@ fn lower_candidate_rules(
         && utility.declarations().len() == 1
         && utility.declarations()[0].property() == "width"
         && utility.declarations()[0].value() == "100%";
+    let utility_selector = utility.selector().to_owned();
     let base = utility.into_rule(tie_breaker);
     let base = if let Some(selector) = selector_override {
-        base.with_selector(selector.to_owned()).unwrap_or(base)
+        let subject_end = selector_subject_end(&utility_selector);
+        let relational_suffix = &utility_selector[subject_end..];
+        let selector = if relational_suffix.is_empty() {
+            selector.to_owned()
+        } else if selector.contains(',') {
+            format!(":is({selector}){relational_suffix}")
+        } else {
+            format!("{selector}{relational_suffix}")
+        };
+        base.with_selector(selector).unwrap_or(base)
     } else {
         base
     };
@@ -2410,6 +2420,39 @@ mod tests {
         assert!(output.css().contains("@media (min-width: 768px){"));
         assert_eq!(output.css().matches(".p-4{").count(), 1);
         assert!(output.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn relational_utilities_keep_variants_on_the_class_subject() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="hover:divide-red-500"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        assert!(compiler.build().css().contains(
+            ".hover\\:divide-red-500:hover > :not(:last-child) ~ *{border-color:#ef4444;}"
+        ));
+    }
+
+    #[test]
+    fn composition_preserves_relational_utility_targets() {
+        let source = SourceId::new("styles.css");
+        let candidates = [ApplyCandidate::new("divide-red-500", Span::new(0, 13).expect("span"))];
+        let mut compiler = Compiler::new(CompilerConfig::new());
+
+        let output = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".button",
+            candidates: &candidates,
+        });
+
+        assert!(output.diagnostics.is_empty());
+        assert_eq!(output.rules[0].selector(), Some(".button > :not(:last-child) ~ *"));
     }
 
     #[test]

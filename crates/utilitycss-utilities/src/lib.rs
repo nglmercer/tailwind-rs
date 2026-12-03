@@ -3751,10 +3751,10 @@ pub fn resolve(
     let escaped_selector = escape_class_selector(candidate.raw());
     let selector = match definition {
         UtilityDefinition::Space { .. } => {
-            format!("{escaped_selector} > :not(:last-child)")
+            format!("{escaped_selector} > :not(:last-child) ~ *")
         }
         UtilityDefinition::Divide { .. } | UtilityDefinition::DivideStyleColor { .. } => {
-            format!("{escaped_selector} > :not(:last-child) ~ :not(:last-child)")
+            format!("{escaped_selector} > :not(:last-child) ~ *")
         }
         _ => escaped_selector,
     };
@@ -6845,16 +6845,13 @@ mod tests {
         let color =
             resolve(&parse("divide-red-500/50").expect("candidate parses"), &theme, &registry)
                 .expect("divide color resolves");
-        assert_eq!(
-            color.selector(),
-            ".divide-red-500\\/50 > :not(:last-child) ~ :not(:last-child)"
-        );
+        assert_eq!(color.selector(), ".divide-red-500\\/50 > :not(:last-child) ~ *");
         assert_eq!(color.declarations()[0].property(), "border-color");
         assert_eq!(color.declarations()[0].value(), "color-mix(in srgb, #ef4444 50%, transparent)");
 
         let style = resolve(&parse("divide-dashed").expect("candidate parses"), &theme, &registry)
             .expect("divide style resolves");
-        assert_eq!(style.selector(), ".divide-dashed > :not(:last-child) ~ :not(:last-child)");
+        assert_eq!(style.selector(), ".divide-dashed > :not(:last-child) ~ *");
         assert_eq!(style.declarations()[0].property(), "border-style");
         assert_eq!(style.declarations()[0].value(), "dashed");
 
@@ -6864,5 +6861,9 @@ mod tests {
         assert_eq!(current.declarations()[0].value(), "currentColor");
         assert!(resolve(&parse("-divide-red-500").expect("candidate parses"), &theme, &registry)
             .is_err());
+
+        let width = resolve(&parse("divide-y").expect("candidate parses"), &theme, &registry)
+            .expect("divide width resolves");
+        assert_eq!(width.selector(), ".divide-y > :not(:last-child) ~ *");
     }
 }

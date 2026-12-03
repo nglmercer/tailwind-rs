@@ -9,6 +9,7 @@ use serde::Serialize;
 use utilitycss_css_ir::{ContainerWidthOrder, CssRule, CONTAINER_WIDTH_ORDER_ZERO};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{SourceId, Span};
+use utilitycss_syntax::selector_subject_end;
 use utilitycss_syntax::{decode_arbitrary, CandidateAst, ValueAst, VariantAst, VariantKind};
 use utilitycss_theme::Theme;
 
@@ -720,7 +721,10 @@ fn apply_definition(
             if !suffix.starts_with(':') {
                 return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(suffix)));
             }
-            Ok(rule.map_selectors(|selector| format!("{selector}{suffix}")))
+            Ok(rule.map_selectors(|selector| {
+                let subject_end = selector_subject_end(selector);
+                format!("{}{}{}", &selector[..subject_end], suffix, &selector[subject_end..])
+            }))
         }
         VariantDefinition::Media { name, prelude, .. } => {
             if name.is_empty()

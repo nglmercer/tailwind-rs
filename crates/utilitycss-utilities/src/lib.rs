@@ -387,6 +387,10 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         registry.register(family, UtilityDefinition::filter(kind, false, 181));
     }
     registry.register("drop-shadow", UtilityDefinition::drop_shadow(181));
+    registry.register(
+        "inset-shadow",
+        UtilityDefinition::functional("box-shadow", ValueNamespace::InsetShadow, false, false, 180),
+    );
     registry.register("ring", UtilityDefinition::ring(false, 181));
     registry.register("ring-offset", UtilityDefinition::ring(true, 181));
     registry.register("inset-ring", UtilityDefinition::inset_ring(181));
@@ -992,6 +996,8 @@ pub enum ValueNamespace {
     LetterSpacing,
     /// Box-shadow tokens.
     Shadow,
+    /// Inset box-shadow tokens.
+    InsetShadow,
     /// Text-shadow tokens.
     TextShadow,
     /// Transition duration tokens.
@@ -1030,6 +1036,7 @@ impl ValueNamespace {
             Self::LineHeight => "line-height",
             Self::LetterSpacing => "letter-spacing",
             Self::Shadow => "shadow",
+            Self::InsetShadow => "inset-shadow",
             Self::TextShadow => "text-shadow",
             Self::Duration => "duration",
             Self::Ease => "ease",
@@ -1186,6 +1193,7 @@ fn modifier_kind_for_namespace(namespace: &ValueNamespace) -> ModifierKind {
         | ValueNamespace::LineHeight
         | ValueNamespace::LetterSpacing
         | ValueNamespace::Shadow
+        | ValueNamespace::InsetShadow
         | ValueNamespace::TextShadow
         | ValueNamespace::Duration
         | ValueNamespace::Ease
@@ -3092,6 +3100,15 @@ impl ResolvedUtility {
     }
 }
 
+fn accepts_compound_values(definition: &UtilityDefinition) -> bool {
+    !matches!(
+        definition,
+        UtilityDefinition::Static { .. }
+            | UtilityDefinition::Composite { .. }
+            | UtilityDefinition::Reverse { .. }
+    )
+}
+
 /// Resolves a parsed candidate through a registry and theme.
 pub fn resolve(
     candidate: &CandidateAst<'_>,
@@ -3130,6 +3147,11 @@ pub fn resolve(
         family_override = Some(utility.raw().to_owned());
         value_override = Some(None);
     } else if let Some(original_value) = utility.value() {
+        let exact_compound = format!("{}-{}", utility.family(), original_value.raw());
+        if registry.get(&exact_compound).is_some_and(accepts_compound_values) {
+            family_override = Some(exact_compound);
+            value_override = Some(None);
+        }
         let mut longest = None;
         for (index, _) in original_value.raw().match_indices('-') {
             let prefix = &original_value.raw()[..index];
@@ -3137,14 +3159,7 @@ pub fn resolve(
                 continue;
             }
             let candidate_family = format!("{}-{}", utility.family(), prefix);
-            if registry.get(&candidate_family).is_some_and(|definition| {
-                !matches!(
-                    definition,
-                    UtilityDefinition::Static { .. }
-                        | UtilityDefinition::Composite { .. }
-                        | UtilityDefinition::Reverse { .. }
-                )
-            }) {
+            if registry.get(&candidate_family).is_some_and(accepts_compound_values) {
                 longest = Some((index, candidate_family));
             }
         }
@@ -3203,9 +3218,12 @@ pub fn resolve(
                 ));
             }
             if property == "box-shadow" && !exact_name_match && effective_value.is_some() {
-                if let Some(color) =
-                    box_shadow_color_value(required_value(effective_value, family)?, theme, family)?
-                {
+                if let Some(color) = box_shadow_color_value(
+                    required_value(effective_value, family)?,
+                    theme,
+                    family,
+                    "shadow",
+                )? {
                     let mut color = color;
                     resolved_value = Some(ResolvedValue::Color(color.clone()));
                     if let Some(modifier) = utility.modifier() {
@@ -3313,8 +3331,9 @@ pub fn resolve(
                 } else {
                     rendered_value.clone()
                 };
-                let (fallback_shadow, colored_shadow) = shadow_color_custom_properties(&shadow)
-                    .unwrap_or_else(|| (shadow.clone(), shadow.clone()));
+                let (fallback_shadow, colored_shadow) =
+                    shadow_color_custom_properties(&shadow, "--tw-shadow-color")
+                        .unwrap_or_else(|| (shadow.clone(), shadow.clone()));
                 let shadow = if candidate.variants().is_empty() { shadow } else { fallback_shadow };
                 vec![
                     CssDeclaration::new("--tw-shadow", shadow).with_important(important),
@@ -4283,6 +4302,82 @@ pub fn resolve(
                     modifier: resolved_modifier,
                 });
             }
+            if family == "inset-shadow" && property == "box-shadow" {
+                if let Some(value) = effective_value {
+                    if let Some(color) =
+                        box_shadow_color_value(value, theme, family, "inset-shadow")?
+                    {
+                        let mut color = color;
+                        resolved_value = Some(ResolvedValue::Color(color.clone()));
+                        if let Some(modifier) = utility.modifier() {
+                            let (css_modifier, typed_modifier) = color_modifier(modifier, family)?;
+                            resolved_modifier = Some(typed_modifier);
+                            color =
+                                format!("color-mix(in srgb, {color} {css_modifier}, transparent)");
+                        }
+                        return Ok(ResolvedUtility {
+                            selector: escape_class_selector(candidate.raw()),
+                            declarations: vec![
+                                CssDeclaration::new("--tw-inset-shadow-color", color)
+                                    .with_important(important),
+                                CssDeclaration::new(
+                                    "--tw-inset-shadow",
+                                    "var(--tw-inset-shadow-colored)",
+                                )
+                                .with_important(important),
+                            ],
+                            order: 182,
+                            value: resolved_value,
+                            modifier: resolved_modifier,
+                        });
+                    }
+                }
+                let mut rendered_value = match effective_value {
+                    Some(value) => shadow_value_in_namespace(value, theme, family, "inset-shadow")?,
+                    None => validated_theme_value(
+                        theme.token("inset-shadow", "DEFAULT").ok_or_else(|| {
+                            UtilityError::new(UtilityErrorKind::MissingValue, family, None)
+                        })?,
+                        family,
+                    )?,
+                };
+                rendered_value = inset_shadow_layers(&rendered_value);
+                if unsafe_css_fragment(&rendered_value) {
+                    return Err(UtilityError::new(
+                        UtilityErrorKind::InvalidDeclaration,
+                        family,
+                        Some(&rendered_value),
+                    ));
+                }
+                if let Some(modifier) = utility.modifier() {
+                    let (shadow, typed_modifier) =
+                        shadow_modifier(&rendered_value, modifier, family)?;
+                    rendered_value = shadow;
+                    resolved_modifier = Some(typed_modifier);
+                }
+                resolved_value = Some(ResolvedValue::RawCss(rendered_value.clone()));
+                let shadow = if is_none_shadow(&rendered_value) {
+                    "0 0 #0000".to_owned()
+                } else {
+                    rendered_value
+                };
+                let (fallback_shadow, colored_shadow) =
+                    shadow_color_custom_properties(&shadow, "--tw-inset-shadow-color")
+                        .unwrap_or_else(|| (shadow.clone(), shadow.clone()));
+                let shadow = if candidate.variants().is_empty() { shadow } else { fallback_shadow };
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations: vec![
+                        CssDeclaration::new("--tw-inset-shadow", shadow).with_important(important),
+                        CssDeclaration::new("--tw-inset-shadow-colored", colored_shadow)
+                            .with_important(important),
+                        declaration_with_dependencies("box-shadow", ring_composition(), important),
+                    ],
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: resolved_modifier,
+                });
+            }
             ensure_no_modifier(utility.modifier(), family)?;
             if family == "text-shadow" && property == "text-shadow" {
                 if let Some(ValueAst::Named(key)) = effective_value {
@@ -4693,7 +4788,7 @@ fn is_none_shadow(value: &str) -> bool {
 }
 
 fn ring_composition() -> &'static str {
-    "var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), inset 0 0 0 var(--tw-inset-ring-width,0px) var(--tw-inset-ring-color,currentColor), var(--tw-shadow,0 0 #0000)"
+    "var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), inset 0 0 0 var(--tw-inset-ring-width,0px) var(--tw-inset-ring-color,currentColor), var(--tw-inset-shadow,0 0 #0000), var(--tw-shadow,0 0 #0000)"
 }
 
 fn ring_declarations(property: &str, value: &str, important: bool) -> Vec<CssDeclaration> {
@@ -4889,9 +4984,10 @@ fn box_shadow_color_value(
     value: ValueAst<'_>,
     theme: &Theme,
     family: &str,
+    namespace: &str,
 ) -> Result<Option<String>, UtilityError> {
     match value {
-        ValueAst::Named(key) if theme.token("shadow", key).is_none() => {
+        ValueAst::Named(key) if theme.token(namespace, key).is_none() => {
             theme.color(key).map(|color| validated_theme_value(color, family)).transpose()
         }
         ValueAst::TypedArbitrary { hint: "color", content, .. } => {
@@ -4904,18 +5000,22 @@ fn box_shadow_color_value(
     }
 }
 
-fn shadow_color_custom_properties(shadow: &str) -> Option<(String, String)> {
+fn shadow_color_custom_properties(shadow: &str, color_variable: &str) -> Option<(String, String)> {
     let mut fallback = String::with_capacity(shadow.len() + 32);
     let mut colored = String::with_capacity(shadow.len() + 24);
     let mut cursor = 0;
     let mut replaced = false;
     while let Some((start, end)) = next_shadow_color(shadow, cursor) {
         fallback.push_str(&shadow[cursor..start]);
-        fallback.push_str("var(--tw-shadow-color, ");
+        fallback.push_str("var(");
+        fallback.push_str(color_variable);
+        fallback.push_str(", ");
         fallback.push_str(&shadow[start..end]);
         fallback.push(')');
         colored.push_str(&shadow[cursor..start]);
-        colored.push_str("var(--tw-shadow-color)");
+        colored.push_str("var(");
+        colored.push_str(color_variable);
+        colored.push(')');
         cursor = end;
         replaced = true;
     }
@@ -5017,10 +5117,45 @@ fn rgb_shadow_color_end(shadow: &str, start: usize) -> Option<usize> {
     matching_parenthesis(shadow, start + function_len).map(|close| close + 1)
 }
 
+fn inset_shadow_layers(shadow: &str) -> String {
+    let trimmed = shadow.trim();
+    if is_none_shadow(trimmed) || is_css_wide_keyword(trimmed) {
+        return trimmed.to_owned();
+    }
+    top_level_comma_parts(trimmed)
+        .iter()
+        .map(|layer| {
+            let layer = layer.trim();
+            let lower = layer.to_ascii_lowercase();
+            if layer.is_empty()
+                || lower.starts_with("inset ")
+                || lower == "inset"
+                || lower.split_whitespace().last() == Some("inset")
+                || (lower.starts_with("var(")
+                    && matching_parenthesis(layer, 4).is_some_and(|close| close + 1 == layer.len()))
+            {
+                layer.to_owned()
+            } else {
+                format!("inset {layer}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
+    shadow_value_in_namespace(value, theme, family, "shadow")
+}
+
+fn shadow_value_in_namespace(
+    value: ValueAst<'_>,
+    theme: &Theme,
+    family: &str,
+    namespace: &str,
+) -> Result<String, UtilityError> {
     match value {
         ValueAst::Named(key) => {
-            let value = theme.token("shadow", key).ok_or_else(|| {
+            let value = theme.token(namespace, key).ok_or_else(|| {
                 UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, Some(key))
             })?;
             validated_theme_value(value, family)
@@ -5424,7 +5559,7 @@ fn typed_namespace_accepts(namespace: &ValueNamespace, hint: &str) -> bool {
         | ValueNamespace::Duration
         | ValueNamespace::Ease
         | ValueNamespace::ZIndex => false,
-        ValueNamespace::Shadow => hint == "color",
+        ValueNamespace::Shadow | ValueNamespace::InsetShadow => hint == "color",
         ValueNamespace::FontSize | ValueNamespace::LineHeight => {
             matches!(hint, "length" | "number")
         }
@@ -5745,6 +5880,7 @@ fn resolve_namespace_value(
         ValueNamespace::LineHeight => line_height_value(value, theme, family),
         ValueNamespace::LetterSpacing => named_theme_value(value, theme, "letter-spacing", family),
         ValueNamespace::Shadow => named_theme_value(value, theme, "shadow", family),
+        ValueNamespace::InsetShadow => named_theme_value(value, theme, "inset-shadow", family),
         ValueNamespace::TextShadow => named_theme_value(value, theme, "text-shadow", family),
         ValueNamespace::Duration => named_theme_value(value, theme, "duration", family),
         ValueNamespace::Ease => named_theme_value(value, theme, "ease", family),
@@ -6095,9 +6231,10 @@ fn resolved_value_for_namespace(value: String, namespace: &ValueNamespace) -> Re
         ValueNamespace::FontFamily | ValueNamespace::Ease | ValueNamespace::Keyword => {
             ResolvedValue::Keyword(value)
         }
-        ValueNamespace::Raw | ValueNamespace::Shadow | ValueNamespace::TextShadow => {
-            ResolvedValue::RawCss(value)
-        }
+        ValueNamespace::Raw
+        | ValueNamespace::Shadow
+        | ValueNamespace::InsetShadow
+        | ValueNamespace::TextShadow => ResolvedValue::RawCss(value),
     }
 }
 
@@ -7318,6 +7455,64 @@ mod tests {
             &theme,
             &registry,
         );
+    }
+
+    #[test]
+    fn resolves_composable_inset_shadow_sizes_and_colors() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let bare = resolve(&parse("inset-shadow").expect("candidate is valid"), &theme, &registry)
+            .expect("bare inset shadow resolves");
+        assert_eq!(bare.declarations()[0].property(), "--tw-inset-shadow");
+        assert!(bare.declarations()[0].value().starts_with("inset 0 2px 4px"));
+        assert_eq!(bare.declarations()[2].property(), "box-shadow");
+        assert!(bare.declarations()[2].value().contains("var(--tw-inset-shadow,0 0 #0000)"));
+
+        let color =
+            resolve(&parse("inset-shadow-red-500").expect("candidate is valid"), &theme, &registry)
+                .expect("inset shadow color resolves");
+        assert_eq!(color.declarations()[0].property(), "--tw-inset-shadow-color");
+        assert_eq!(color.declarations()[0].value(), "#ef4444");
+        assert_eq!(color.declarations()[1].value(), "var(--tw-inset-shadow-colored)");
+
+        let modified =
+            resolve(&parse("inset-shadow/50").expect("candidate is valid"), &theme, &registry)
+                .expect("bare inset shadow accepts opacity modifiers");
+        assert_eq!(modified.declarations()[0].property(), "--tw-inset-shadow");
+        assert!(modified.declarations()[0].value().contains("/ 50%"));
+
+        let arbitrary = resolve(
+            &parse("inset-shadow-[0_2px_4px_#000]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("arbitrary inset shadow resolves");
+        assert!(arbitrary.declarations()[0].value().starts_with("inset 0 2px 4px"));
+
+        let custom = resolve(
+            &parse("inset-shadow-(--depth)").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("custom-property inset shadow resolves");
+        assert_eq!(custom.declarations()[0].value(), "var(--depth)");
+
+        let variable_offset = resolve(
+            &parse("inset-shadow-[var(--x)_2px_4px_#000]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("variable-offset inset shadow resolves");
+        assert!(variable_offset.declarations()[0].value().starts_with("inset var(--x)"));
+
+        let trailing_inset = resolve(
+            &parse("inset-shadow-[var(--x)_2px_4px_#000_inset]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("trailing inset keyword is preserved");
+        assert!(!trailing_inset.declarations()[0].value().starts_with("inset inset"));
     }
 
     #[test]

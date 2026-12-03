@@ -1938,7 +1938,7 @@ fn lower_candidate_rules(
     } else {
         base
     };
-    let bases = if candidate.utility().family() == "container" {
+    let bases = if candidate.utility().raw() == "container" {
         container_rule_bases(base, theme)
     } else {
         vec![(base, 0)]
@@ -2359,7 +2359,7 @@ mod tests {
 
     use super::{
         ApplyCandidate, CandidateInput, Compiler, CompilerConfig, CompilerError, CompositionInput,
-        SourceInput,
+        ExplainRequest, SourceInput,
     };
 
     #[test]
@@ -2667,6 +2667,17 @@ mod tests {
         assert!(
             css.find(r".mask-t-from-25\%{").expect("edge mask rule is emitted")
                 < css.find(".mask-none{").expect("mask-none rule is emitted")
+        );
+    }
+
+    #[test]
+    fn container_type_utilities_do_not_emit_container_media_rules() {
+        let compiler = Compiler::new(CompilerConfig::new());
+        let explanation = compiler.explain(ExplainRequest::new("container-type-inline-size"));
+
+        assert_eq!(
+            explanation.css.as_deref(),
+            Some(".container-type-inline-size{container-type:inline-size;}")
         );
     }
 

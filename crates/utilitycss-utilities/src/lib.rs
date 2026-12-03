@@ -3137,7 +3137,14 @@ pub fn resolve(
                 continue;
             }
             let candidate_family = format!("{}-{}", utility.family(), prefix);
-            if registry.get(&candidate_family).is_some() {
+            if registry.get(&candidate_family).is_some_and(|definition| {
+                !matches!(
+                    definition,
+                    UtilityDefinition::Static { .. }
+                        | UtilityDefinition::Composite { .. }
+                        | UtilityDefinition::Reverse { .. }
+                )
+            }) {
                 longest = Some((index, candidate_family));
             }
         }
@@ -3362,7 +3369,8 @@ pub fn resolve(
                     return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
                 }
                 ensure_no_modifier(utility.modifier(), family)?;
-                resolved_value = Some(ResolvedValue::Length("3px".to_owned()));
+                resolved_value =
+                    Some(ResolvedValue::Length(if *inset { "1px" } else { "3px" }.to_owned()));
                 return Ok(ResolvedUtility {
                     selector: escape_class_selector(candidate.raw()),
                     declarations: ring_declarations(
@@ -8315,6 +8323,18 @@ mod tests {
     }
 
     #[test]
+    fn static_preset_names_do_not_capture_longer_theme_keys() {
+        let theme = Theme::builder().shadow("sm-raised", "0 2px 8px #000").build();
+        let registry = UtilityRegistry::default();
+
+        let resolved =
+            resolve(&parse("shadow-sm-raised").expect("candidate is valid"), &theme, &registry)
+                .expect("extended shadow token resolves");
+
+        assert_eq!(resolved.declarations()[0].value(), "0 2px 8px #000");
+    }
+
+    #[test]
     fn resolves_compound_inset_ring_utilities() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();
@@ -8323,6 +8343,7 @@ mod tests {
             .expect("bare inset ring resolves");
         assert_eq!(bare.declarations()[0].property(), "--tw-inset-ring-width");
         assert_eq!(bare.declarations()[0].value(), "1px");
+        assert_eq!(bare.value(), Some(&super::ResolvedValue::Length("1px".to_owned())));
 
         let width = resolve(&parse("inset-ring-2").expect("candidate is valid"), &theme, &registry)
             .expect("inset ring width resolves");

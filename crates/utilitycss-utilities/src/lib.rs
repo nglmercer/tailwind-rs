@@ -2785,6 +2785,11 @@ fn ensure_no_modifier(modifier: Option<ValueAst<'_>>, family: &str) -> Result<()
     })
 }
 
+fn numeric_spacing_value(theme: &Theme, key: &str, family: &str) -> Result<String, UtilityError> {
+    let base = validated_theme_value(theme.spacing("DEFAULT").unwrap_or("0.25rem"), family)?;
+    Ok(format!("calc(var(--spacing, {base}) * {key})"))
+}
+
 fn spacing_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
     match value {
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
@@ -2797,13 +2802,7 @@ fn spacing_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<Str
             if let Some(value) = theme.spacing(key) {
                 validated_theme_value(value, family)
             } else if key.parse::<f64>().is_ok() {
-                {
-                    let base = validated_theme_value(
-                        theme.spacing("DEFAULT").unwrap_or("0.25rem"),
-                        family,
-                    )?;
-                    Ok(format!("calc(var(--spacing, {base}) * {key})"))
-                }
+                numeric_spacing_value(theme, key, family)
             } else {
                 Err(UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, Some(key)))
             }
@@ -2836,7 +2835,7 @@ fn size_value(
             if let Some(token) = token {
                 validated_theme_value(token, family)
             } else if key.parse::<f64>().is_ok() {
-                Ok(format!("calc(var(--spacing) * {key})"))
+                numeric_spacing_value(theme, key, family)
             } else {
                 Err(UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, Some(key)))
             }
@@ -3282,7 +3281,7 @@ fn unsafe_css_fragment(content: &str) -> bool {
             escaped = false;
             continue;
         }
-        if character == '\\' && quote.is_some() {
+        if character == '\\' {
             escaped = true;
             continue;
         }
@@ -3724,6 +3723,12 @@ mod tests {
                 .any(|declaration| declaration.property() == property
                     && declaration.value() == expected));
         }
+    }
+
+    #[test]
+    fn escaped_parentheses_do_not_unbalance_css_fragments() {
+        assert!(!crate::unsafe_css_fragment(r"url(image\)foo)"));
+        assert!(crate::unsafe_css_fragment("calc(0.25rem"));
     }
 
     #[test]

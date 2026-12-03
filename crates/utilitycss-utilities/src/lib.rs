@@ -803,6 +803,29 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             156,
         ),
     );
+
+    const NUMERIC_VARIANT_COMPOSITION: &str = "var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,)";
+    for (name, variable, keyword) in [
+        ("ordinal", "--tw-ordinal", "ordinal"),
+        ("slashed-zero", "--tw-slashed-zero", "slashed-zero"),
+        ("lining-nums", "--tw-numeric-figure", "lining-nums"),
+        ("oldstyle-nums", "--tw-numeric-figure", "oldstyle-nums"),
+        ("proportional-nums", "--tw-numeric-spacing", "proportional-nums"),
+        ("tabular-nums", "--tw-numeric-spacing", "tabular-nums"),
+        ("diagonal-fractions", "--tw-numeric-fraction", "diagonal-fractions"),
+        ("stacked-fractions", "--tw-numeric-fraction", "stacked-fractions"),
+    ] {
+        registry.register(
+            name,
+            UtilityDefinition::composite(
+                vec![
+                    (variable.to_owned(), keyword.to_owned()),
+                    ("font-variant-numeric".to_owned(), NUMERIC_VARIANT_COMPOSITION.to_owned()),
+                ],
+                125,
+            ),
+        );
+    }
 }
 
 /// High-level semantic category used by tooling and generated documentation.

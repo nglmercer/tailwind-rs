@@ -339,6 +339,13 @@ mod tests {
     }
 
     #[test]
+    fn independent_numeric_font_variants_are_composable() {
+        assert_eq!(merge("slashed-zero tabular-nums"), "slashed-zero tabular-nums");
+        assert_eq!(merge("lining-nums oldstyle-nums"), "oldstyle-nums");
+        assert_eq!(merge("proportional-nums tabular-nums"), "tabular-nums");
+    }
+
+    #[test]
     fn unknown_classes_are_preserved() {
         assert_eq!(merge("p-2 unknown-class p-4"), "unknown-class p-4");
     }

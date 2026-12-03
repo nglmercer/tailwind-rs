@@ -587,42 +587,42 @@
   {
     "profile": "native",
     "candidate": "ordinal",
-    "expected_css": ".ordinal{font-variant-numeric:ordinal;}"
+    "expected_css": ".ordinal{--tw-ordinal:ordinal;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);}"
   },
   {
     "profile": "native",
     "candidate": "slashed-zero",
-    "expected_css": ".slashed-zero{font-variant-numeric:slashed-zero;}"
+    "expected_css": ".slashed-zero{--tw-slashed-zero:slashed-zero;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);}"
   },
   {
     "profile": "native",
     "candidate": "lining-nums",
-    "expected_css": ".lining-nums{font-variant-numeric:lining-nums;}"
+    "expected_css": ".lining-nums{--tw-numeric-figure:lining-nums;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);}"
   },
   {
     "profile": "native",
     "candidate": "oldstyle-nums",
-    "expected_css": ".oldstyle-nums{font-variant-numeric:oldstyle-nums;}"
+    "expected_css": ".oldstyle-nums{--tw-numeric-figure:oldstyle-nums;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);}"
   },
   {
     "profile": "native",
     "candidate": "proportional-nums",
-    "expected_css": ".proportional-nums{font-variant-numeric:proportional-nums;}"
+    "expected_css": ".proportional-nums{--tw-numeric-spacing:proportional-nums;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);}"
   },
   {
     "profile": "native",
     "candidate": "tabular-nums",
-    "expected_css": ".tabular-nums{font-variant-numeric:tabular-nums;}"
+    "expected_css": ".tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);}"
   },
   {
     "profile": "native",
     "candidate": "diagonal-fractions",
-    "expected_css": ".diagonal-fractions{font-variant-numeric:diagonal-fractions;}"
+    "expected_css": ".diagonal-fractions{--tw-numeric-fraction:diagonal-fractions;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);}"
   },
   {
     "profile": "native",
     "candidate": "stacked-fractions",
-    "expected_css": ".stacked-fractions{font-variant-numeric:stacked-fractions;}"
+    "expected_css": ".stacked-fractions{--tw-numeric-fraction:stacked-fractions;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);}"
   },
   {
     "profile": "native",

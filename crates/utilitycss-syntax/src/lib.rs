@@ -851,6 +851,7 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "outline-offset",
     "stroke-width",
     "hue-rotate",
+    "drop-shadow",
     "mix-blend",
     "background-blend",
     "backdrop-blur",
@@ -1322,7 +1323,13 @@ mod tests {
         assert_eq!(property.property, "content-visibility");
         assert_eq!(property.value.content(), "auto");
 
-        for raw in ["backdrop-blur", "backdrop-grayscale", "backdrop-invert", "backdrop-sepia"] {
+        for raw in [
+            "backdrop-blur",
+            "backdrop-grayscale",
+            "backdrop-invert",
+            "backdrop-sepia",
+            "drop-shadow",
+        ] {
             let compound = parse(raw).expect("bare compound utility is valid");
             assert_eq!(compound.utility().family(), raw);
             assert!(compound.utility().value().is_none());

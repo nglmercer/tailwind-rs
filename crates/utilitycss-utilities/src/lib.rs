@@ -270,6 +270,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
     ] {
         registry.register(family, UtilityDefinition::filter(kind, false, 181));
     }
+    registry.register("drop-shadow", UtilityDefinition::drop_shadow(181));
     for (family, kind) in [
         ("backdrop-blur", FilterKind::Blur),
         ("backdrop-brightness", FilterKind::Brightness),
@@ -1073,6 +1074,11 @@ pub enum UtilityDefinition {
         /// Stable utility ordering rank.
         order: u16,
     },
+    /// A parameterized composable drop-shadow utility.
+    DropShadow {
+        /// Stable utility ordering rank.
+        order: u16,
+    },
     /// A padding or margin utility.
     Spacing {
         /// Whether the utility writes padding or margin.
@@ -1216,6 +1222,12 @@ impl UtilityDefinition {
         Self::Filter { kind, backdrop, order }
     }
 
+    /// Creates a composable drop-shadow utility.
+    #[must_use]
+    pub const fn drop_shadow(order: u16) -> Self {
+        Self::DropShadow { order }
+    }
+
     /// Creates a functional one-property utility backed by a value namespace.
     #[must_use]
     pub fn functional(
@@ -1258,6 +1270,7 @@ impl UtilityDefinition {
                 hash = hash_bool(hash, *backdrop);
                 hash_u16(hash, *order)
             }
+            Self::DropShadow { order } => hash_u16(hash_tag(hash, 20), *order),
             Self::Spacing { margin, edge, order } => {
                 hash = hash_tag(hash, 2);
                 hash = hash_bool(hash, *margin);
@@ -1332,6 +1345,7 @@ impl UtilityDefinition {
             | Self::Composite { order, .. }
             | Self::LineClamp { order }
             | Self::Filter { order, .. }
+            | Self::DropShadow { order }
             | Self::Spacing { order, .. }
             | Self::Gap { order, .. }
             | Self::Size { order, .. }
@@ -1734,6 +1748,14 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 ],
                 UtilityCategory::Effects,
                 format!("Emits a composable {}() filter", kind.function_name()),
+            ),
+            UtilityDefinition::DropShadow { .. } => (
+                ValueSchema::new(ValueNamespace::Shadow, false, ArbitraryPolicy::Allowed),
+                NegativePolicy::Unsupported,
+                ArbitraryPolicy::Allowed,
+                vec![CssProperty::new("--tw-drop-shadow"), CssProperty::new("filter")],
+                UtilityCategory::Effects,
+                "Emits a composable drop-shadow filter".to_owned(),
             ),
             UtilityDefinition::Spacing { margin, edge, .. } => (
                 ValueSchema::new(ValueNamespace::Spacing, true, ArbitraryPolicy::Allowed),
@@ -2834,6 +2856,46 @@ pub fn resolve(
                 declaration_with_dependencies(property, filter_composition(*backdrop), important),
             ]
         }
+        UtilityDefinition::DropShadow { .. } => {
+            ensure_no_modifier(utility.modifier(), family)?;
+            if utility.is_negative() {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
+            let value = match utility.value() {
+                Some(ValueAst::Named(key)) => {
+                    theme.token("drop-shadow", key).map(str::to_owned).ok_or_else(|| {
+                        UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, Some(key))
+                    })?
+                }
+                Some(ValueAst::Arbitrary { content, .. })
+                | Some(ValueAst::TypedArbitrary { content, .. }) => {
+                    safe_arbitrary(content, family)?
+                }
+                Some(ValueAst::Fraction { numerator, .. }) => {
+                    return Err(UtilityError::new(
+                        UtilityErrorKind::InvalidValue,
+                        family,
+                        Some(numerator),
+                    ));
+                }
+                None => {
+                    theme.token("drop-shadow", "DEFAULT").map(str::to_owned).ok_or_else(|| {
+                        UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, None)
+                    })?
+                }
+            };
+            let value = validated_theme_value(&value, family)?;
+            let value = drop_shadow_function_value(&value);
+            resolved_value = Some(ResolvedValue::RawCss(value.clone()));
+            vec![
+                CssDeclaration::new("--tw-drop-shadow", value).with_important(important),
+                declaration_with_dependencies("filter", filter_composition(false), important),
+            ]
+        }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             if utility.is_negative() && !negative {
@@ -3057,6 +3119,7 @@ fn validate_typed_value(
             FilterKind::HueRotate => hint == "angle",
             _ => matches!(hint, "number" | "percentage"),
         },
+        UtilityDefinition::DropShadow { .. } => true,
         UtilityDefinition::Functional { namespace, .. } => typed_namespace_accepts(namespace, hint),
         UtilityDefinition::Static { .. }
         | UtilityDefinition::Composite { .. }
@@ -3462,6 +3525,17 @@ fn static_theme_value(raw: &str, property: &str, fallback: &str, theme: &Theme) 
         None
     };
     token.unwrap_or(fallback).to_owned()
+}
+
+fn drop_shadow_function_value(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        " ".to_owned()
+    } else if value.get(..12).is_some_and(|prefix| prefix.eq_ignore_ascii_case("drop-shadow(")) {
+        value.to_owned()
+    } else {
+        format!("drop-shadow({value})")
+    }
 }
 
 fn validated_theme_value(value: &str, family: &str) -> Result<String, UtilityError> {
@@ -4157,6 +4231,59 @@ mod tests {
             .iter()
             .any(|declaration| declaration.property() == "backdrop-filter"
                 && declaration.value().contains("var(--tw-backdrop-opacity,)")));
+    }
+
+    #[test]
+    fn resolves_composable_drop_shadows() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, expected) in [
+            ("drop-shadow", "drop-shadow(0 1px 2px rgb(0 0 0 / 0.1))"),
+            ("drop-shadow-md", "drop-shadow(0 4px 3px rgb(0 0 0 / 0.07))"),
+            ("drop-shadow-none", " "),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("drop-shadow utility is registered");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == "--tw-drop-shadow"
+                    && declaration.value() == expected));
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == "filter"
+                    && declaration.value().contains("var(--tw-drop-shadow,)")));
+        }
+    }
+
+    #[test]
+    fn wraps_arbitrary_drop_shadow_arguments() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let resolved = resolve(
+            &parse("drop-shadow-[0_4px_8px_#000]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("arbitrary drop-shadow is valid");
+
+        assert!(resolved.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-drop-shadow"
+                && declaration.value() == "drop-shadow(0 4px 8px #000)"
+        }));
+    }
+
+    #[test]
+    fn multibyte_drop_shadow_values_do_not_panic() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let _ = resolve(
+            &parse("drop-shadow-[0_0_var(--aé)]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        );
     }
 
     #[test]

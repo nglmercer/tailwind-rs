@@ -2655,8 +2655,13 @@ pub fn resolve(
             }
             resolved_value = Some(ResolvedValue::RawCss(rendered_value.clone()));
             if property == "box-shadow" && is_css_wide_keyword(&rendered_value) {
+                let shadow = if is_reverting_keyword(&rendered_value) {
+                    rendered_value.as_str()
+                } else {
+                    "0 0 #0000"
+                };
                 vec![
-                    CssDeclaration::new("--tw-shadow", "0 0 #0000").with_important(important),
+                    CssDeclaration::new("--tw-shadow", shadow).with_important(important),
                     CssDeclaration::new(property.clone(), rendered_value).with_important(important),
                 ]
             } else if property == "box-shadow" {
@@ -3317,6 +3322,10 @@ fn is_css_wide_keyword(value: &str) -> bool {
     ["inherit", "initial", "revert", "revert-layer", "unset"]
         .into_iter()
         .any(|keyword| value.trim().eq_ignore_ascii_case(keyword))
+}
+
+fn is_reverting_keyword(value: &str) -> bool {
+    value.trim().eq_ignore_ascii_case("revert") || value.trim().eq_ignore_ascii_case("revert-layer")
 }
 
 fn is_none_shadow(value: &str) -> bool {
@@ -5598,5 +5607,15 @@ mod tests {
         )
         .expect("case-insensitive CSS-wide shadow resolves");
         assert_eq!(uppercase.declarations()[1].value(), " INHERIT ");
+
+        let reverting_theme = Theme::builder().shadow("md", "revert-layer").build();
+        let reverting = resolve(
+            &parse("shadow-md").expect("shadow is valid"),
+            &reverting_theme,
+            &UtilityRegistry::default(),
+        )
+        .expect("reverting shadow resolves");
+        assert_eq!(reverting.declarations()[0].value(), "revert-layer");
+        assert_eq!(reverting.declarations()[1].value(), "revert-layer");
     }
 }

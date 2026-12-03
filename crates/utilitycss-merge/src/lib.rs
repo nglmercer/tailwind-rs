@@ -110,7 +110,6 @@ fn is_builtin_gradient(
     resolved: &ResolvedUtility,
 ) -> bool {
     let family = candidate.utility().family();
-    let raw = candidate.utility().raw();
     let gradient_image = is_gradient_image(candidate);
     if !(gradient_image || matches!(family, "from" | "via" | "to")) {
         return false;

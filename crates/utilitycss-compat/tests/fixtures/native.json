@@ -478,5 +478,20 @@
     "profile": "native",
     "candidate": "animate-pulse",
     "expected_css": ".animate-pulse{animation:pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "wrap-break-word",
+    "expected_css": ".wrap-break-word{overflow-wrap:break-word;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "backface-hidden",
+    "expected_css": ".backface-hidden{backface-visibility:hidden;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "backface-visible",
+    "expected_css": ".backface-visible{backface-visibility:visible;}"
   }
 ]

@@ -33,6 +33,9 @@ This release keeps the initial utilitycss behavior while making the candidate la
 - Container-query variants use the native `cq-*` grammar: `cq-md` and `cq-[30rem]` emit minimum-width
   `@container` rules, while `cq-max-md` and `cq-max-[30rem]` emit modern maximum-width range rules.
   `container-type-inline-size`, `container-type-size`, and `container-type-normal` define query containers.
+- Generated `@apply` at-rules are hoisted rather than preserving exact directive source position.
+  Unvarianted generated rules precede the authored rule so direct authored declarations can override them;
+  variant-generated rules follow it to retain responsive utility ordering.
   Container lengths are element-dependent, so container constraints are ordered as an independent
   specificity dimension rather than being reduced to viewport pixels.
 - `tailwind-v3-subset` and `tailwind-v4-subset` now supply distinct versioned baseline themes

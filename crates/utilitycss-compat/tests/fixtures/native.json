@@ -493,5 +493,150 @@
     "profile": "native",
     "candidate": "backface-visible",
     "expected_css": ".backface-visible{backface-visibility:visible;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "grow-0",
+    "expected_css": ".grow-0{flex-grow:0;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "shrink-0",
+    "expected_css": ".shrink-0{flex-shrink:0;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "order-first",
+    "expected_css": ".order-first{order:-9999;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "order-last",
+    "expected_css": ".order-last{order:9999;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "order-none",
+    "expected_css": ".order-none{order:0;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "items-baseline-first",
+    "expected_css": ".items-baseline-first{align-items:first baseline;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "items-baseline-last",
+    "expected_css": ".items-baseline-last{align-items:last baseline;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "self-center",
+    "expected_css": ".self-center{align-self:center;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "self-baseline",
+    "expected_css": ".self-baseline{align-self:baseline;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "self-baseline-last",
+    "expected_css": ".self-baseline-last{align-self:last baseline;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "list-image-none",
+    "expected_css": ".list-image-none{list-style-image:none;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "list-image-[url(x)]",
+    "expected_css": ".list-image-\\[url\\(x\\)\\]{list-style-image:url(x);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "content-['x']",
+    "expected_css": ".content-\\[\\'x\\'\\]{content:'x';}"
+  },
+  {
+    "profile": "native",
+    "candidate": "transition-opacity",
+    "expected_css": ".transition-opacity{transition-property:opacity;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "transition-shadow",
+    "expected_css": ".transition-shadow{transition-property:box-shadow;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "transition-transform",
+    "expected_css": ".transition-transform{transition-property:transform;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "transition-discrete",
+    "expected_css": ".transition-discrete{transition-behavior:allow-discrete;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "transition-normal",
+    "expected_css": ".transition-normal{transition-behavior:normal;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "ordinal",
+    "expected_css": ".ordinal{font-variant-numeric:ordinal;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "slashed-zero",
+    "expected_css": ".slashed-zero{font-variant-numeric:slashed-zero;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "lining-nums",
+    "expected_css": ".lining-nums{font-variant-numeric:lining-nums;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "oldstyle-nums",
+    "expected_css": ".oldstyle-nums{font-variant-numeric:oldstyle-nums;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "proportional-nums",
+    "expected_css": ".proportional-nums{font-variant-numeric:proportional-nums;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "tabular-nums",
+    "expected_css": ".tabular-nums{font-variant-numeric:tabular-nums;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "diagonal-fractions",
+    "expected_css": ".diagonal-fractions{font-variant-numeric:diagonal-fractions;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "stacked-fractions",
+    "expected_css": ".stacked-fractions{font-variant-numeric:stacked-fractions;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "grow-[2.5]",
+    "expected_css": ".grow-\\[2\\.5\\]{flex-grow:2.5;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "shrink-[0.5]",
+    "expected_css": ".shrink-\\[0\\.5\\]{flex-shrink:0.5;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "grow-(number:--growth)",
+    "expected_css": ".grow-\\(number\\:--growth\\){flex-grow:var(--growth);}"
   }
 ]

@@ -1422,7 +1422,7 @@ fn container_width_key(
     value: Option<ValueAst<'_>>,
     theme: &Theme,
 ) -> Option<(bool, usize, u32)> {
-    let (is_max, width) = if let Some(value) = value {
+    let (is_max, width, theme_key) = if let Some(value) = value {
         if !matches!(name, "cq" | "cq-max") {
             return None;
         }
@@ -1432,14 +1432,14 @@ fn container_width_key(
                 decode_arbitrary(content).ok()?
             }
         };
-        (name == "cq-max", width)
+        (name == "cq-max", width, false)
     } else if let Some(key) = name.strip_prefix("cq-max-") {
-        (true, key.to_owned())
+        (true, key.to_owned(), true)
     } else {
         let key = name.strip_prefix("cq-")?;
-        (false, key.to_owned())
+        (false, key.to_owned(), true)
     };
-    let width = theme.breakpoint(&width).unwrap_or(&width);
+    let width = if theme_key { theme.breakpoint(&width).unwrap_or(&width) } else { &width };
     let (unit, magnitude) = container_length_key(width);
     Some((is_max, unit, magnitude))
 }

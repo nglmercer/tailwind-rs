@@ -2337,8 +2337,11 @@ mod tests {
     }
 
     #[test]
-    fn mixed_unit_container_constraints_do_not_mask_same_unit_ordering() {
-        let theme = utilitycss_theme::Theme::builder().breakpoint("wide", "40rem").build();
+    fn arbitrary_container_lengths_are_not_theme_keys() {
+        let theme = utilitycss_theme::Theme::builder()
+            .breakpoint("wide", "40rem")
+            .breakpoint("480px", "800px")
+            .build();
         let mut compiler = Compiler::new(
             CompilerConfig::new()
                 .with_theme(theme)
@@ -2347,13 +2350,16 @@ mod tests {
         compiler
             .update_source(SourceInput::new(
                 SourceId::new("src/app.html"),
-                r#"<div class="cq-wide:cq-[500px]:p-2 cq-wide:cq-[600px]:p-6"></div>"#,
+                r#"<div class="cq-wide:cq-[500px]:p-2 cq-wide:cq-[600px]:p-6 cq-[480px]:m-2 cq-[600px]:m-6"></div>"#,
             ))
             .expect("source ID is valid");
         let css = compiler.build().css().to_owned();
         assert!(
             css.find(r".cq-wide\:cq-\[500px\]\:p-2").unwrap()
                 < css.find(r".cq-wide\:cq-\[600px\]\:p-6").unwrap()
+        );
+        assert!(
+            css.find(r".cq-\[480px\]\:m-2").unwrap() < css.find(r".cq-\[600px\]\:m-6").unwrap()
         );
     }
 

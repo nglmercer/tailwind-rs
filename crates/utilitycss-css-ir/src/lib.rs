@@ -505,7 +505,9 @@ impl CssRule {
                 if name.eq_ignore_ascii_case("layer") {
                     features.push(CssFeature::CascadeLayers);
                 }
-                features.extend(scanned_value_features(&prelude.to_ascii_lowercase()));
+                if !is_negated_supports_condition(name, prelude) {
+                    features.extend(scanned_value_features(&prelude.to_ascii_lowercase()));
+                }
                 for child in children {
                     features.extend(child.required_features());
                 }
@@ -641,6 +643,82 @@ fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
     }
     features.extend(scanned_value_features(&lower_value));
     features
+}
+
+fn strip_wrapping_parentheses(mut value: &str) -> &str {
+    loop {
+        let trimmed = value.trim();
+        if !trimmed.starts_with('(') {
+            return trimmed;
+        }
+        let mut depth = 0_u32;
+        let mut closing = None;
+        for (index, character) in trimmed.char_indices() {
+            match character {
+                '(' => depth = depth.saturating_add(1),
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        closing = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if closing == Some(trimmed.len().saturating_sub(1)) {
+            value = trimmed[1..trimmed.len().saturating_sub(1)].trim();
+        } else {
+            return trimmed;
+        }
+    }
+}
+
+fn is_negated_supports_condition(name: &str, prelude: &str) -> bool {
+    if !name.eq_ignore_ascii_case("supports") {
+        return false;
+    }
+    let lower = prelude.trim_start().to_ascii_lowercase();
+    let condition = strip_wrapping_parentheses(lower.trim_start());
+    let Some(rest) = condition.strip_prefix("not") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    if !rest.starts_with('(') {
+        return false;
+    }
+
+    let mut depth = 0_u32;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(active_quote) = quote {
+            if character == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '(' => depth = depth.saturating_add(1),
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return rest[index + 1..].trim().is_empty();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn scanned_value_features(value: &str) -> Vec<CssFeature> {
@@ -1022,6 +1100,38 @@ mod tests {
         );
         assert_eq!(
             viewport_length.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ViewportUnitVariants]
+        );
+    }
+
+    #[test]
+    fn negated_supports_fallbacks_do_not_require_the_tested_feature() {
+        let style = CssRule::style(
+            OrderKey::default(),
+            ".box",
+            vec![CssDeclaration::new("padding", "1rem")],
+        );
+        let supports = CssRule::at_rule(
+            OrderKey::default(),
+            "supports",
+            "(not (height: 100dvh))",
+            vec![style],
+        );
+
+        assert!(supports.browser_support(BrowserTarget::Safari15).unsupported.is_empty());
+
+        let positive = CssRule::at_rule(
+            OrderKey::default(),
+            "supports",
+            "(height: 100dvh)",
+            vec![CssRule::style(
+                OrderKey::default(),
+                ".box",
+                vec![CssDeclaration::new("padding", "1rem")],
+            )],
+        );
+        assert_eq!(
+            positive.browser_support(BrowserTarget::Safari15).unsupported,
             vec![CssFeature::ViewportUnitVariants]
         );
     }

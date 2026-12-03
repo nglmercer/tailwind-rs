@@ -993,19 +993,30 @@ fn serialize_node(
                 format!("{prefix}{{{body_css}}}")
             };
             if !generated.is_empty() {
-                let mut document = CssDocument::new();
-                for rule in generated {
-                    document.push(rule.clone());
-                }
-                let generated_css = document.to_css(context.mode);
-                if !generated_css.is_empty() {
+                let render_group = |varianted: bool| {
+                    let mut document = CssDocument::new();
+                    for rule in
+                        generated.iter().filter(|rule| (rule.order().variant() != 0) == varianted)
+                    {
+                        document.push(rule.clone());
+                    }
+                    document.to_css(context.mode)
+                };
+                let unvarianted_css = render_group(false);
+                if !unvarianted_css.is_empty() {
                     if mode == CssSerializationMode::Pretty {
-                        let mut generated_output = indent_block(&generated_css, indent);
-                        generated_output.push('\n');
-                        generated_output.push_str(&output);
-                        output = generated_output;
+                        output = format!("{}\n{output}", indent_block(&unvarianted_css, indent));
                     } else {
-                        output = format!("{generated_css}{output}");
+                        output = format!("{unvarianted_css}{output}");
+                    }
+                }
+                let varianted_css = render_group(true);
+                if !varianted_css.is_empty() {
+                    if mode == CssSerializationMode::Pretty {
+                        output.push('\n');
+                        output.push_str(&indent_block(&varianted_css, indent));
+                    } else {
+                        output.push_str(&varianted_css);
                     }
                 }
             }
@@ -1271,6 +1282,16 @@ mod tests {
         assert!(output.diagnostics().is_empty());
         assert!(output.css().contains(".button{width:100%;}"));
         assert!(output.css().contains("@media (min-width: 640px){.button{max-width:640px;}}"));
+    }
+
+    #[test]
+    fn responsive_apply_rules_still_follow_base_declarations() {
+        let output = transform(".button { @apply p-4 md:p-8; }");
+        let base = output.css().find(".button{padding:1rem;}").expect("base rule is emitted");
+        let media =
+            output.css().find("@media (min-width: 768px)").expect("responsive rule is emitted");
+
+        assert!(base < media);
     }
 
     #[test]

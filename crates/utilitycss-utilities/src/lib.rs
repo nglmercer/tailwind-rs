@@ -570,7 +570,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("content-evenly", "align-content", "space-evenly", 63),
         ("content-baseline", "align-content", "baseline", 63),
         ("content-stretch", "align-content", "stretch", 63),
-        ("mask-none", "mask-image", "none", 230),
+        ("mask-none", "mask-image", "none", 232),
         ("mask-clip-border", "mask-clip", "border-box", 230),
         ("mask-clip-padding", "mask-clip", "padding-box", 230),
         ("mask-clip-content", "mask-clip", "content-box", 230),

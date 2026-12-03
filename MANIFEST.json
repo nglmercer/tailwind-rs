@@ -12,7 +12,7 @@
       "MANIFEST.json"
     ]
   },
-  "file_count": 275,
+  "file_count": 277,
   "files": [
     ".cargo/config.toml",
     ".github/SECURITY.md",
@@ -65,6 +65,8 @@
     "crates/utilitycss-lsp/Cargo.toml",
     "crates/utilitycss-lsp/src/lib.rs",
     "crates/utilitycss-lsp/src/main.rs",
+    "crates/utilitycss-merge/Cargo.toml",
+    "crates/utilitycss-merge/src/lib.rs",
     "crates/utilitycss-napi/Cargo.toml",
     "crates/utilitycss-napi/build.rs",
     "crates/utilitycss-napi/src/lib.rs",

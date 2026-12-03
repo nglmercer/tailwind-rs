@@ -3445,6 +3445,27 @@ pub fn resolve(
                     ));
                 }
             }
+            if *kind == ColorKind::Background
+                && value.type_hint().is_none()
+                && matches!(value, ValueAst::Arbitrary { .. })
+            {
+                let image = safe_arbitrary(value.content(), family)?;
+                if is_background_image_value(&image) {
+                    ensure_no_modifier(utility.modifier(), family)?;
+                    resolved_value = Some(ResolvedValue::RawCss(image.clone()));
+                    return Ok(ResolvedUtility {
+                        selector: escape_class_selector(candidate.raw()),
+                        declarations: vec![declaration_with_dependencies(
+                            "background-image",
+                            image,
+                            important,
+                        )],
+                        order: definition.order(),
+                        value: resolved_value,
+                        modifier: None,
+                    });
+                }
+            }
             if *kind == ColorKind::Text
                 && value.type_hint().is_some_and(|hint| matches!(hint, "length" | "number"))
             {
@@ -4778,6 +4799,65 @@ fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<Stri
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
     }
+}
+
+fn is_background_image_value(value: &str) -> bool {
+    top_level_comma_parts(value).iter().any(|part| {
+        let part = part.trim_start().to_ascii_lowercase();
+        part == "none"
+            || [
+                "url(",
+                "image-set(",
+                "-webkit-image-set(",
+                "linear-gradient(",
+                "radial-gradient(",
+                "conic-gradient(",
+                "repeating-linear-gradient(",
+                "repeating-radial-gradient(",
+                "repeating-conic-gradient(",
+                "cross-fade(",
+                "element(",
+                "paint(",
+            ]
+            .iter()
+            .any(|prefix| part.starts_with(prefix))
+    })
+}
+
+fn top_level_comma_parts(value: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0_u32;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in value.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(active_quote) = quote {
+            if character == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '(' | '[' => depth = depth.saturating_add(1),
+            ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&value[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&value[start..]);
+    parts
 }
 
 fn custom_property_reference(name: &str) -> String {
@@ -6169,9 +6249,14 @@ mod tests {
     use utilitycss_theme::Theme;
 
     use super::{
-        escape_class_selector, resolve, UtilityDefinition, UtilityErrorKind, UtilityRegistry,
-        ValueNamespace,
+        escape_class_selector, resolve, top_level_comma_parts, UtilityDefinition, UtilityErrorKind,
+        UtilityRegistry, ValueNamespace,
     };
+
+    #[test]
+    fn comma_splitting_ignores_escaped_quotes() {
+        assert_eq!(top_level_comma_parts(r"var(--a,x\'),url(y)"), vec![r"var(--a,x\')", "url(y)"]);
+    }
 
     #[test]
     fn resolves_static_spacing_and_color_utilities() {

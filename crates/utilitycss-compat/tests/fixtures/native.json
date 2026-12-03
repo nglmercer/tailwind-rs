@@ -868,5 +868,15 @@
     "profile": "native",
     "candidate": "divide-y-reverse",
     "expected_css": ".divide-y-reverse > :not(:last-child) ~ *{--tw-divide-y-reverse:1;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "forced-color-adjust-auto",
+    "expected_css": ".forced-color-adjust-auto{forced-color-adjust:auto;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "forced-color-adjust-none",
+    "expected_css": ".forced-color-adjust-none{forced-color-adjust:none;}"
   }
 ]

@@ -306,6 +306,8 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("columns-7xl", "columns", "80rem", 27),
         ("appearance-none", "appearance", "none", 225),
         ("appearance-auto", "appearance", "auto", 225),
+        ("forced-color-adjust-auto", "forced-color-adjust", "auto", 225),
+        ("forced-color-adjust-none", "forced-color-adjust", "none", 225),
         ("bg-inherit", "background-color", "inherit", 40),
         ("bg-current", "background-color", "currentColor", 40),
         ("text-inherit", "color", "inherit", 41),

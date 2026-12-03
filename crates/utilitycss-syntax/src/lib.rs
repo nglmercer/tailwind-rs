@@ -766,6 +766,9 @@ fn split_utility(segment: &str) -> Result<(&str, Option<ValueAst<'_>>), ParseErr
     }
 
     for family in COMPOUND_UTILITY_FAMILIES {
+        if segment == *family {
+            return Ok((family, None));
+        }
         if let Some(value_start) =
             segment.strip_prefix(family).and_then(|rest| rest.strip_prefix('-'))
         {
@@ -1318,6 +1321,12 @@ mod tests {
         let property = property.utility().arbitrary_property().expect("property is present");
         assert_eq!(property.property, "content-visibility");
         assert_eq!(property.value.content(), "auto");
+
+        for raw in ["backdrop-blur", "backdrop-grayscale", "backdrop-invert", "backdrop-sepia"] {
+            let compound = parse(raw).expect("bare compound utility is valid");
+            assert_eq!(compound.utility().family(), raw);
+            assert!(compound.utility().value().is_none());
+        }
 
         let at_rule = parse("[@supports(display:grid)]:grid").expect("at-rule is valid");
         assert!(at_rule.variants()[0].is_arbitrary_at_rule());

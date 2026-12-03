@@ -7561,7 +7561,7 @@ mod tests {
             resolve(&parse("inset-shadow/50").expect("candidate is valid"), &theme, &registry)
                 .expect("bare inset shadow accepts opacity modifiers");
         assert_eq!(modified.declarations()[0].property(), "--tw-inset-shadow");
-        assert!(modified.declarations()[0].value().contains("/ 50%"));
+        assert!(modified.declarations()[0].value().contains("color-mix"));
 
         let arbitrary = resolve(
             &parse("inset-shadow-[0_2px_4px_#000]").expect("candidate is valid"),
@@ -8451,7 +8451,9 @@ mod tests {
         )
         .expect("shadow alpha modifier is supported");
 
-        assert!(resolved.declarations()[0].value().contains("rgb(0 0 0 / 30%)"));
+        assert!(resolved.declarations()[0]
+            .value()
+            .contains("color-mix(in srgb, rgb(0 0 0 / 0.1) 30%, transparent)"));
         assert_eq!(
             registry
                 .descriptor("shadow-xl")

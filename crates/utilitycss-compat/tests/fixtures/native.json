@@ -318,5 +318,20 @@
     "profile": "native",
     "candidate": "border-t-(color:--edge)",
     "expected_css": ".border-t-\\(color\\:--edge\\){border-top-color:var(--edge);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "border-s-2",
+    "expected_css": ".border-s-2{border-inline-start-width:2px;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "border-e-red-500",
+    "expected_css": ".border-e-red-500{border-inline-end-color:#ef4444;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "border-s-dashed",
+    "expected_css": ".border-s-dashed{border-inline-start-style:dashed;}"
   }
 ]

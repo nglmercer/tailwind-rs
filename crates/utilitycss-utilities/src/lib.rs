@@ -1136,6 +1136,10 @@ pub enum SpacingEdge {
     Bottom,
     /// The left side.
     Left,
+    /// The logical inline-start side.
+    Start,
+    /// The logical inline-end side.
+    End,
 }
 
 /// A dimension affected by a sizing utility.
@@ -1825,6 +1829,8 @@ fn spacing_edge_tag(edge: SpacingEdge) -> u8 {
         SpacingEdge::Right => 4,
         SpacingEdge::Bottom => 5,
         SpacingEdge::Left => 6,
+        SpacingEdge::Start => 7,
+        SpacingEdge::End => 8,
     }
 }
 
@@ -1964,6 +1970,8 @@ impl UtilityRegistry {
         for (family, edge) in [
             ("border-x", SpacingEdge::X),
             ("border-y", SpacingEdge::Y),
+            ("border-s", SpacingEdge::Start),
+            ("border-e", SpacingEdge::End),
             ("border-t", SpacingEdge::Top),
             ("border-r", SpacingEdge::Right),
             ("border-b", SpacingEdge::Bottom),
@@ -2572,6 +2580,8 @@ fn spacing_properties(margin: bool, edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::Right => vec![CssProperty::new(format!("{property}-right"))],
         SpacingEdge::Bottom => vec![CssProperty::new(format!("{property}-bottom"))],
         SpacingEdge::Left => vec![CssProperty::new(format!("{property}-left"))],
+        SpacingEdge::Start => vec![CssProperty::new(format!("{property}-inline-start"))],
+        SpacingEdge::End => vec![CssProperty::new(format!("{property}-inline-end"))],
     }
 }
 
@@ -2580,7 +2590,12 @@ fn gap_properties(edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::All => "gap",
         SpacingEdge::X => "column-gap",
         SpacingEdge::Y => "row-gap",
-        SpacingEdge::Top | SpacingEdge::Right | SpacingEdge::Bottom | SpacingEdge::Left => "gap",
+        SpacingEdge::Top
+        | SpacingEdge::Right
+        | SpacingEdge::Bottom
+        | SpacingEdge::Left
+        | SpacingEdge::Start
+        | SpacingEdge::End => "gap",
     })]
 }
 
@@ -2593,6 +2608,8 @@ fn border_properties(edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::Right => &["right"],
         SpacingEdge::Bottom => &["bottom"],
         SpacingEdge::Left => &["left"],
+        SpacingEdge::Start => &["inline-start"],
+        SpacingEdge::End => &["inline-end"],
     };
     let mut properties = Vec::new();
     for component in ["width", "color", "style"] {
@@ -2633,6 +2650,14 @@ fn radius_properties(edge: SpacingEdge) -> Vec<CssProperty> {
         SpacingEdge::Left => vec![
             CssProperty::new("border-top-left-radius"),
             CssProperty::new("border-bottom-left-radius"),
+        ],
+        SpacingEdge::Start => vec![
+            CssProperty::new("border-start-start-radius"),
+            CssProperty::new("border-end-start-radius"),
+        ],
+        SpacingEdge::End => vec![
+            CssProperty::new("border-start-end-radius"),
+            CssProperty::new("border-end-end-radius"),
         ],
     }
 }
@@ -5377,6 +5402,11 @@ fn spacing_declarations(
         SpacingEdge::Left => {
             declarations.push(CssDeclaration::new(format!("{property}-left"), value.clone()))
         }
+        SpacingEdge::Start => declarations
+            .push(CssDeclaration::new(format!("{property}-inline-start"), value.clone())),
+        SpacingEdge::End => {
+            declarations.push(CssDeclaration::new(format!("{property}-inline-end"), value.clone()))
+        }
     }
     declarations.into_iter().map(|declaration| declaration.with_important(important)).collect()
 }
@@ -5386,7 +5416,12 @@ fn gap_declarations(edge: SpacingEdge, value: String, important: bool) -> Vec<Cs
         SpacingEdge::All => "gap",
         SpacingEdge::X => "column-gap",
         SpacingEdge::Y => "row-gap",
-        SpacingEdge::Top | SpacingEdge::Right | SpacingEdge::Bottom | SpacingEdge::Left => "gap",
+        SpacingEdge::Top
+        | SpacingEdge::Right
+        | SpacingEdge::Bottom
+        | SpacingEdge::Left
+        | SpacingEdge::Start
+        | SpacingEdge::End => "gap",
     };
     vec![CssDeclaration::new(property, value).with_important(important)]
 }
@@ -5455,6 +5490,8 @@ fn border_side_declarations(
         SpacingEdge::Right => &["right"],
         SpacingEdge::Bottom => &["bottom"],
         SpacingEdge::Left => &["left"],
+        SpacingEdge::Start => &["inline-start"],
+        SpacingEdge::End => &["inline-end"],
     };
     sides
         .iter()
@@ -5488,6 +5525,8 @@ fn radius_declarations(edge: SpacingEdge, value: String, important: bool) -> Vec
         SpacingEdge::Right => vec!["border-top-right-radius", "border-bottom-right-radius"],
         SpacingEdge::Bottom => vec!["border-bottom-left-radius", "border-bottom-right-radius"],
         SpacingEdge::Left => vec!["border-top-left-radius", "border-bottom-left-radius"],
+        SpacingEdge::Start => vec!["border-start-start-radius", "border-end-start-radius"],
+        SpacingEdge::End => vec!["border-start-end-radius", "border-end-end-radius"],
     };
     properties
         .into_iter()
@@ -5643,6 +5682,15 @@ mod tests {
                 .expect("typed custom property color resolves");
         assert_eq!(typed_color.declarations()[0].property(), "border-top-color");
         assert_eq!(typed_color.declarations()[0].value(), "var(--edge)");
+
+        let logical =
+            resolve(&parse("border-s-dashed").expect("valid candidate"), &theme, &registry)
+                .expect("logical inline-start style resolves");
+        assert_eq!(logical.declarations()[0].property(), "border-inline-start-style");
+        let logical_color =
+            resolve(&parse("border-e-red-500").expect("valid candidate"), &theme, &registry)
+                .expect("logical inline-end color resolves");
+        assert_eq!(logical_color.declarations()[0].property(), "border-inline-end-color");
     }
 
     #[test]

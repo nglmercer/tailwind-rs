@@ -3367,18 +3367,22 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = match utility.value() {
-                Some(value) => radius_value(value, theme, family)?,
-                None => theme
-                    .radius("DEFAULT")
-                    .map(|value| validated_theme_value(value, family))
-                    .transpose()?
-                    .ok_or_else(|| {
-                        UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, value_text)
-                    })?,
+            let legacy_value = if matches!(edge, SpacingEdge::Start | SpacingEdge::End) {
+                legacy_logical_radius_key(family, utility.value())
+                    .and_then(|key| theme.radius(&key))
+            } else {
+                None
             };
-            resolved_value = Some(ResolvedValue::Length(value.clone()));
-            radius_declarations(*edge, value, important)
+            if let Some(value) = legacy_value {
+                resolved_order = 50;
+                let value = validated_theme_value(value, family)?;
+                resolved_value = Some(ResolvedValue::Length(value.clone()));
+                vec![CssDeclaration::new("border-radius", value).with_important(important)]
+            } else {
+                let value = directional_radius_value(utility.value(), theme, family, value_text)?;
+                resolved_value = Some(ResolvedValue::Length(value.clone()));
+                radius_declarations(*edge, value, important)
+            }
         }
         UtilityDefinition::Space { edge, .. } => {
             if utility.modifier().is_some() {
@@ -4772,6 +4776,36 @@ fn color_value(
     }
 }
 
+fn legacy_logical_radius_key(family: &str, value: Option<ValueAst<'_>>) -> Option<String> {
+    let side = family.strip_prefix("rounded-")?;
+    if !matches!(side, "s" | "e") {
+        return None;
+    }
+    match value {
+        None => Some(side.to_owned()),
+        Some(ValueAst::Named(value)) => Some(format!("{side}-{value}")),
+        Some(_) => None,
+    }
+}
+
+fn directional_radius_value(
+    value: Option<ValueAst<'_>>,
+    theme: &Theme,
+    family: &str,
+    value_text: Option<&str>,
+) -> Result<String, UtilityError> {
+    match value {
+        Some(value) => radius_value(value, theme, family),
+        None => theme
+            .radius("DEFAULT")
+            .map(|value| validated_theme_value(value, family))
+            .transpose()?
+            .ok_or_else(|| {
+                UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, value_text)
+            }),
+    }
+}
+
 fn radius_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
     match value {
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
@@ -5722,6 +5756,7 @@ mod tests {
             default.declarations()[0].value(),
             theme.radius("DEFAULT").expect("default radius")
         );
+        assert_eq!(start.order(), 51);
         assert!(
             !registry
                 .descriptor("rounded-s")
@@ -5729,6 +5764,22 @@ mod tests {
                 .value_schema
                 .required
         );
+    }
+
+    #[test]
+    fn exact_legacy_logical_radius_theme_tokens_keep_all_corner_semantics() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder().radius("s", "7px").radius("e-lg", "9px").build();
+
+        let bare = resolve(&parse("rounded-s").expect("valid candidate"), &theme, &registry)
+            .expect("legacy bare token resolves");
+        assert_eq!(bare.declarations()[0].property(), "border-radius");
+        assert_eq!(bare.declarations()[0].value(), "7px");
+        let nested = resolve(&parse("rounded-e-lg").expect("valid candidate"), &theme, &registry)
+            .expect("legacy compound token resolves");
+        assert_eq!(nested.declarations()[0].property(), "border-radius");
+        assert_eq!(nested.declarations()[0].value(), "9px");
+        assert_eq!(nested.order(), 50);
     }
 
     #[test]

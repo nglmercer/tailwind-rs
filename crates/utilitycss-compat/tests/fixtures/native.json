@@ -33,5 +33,10 @@
     "profile": "native",
     "candidate": "mask-linear-45",
     "expected_css": ".mask-linear-45{mask-image:var(--tw-mask-linear,linear-gradient(transparent,transparent)), var(--tw-mask-radial,linear-gradient(transparent,transparent)), var(--tw-mask-conic,linear-gradient(transparent,transparent)), var(--tw-mask-left,linear-gradient(transparent,transparent)), var(--tw-mask-right,linear-gradient(transparent,transparent)), var(--tw-mask-bottom,linear-gradient(transparent,transparent)), var(--tw-mask-top,linear-gradient(transparent,transparent));mask-composite:var(--tw-mask-composite-layers);--tw-mask-composite-layers:var(--tw-mask-linear-composite,add), var(--tw-mask-radial-composite,add), var(--tw-mask-conic-composite,add), var(--tw-mask-left-composite,add), var(--tw-mask-right-composite,add), var(--tw-mask-bottom-composite,add), var(--tw-mask-top-composite,add);--tw-mask-linear:linear-gradient(var(--tw-mask-linear-stops,var(--tw-mask-linear-position,0deg), black 0%, transparent 100%));--tw-mask-linear-composite:var(--tw-mask-composite,intersect);--tw-mask-linear-position:calc(1deg * 45);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "container",
+    "expected_css": ".container{width:100%;}@media (min-width: 640px){.container{max-width:640px;}}@media (min-width: 768px){.container{max-width:768px;}}@media (min-width: 1024px){.container{max-width:1024px;}}@media (min-width: 1280px){.container{max-width:1280px;}}"
   }
 ]

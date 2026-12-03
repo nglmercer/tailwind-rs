@@ -99,10 +99,6 @@ impl ClassDimensions {
         if is_builtin_gradient(&candidate, theme, &resolved) {
             strip_gradient_infrastructure(&mut dimensions);
             strip_gradient_infrastructure(&mut coverage);
-            if let Some(dimension) = gradient_stop_dimension(&candidate, &resolved) {
-                dimensions.insert(format!("{target}|{dimension}"));
-                coverage.insert(format!("{target}|{dimension}"));
-            }
         }
         Some(Self { scope, dimensions, coverage, outline_style_dimension })
     }
@@ -130,30 +126,6 @@ fn strip_gradient_infrastructure(dimensions: &mut HashSet<String>) {
             .split_once('|')
             .is_none_or(|(_, property)| !property.starts_with("--tw-gradient-"))
     });
-}
-
-fn gradient_stop_dimension(
-    candidate: &CandidateAst<'_>,
-    resolved: &ResolvedUtility,
-) -> Option<&'static str> {
-    let family = candidate.utility().family();
-    if !matches!(family, "from" | "via" | "to") {
-        return None;
-    }
-    let position_property = format!("--tw-gradient-{family}-position");
-    let position = resolved
-        .declarations()
-        .iter()
-        .any(|declaration| declaration.property() == position_property);
-    Some(match (family, position) {
-        ("from", true) => "gradient-from-position",
-        ("from", false) => "gradient-from",
-        ("via", true) => "gradient-via-position",
-        ("via", false) => "gradient-via",
-        ("to", true) => "gradient-to-position",
-        ("to", false) => "gradient-to",
-        _ => unreachable!("caller only dispatches gradient stop families"),
-    })
 }
 
 fn is_builtin_outline_style(
@@ -258,6 +230,12 @@ fn declaration_coverage(declaration: &CssDeclaration) -> Vec<String> {
 
 fn declaration_dimension_names(property: &str, coverage: bool) -> Vec<String> {
     let mut dimensions: Vec<String> = match property {
+        "--tw-gradient-from" => vec!["gradient-from".to_owned()],
+        "--tw-gradient-via" => vec!["gradient-via".to_owned()],
+        "--tw-gradient-to" => vec!["gradient-to".to_owned()],
+        "--tw-gradient-from-position" => vec!["gradient-from-position".to_owned()],
+        "--tw-gradient-via-position" => vec!["gradient-via-position".to_owned()],
+        "--tw-gradient-to-position" => vec!["gradient-to-position".to_owned()],
         "margin" => ["margin-top", "margin-right", "margin-bottom", "margin-left"]
             .into_iter()
             .map(str::to_owned)
@@ -401,6 +379,16 @@ mod tests {
         assert_eq!(merge("via-blue-500 via-red-500"), "via-red-500");
         assert_eq!(merge("from-red-500 from-blue-500"), "from-blue-500");
         assert_eq!(merge("from-red-500 from-10%"), "from-red-500 from-10%");
+    }
+
+    #[test]
+    fn arbitrary_gradient_endpoint_properties_merge_by_composed_slot() {
+        assert_eq!(merge("to-blue-500 [--tw-gradient-to:red]"), "[--tw-gradient-to:red]");
+        assert_eq!(merge("[--tw-gradient-to:red] to-blue-500"), "to-blue-500");
+        assert_eq!(
+            merge("from-red-500 [--tw-gradient-from-position:20%]"),
+            "from-red-500 [--tw-gradient-from-position:20%]"
+        );
     }
 
     #[test]

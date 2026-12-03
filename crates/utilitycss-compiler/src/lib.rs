@@ -1678,10 +1678,11 @@ fn rule_uses_transform_custom_properties(rule: &CssRule) -> bool {
 fn rule_uses_ring_custom_properties(rule: &CssRule) -> bool {
     rule.declarations().is_some_and(|declarations| {
         declarations.iter().any(|declaration| {
-            declaration
-                .dependencies()
-                .iter()
-                .any(|dependency| is_ring_custom_property(&dependency.name))
+            is_ring_custom_property(declaration.property())
+                || declaration
+                    .dependencies()
+                    .iter()
+                    .any(|dependency| is_ring_custom_property(&dependency.name))
         })
     }) || rule
         .children()
@@ -2347,6 +2348,30 @@ mod tests {
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".ring{").expect("ring rule is emitted")
         );
+    }
+
+    #[test]
+    fn css_wide_shadows_reset_the_composable_shadow_variable() {
+        let theme = utilitycss_theme::Theme::builder().shadow("md", "initial").build();
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_theme(theme)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="shadow-sm hover:shadow-md hover:ring-2"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        let hover_shadow = css
+            .find(".hover\\:shadow-md:hover{--tw-shadow:0 0 #0000;box-shadow:initial;}")
+            .expect("hover shadow resets the composable shadow variable");
+        let hover_ring = css.find(".hover\\:ring-2:hover{").expect("hover ring is emitted");
+        assert!(hover_shadow < hover_ring);
+        assert!(css.contains("--tw-shadow:0 0 #0000;"));
     }
 
     #[test]

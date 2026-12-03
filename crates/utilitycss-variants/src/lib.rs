@@ -648,6 +648,15 @@ fn apply_one(
                     Some(value.content()),
                 ));
             }
+            if let Some(breakpoint) = theme.breakpoint(name) {
+                let breakpoint = safe_selector(breakpoint, name)?;
+                return Ok(CssRule::at_rule(
+                    rule.order(),
+                    "media",
+                    format!("(min-width: {breakpoint})"),
+                    vec![rule],
+                ));
+            }
             for prefix in ["has", "not", "in"] {
                 if let Some(inner) =
                     name.strip_prefix(prefix).and_then(|rest| rest.strip_prefix('-'))
@@ -676,15 +685,6 @@ fn apply_one(
                 return Ok(
                     rule.map_selectors(|selector| format!("{selector}[aria-{attribute}=\"true\"]"))
                 );
-            }
-            if let Some(breakpoint) = theme.breakpoint(name) {
-                let breakpoint = safe_selector(breakpoint, name)?;
-                return Ok(CssRule::at_rule(
-                    rule.order(),
-                    "media",
-                    format!("(min-width: {breakpoint})"),
-                    vec![rule],
-                ));
             }
             Err(VariantError::new(VariantErrorKind::UnknownVariant, name, None))
         }
@@ -1134,6 +1134,20 @@ mod tests {
             .expect_err("theme breakpoints are validated before media emission");
 
         assert_eq!(error.kind(), VariantErrorKind::UnsafeSelector);
+    }
+
+    #[test]
+    fn exact_custom_breakpoints_take_precedence_over_width_prefixes() {
+        let theme = Theme::builder().breakpoint("max-content", "40rem").build();
+        let candidate = parse("max-content:grid").expect("candidate is valid");
+        let rule = apply(&candidate, base_rule(), &theme, &VariantRegistry::new())
+            .expect("exact custom breakpoint resolves");
+        let mut document = utilitycss_css_ir::CssDocument::new();
+        document.push(rule);
+        assert_eq!(
+            document.to_css(CssSerializationMode::Minified),
+            "@media (min-width: 40rem){.hover\\:bg-red-500{color:red;}}"
+        );
     }
 
     #[test]

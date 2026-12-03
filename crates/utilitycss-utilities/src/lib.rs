@@ -5471,10 +5471,7 @@ mod tests {
             .emitted_properties
             .iter()
             .any(|property| property.as_str() == "--tw-ring-color"));
-        assert!(
-            descriptor.modifier_schema.required.is_none()
-                || !descriptor.modifier_schema.required.unwrap()
-        );
+        assert!(!descriptor.modifier_schema.required);
 
         let ring_4 = resolve(&parse("ring-4").expect("ring width is valid"), &theme, &registry)
             .expect("numeric ring width resolves");

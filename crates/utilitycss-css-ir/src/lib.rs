@@ -76,6 +76,7 @@ impl BrowserTarget {
                     | CssFeature::FieldSizing
                     | CssFeature::BackdropFilter
                     | CssFeature::Masking
+                    | CssFeature::ContainerUnits
             ),
             Self::Legacy => false,
         }
@@ -99,6 +100,8 @@ pub enum CssFeature {
     BackdropFilter,
     /// The CSS masking property family.
     Masking,
+    /// CSS container query length units such as `cqw` and `cqmin`.
+    ContainerUnits,
 }
 
 impl CssFeature {
@@ -113,6 +116,7 @@ impl CssFeature {
             Self::FieldSizing => "field-sizing",
             Self::BackdropFilter => "backdrop-filter",
             Self::Masking => "masking",
+            Self::ContainerUnits => "container-units",
         }
     }
 }
@@ -575,7 +579,32 @@ fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
     if lower_property.starts_with("mask-") || lower_property == "mask" {
         features.push(CssFeature::Masking);
     }
+    if contains_container_unit(&lower_value) {
+        features.push(CssFeature::ContainerUnits);
+    }
     features
+}
+
+fn contains_container_unit(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !(bytes[index].is_ascii_digit() || bytes[index] == b'.') {
+            index += 1;
+            continue;
+        }
+        while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
+            index += 1;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
+            index += 1;
+        }
+        if matches!(&value[start..index], "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax") {
+            return true;
+        }
+    }
+    false
 }
 
 fn map_rule_kind<F>(kind: &RuleKind, mapper: &mut F) -> RuleKind

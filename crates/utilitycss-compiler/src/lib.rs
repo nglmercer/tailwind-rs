@@ -2160,6 +2160,28 @@ mod tests {
     }
 
     #[test]
+    fn safari_target_warns_for_container_units_in_filters() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_browser_target(BrowserTarget::Safari15)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="blur-[2cqw]"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        assert!(compiler
+            .build()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "browser.unsupported-feature"
+                && diagnostic.message().contains("container-units")));
+    }
+
+    #[test]
     fn emits_spacing_base_when_numeric_spacing_fallback_is_used() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

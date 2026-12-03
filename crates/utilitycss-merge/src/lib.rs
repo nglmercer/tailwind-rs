@@ -38,7 +38,7 @@ pub fn merge_classes(input: &str, theme: &Theme, registry: &UtilityRegistry) -> 
         };
         let covered = covered_by_scope.entry(class.scope.clone()).or_default();
         if class.conflict_group.as_ref().is_some_and(|group| covered.contains(group))
-            || class.dimensions.iter().all(|dimension| covered.contains(dimension))
+            || class.dimensions.iter().all(|dimension| dimension_covered(covered, dimension))
         {
             keep[index] = false;
         } else {
@@ -112,6 +112,21 @@ fn outline_style_conflict_group(candidate: &CandidateAst<'_>) -> Option<&'static
         }
         _ => None,
     }
+}
+
+fn dimension_covered(covered: &HashSet<String>, dimension: &str) -> bool {
+    if covered.contains(dimension) {
+        return true;
+    }
+    let Some((target, property)) = dimension.split_once('|') else { return false };
+    let prefix = match property {
+        "margin-inline" | "margin-inline-start" | "margin-inline-end" => "margin",
+        "padding-inline" | "padding-inline-start" | "padding-inline-end" => "padding",
+        _ => return false,
+    };
+    ["top", "right", "bottom", "left"]
+        .iter()
+        .all(|side| covered.contains(&format!("{target}|{prefix}-{side}")))
 }
 
 fn selector_target(selector: &str) -> &str {
@@ -281,6 +296,8 @@ mod tests {
         assert_eq!(merge("ps-4 pe-2 p-4"), "p-4");
         assert_eq!(merge("p-8 px-4 py-4"), "px-4 py-4");
         assert_eq!(merge("m-8 mx-4 my-4"), "mx-4 my-4");
+        assert_eq!(merge("ps-8 p-4 px-2 py-2"), "px-2 py-2");
+        assert_eq!(merge("ms-8 m-4 mx-2 my-2"), "mx-2 my-2");
     }
 
     #[test]

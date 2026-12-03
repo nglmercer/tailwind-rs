@@ -506,6 +506,10 @@ pub struct CompositionOutput {
     pub rules: Vec<utilitycss_css_ir::CssRule>,
     /// Explicit composition diagnostics.
     pub diagnostics: Vec<Diagnostic>,
+    /// Whether the composed rules use composable filter custom properties.
+    pub uses_filter_custom_properties: bool,
+    /// Whether the composed rules use composable transform custom properties.
+    pub uses_transform_custom_properties: bool,
 }
 
 impl CandidateInput {
@@ -987,8 +991,16 @@ impl Compiler {
                 Err(diagnostic) => diagnostics.push(diagnostic),
             }
         }
+        let uses_filter_custom_properties = rules.iter().any(rule_uses_filter_custom_properties);
+        let uses_transform_custom_properties =
+            rules.iter().any(rule_uses_transform_custom_properties);
         rules.sort_by_key(|rule| rule.order());
-        CompositionOutput { rules, diagnostics }
+        CompositionOutput {
+            rules,
+            diagnostics,
+            uses_filter_custom_properties,
+            uses_transform_custom_properties,
+        }
     }
 
     /// Returns the current compiler configuration.
@@ -1681,7 +1693,12 @@ fn is_filter_custom_property(name: &str) -> bool {
     )
 }
 
-fn composable_custom_property_reset_rule(filters: bool, transforms: bool) -> CssRule {
+/// Builds the low-precedence reset rule for composable custom properties.
+///
+/// Hosts that compose utilities outside normal candidate scanning can use this rule to keep
+/// composable variables from inheriting into unrelated descendants.
+#[must_use]
+pub fn composable_custom_property_reset_rule(filters: bool, transforms: bool) -> CssRule {
     let mut declarations = Vec::new();
     if filters {
         declarations.extend(

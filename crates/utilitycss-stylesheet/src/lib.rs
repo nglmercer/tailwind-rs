@@ -10,7 +10,9 @@
 use std::fmt;
 
 use cssparser::{Parser, ParserInput};
-use utilitycss_compiler::{ApplyCandidate, Compiler, CompositionInput};
+use utilitycss_compiler::{
+    composable_custom_property_reset_rule, ApplyCandidate, Compiler, CompositionInput,
+};
 use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{validate_source_len, SourceId, Span};
@@ -128,7 +130,14 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         return StylesheetOutput::new(content, diagnostics);
     }
 
-    let mut transformer = Transformer { compiler, source, content: &content, diagnostics };
+    let mut transformer = Transformer {
+        compiler,
+        source,
+        content: &content,
+        diagnostics,
+        uses_filter_custom_properties: false,
+        uses_transform_custom_properties: false,
+    };
     let document = match parse_nodes(&mut transformer, 0, content.len(), ScopeKind::Root) {
         Ok(nodes) => nodes,
         Err(error) => {
@@ -144,7 +153,16 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             return StylesheetOutput::new(content, diagnostics);
         }
     };
-    let css = serialize_nodes(&document, mode, 0, &mut CssSerializationContext { mode });
+    let mut css = serialize_nodes(&document, mode, 0, &mut CssSerializationContext { mode });
+    if transformer.uses_filter_custom_properties || transformer.uses_transform_custom_properties {
+        let mut reset_document = CssDocument::new();
+        reset_document.push(composable_custom_property_reset_rule(
+            transformer.uses_filter_custom_properties,
+            transformer.uses_transform_custom_properties,
+        ));
+        let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
+        css = format!("{}{separator}{css}", reset_document.to_css(mode));
+    }
     StylesheetOutput::new(css, transformer.diagnostics)
 }
 
@@ -153,6 +171,8 @@ struct Transformer<'a> {
     source: SourceId,
     content: &'a str,
     diagnostics: Vec<Diagnostic>,
+    uses_filter_custom_properties: bool,
+    uses_transform_custom_properties: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -790,6 +810,10 @@ fn transform_style_body(
                             selector,
                             candidates: &parsed.candidates,
                         });
+                        transformer.uses_filter_custom_properties |=
+                            output.uses_filter_custom_properties;
+                        transformer.uses_transform_custom_properties |=
+                            output.uses_transform_custom_properties;
                         transformer.diagnostics.extend(output.diagnostics);
                         let mut declarations = Vec::new();
                         for rule in output.rules {
@@ -1181,6 +1205,19 @@ mod tests {
         assert!(output.css().contains(".group:hover .item{color:#fff;}"));
         assert!(output.css().contains(".item[data-state=open]{padding:1rem;}"));
         assert!(output.css().contains(".item>*{border-radius:0.25rem;}"));
+    }
+
+    #[test]
+    fn composable_transform_apply_emits_a_custom_property_reset() {
+        let output = transform("@layer components { .button { @apply translate-x-4; } }");
+
+        assert!(output.diagnostics().is_empty());
+        assert!(output.css().starts_with("@layer utilitycss-reset{"));
+        assert!(
+            output.css().find("@layer utilitycss-reset{").expect("reset is emitted")
+                < output.css().find("@layer components").expect("authored layer is emitted")
+        );
+        assert!(output.css().contains("--tw-translate-x:1rem"));
     }
 
     #[test]

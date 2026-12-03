@@ -1663,14 +1663,19 @@ impl Compiler {
 fn collect_animation_names(rule: &CssRule, names: &mut BTreeSet<String>) {
     if let Some(declarations) = rule.declarations() {
         for declaration in declarations {
-            if !matches!(declaration.property(), "animation" | "animation-name") {
+            if declaration.property() != "animation" {
                 continue;
             }
-            for animation in declaration.value().split(',') {
-                if let Some(name) = animation.split_whitespace().next() {
-                    if matches!(name, "spin" | "ping" | "pulse" | "bounce") {
-                        names.insert(name.to_owned());
-                    }
+            for animation in top_level_comma_items(declaration.value()) {
+                let name = match animation.trim() {
+                    "spin 1s linear infinite" => Some("spin"),
+                    "ping 1s cubic-bezier(0, 0, 0.2, 1) infinite" => Some("ping"),
+                    "pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite" => Some("pulse"),
+                    "bounce 1s infinite" => Some("bounce"),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    names.insert(name.to_owned());
                 }
             }
         }
@@ -2004,7 +2009,7 @@ fn container_rule_bases(base: CssRule, theme: &Theme) -> Vec<(CssRule, u16)> {
     rules
 }
 
-fn selector_list_items(selector: &str) -> Vec<&str> {
+fn top_level_comma_items(selector: &str) -> Vec<&str> {
     let bytes = selector.as_bytes();
     let (mut items, mut start, mut index, mut parentheses, mut brackets) =
         (Vec::new(), 0, 0, 0_u32, 0_u32);
@@ -2079,7 +2084,7 @@ fn lower_candidate_rules(
         let selector = if relational_suffix.is_empty() {
             selector.to_owned()
         } else {
-            selector_list_items(selector)
+            top_level_comma_items(selector)
                 .into_iter()
                 .map(|item| format!("{item}{relational_suffix}"))
                 .collect::<Vec<_>>()
@@ -2856,6 +2861,20 @@ mod tests {
             ))
             .expect("source ID is valid");
         assert!(compiler.build().css().contains("animation:wiggle 1s ease-in-out infinite;"));
+
+        compiler.reset();
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="[animation:spin_1s_linear]"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("animation:spin 1s linear;"));
+        assert!(
+            !css.contains("@keyframes spin"),
+            "custom spin timing must not emit built-in spin frames: {css}"
+        );
     }
 
     #[test]

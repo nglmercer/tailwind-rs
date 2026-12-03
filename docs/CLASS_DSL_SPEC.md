@@ -18,10 +18,13 @@ variant         = identifier, ["-", value]
 utility         = arbitrary_property | [negative], utility_name, [value_part], [modifier] ;
 value_part      = "-", value ;
 modifier        = "/", value ;
-value           = identifier | fraction | arbitrary_value | typed_arbitrary_value ;
+value           = identifier | fraction | arbitrary_value | typed_arbitrary_value
+                | custom_property_value | typed_custom_property_value ;
 fraction        = digits, "/", digits ;
 arbitrary_value = "[", arbitrary_content, "]" ;
 typed_arbitrary_value = "[", type_hint, ":", arbitrary_content, "]" ;
+custom_property_value = "(", custom_property, ")" ;
+typed_custom_property_value = "(", type_hint, ":", custom_property, ")" ;
 important       = "!" ;
 negative        = "-" ;
 ```
@@ -56,14 +59,16 @@ starting:opacity-0
 hover:bg-red-500/50!
 w-1/2
 [color:light-dark(#000,#fff)]
+bg-(--brand-color)
+text-(length:--text-size)
 ```
 
 ## AST and semantic obligations
 
 The parser exposes a borrowed `CandidateAst` and an owned transport form. The AST preserves
 important state, author-ordered variants, negative state, values, modifiers, typed arbitrary
-values, fractions, and arbitrary properties. Arbitrary selector variants and arbitrary at-rule
-variants are distinct structural kinds.
+values, fractions, custom-property references, and arbitrary properties. Arbitrary selector variants
+and arbitrary at-rule variants are distinct structural kinds.
 
 Every parsed field MUST be consumed by semantic resolution. A utility that does not support a
 modifier or negative marker MUST return a typed diagnostic; it MUST NOT silently discard the field.
@@ -90,6 +95,12 @@ Arbitrary properties are a validated escape hatch:
 Property names, declaration delimiters, control characters, comments, and style-termination
 fragments are rejected by semantic validation. The parser accepts structure; the resolver owns CSS
 safety and type checking.
+
+Parenthesized values reference custom properties: `bg-(--brand)` emits `var(--brand)` as the utility
+value, and a type hint such as `text-(length:--size)` selects the hinted value interpretation.
+Custom-property names are restricted to safe identifier characters before emission. Because `var()`
+is not valid in media or container query preludes, width variants reject custom-property references
+semantically.
 
 ## Dynamic strings and extraction
 

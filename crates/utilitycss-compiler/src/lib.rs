@@ -1353,7 +1353,7 @@ impl Compiler {
         CapabilityManifest {
             schema_version: 1,
             grammar_version: GRAMMAR_VERSION,
-            grammar: "candidate = [\"!\"] , { variant , \" : \" } , utility , [\"!\"] ; arbitrary = \"[\" , balanced-css , \"]\" ;".to_owned(),
+            grammar: "candidate = [\"!\"] , { variant , \" : \" } , utility , [\"!\"] ; arbitrary = \"[\" , balanced-css , \"]\" ; custom-property = \"(\" , custom-property-name , \")\" ;".to_owned(),
             compiler_version: env!("CARGO_PKG_VERSION").to_owned(),
             active_preset: self.config.preset_name().to_owned(),
             utilities: self.config.utilities().descriptors(),
@@ -2098,6 +2098,11 @@ fn diagnostic_catalog() -> Vec<DiagnosticDescriptor> {
             "syntax.invalid-arbitrary-property",
             "error",
             "An arbitrary property lacks a property/value separator.",
+        ),
+        (
+            "syntax.invalid-custom-property",
+            "error",
+            "A parenthesized value is not a valid custom-property reference.",
         ),
         ("syntax.invalid-utf8", "error", "Candidate bytes are not valid UTF-8."),
         ("utility.unknown", "error", "No registered utility matches the candidate."),

@@ -9,6 +9,8 @@ This release keeps the initial utilitycss behavior while making the candidate la
 - Unescaped underscores in arbitrary CSS become token whitespace; quoted strings, URL contents,
   and escaped underscores are preserved.
 - Numeric slash values such as `w-1/2` are represented as fractions.
+- Parenthesized custom-property values such as `bg-(--brand)` and typed forms such as
+  `text-(length:--size)` resolve to runtime `var(...)` references.
 - Modifiers are either consumed by a utility or reported as unsupported; they are never ignored.
 - Native variants cover relational `has`/`not`/`in`, width-limited `min`/`max`, `starting`,
   `noscript`, `inert`, user-validation states, and `details-content` pseudo-element behavior.

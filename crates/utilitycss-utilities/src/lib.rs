@@ -431,6 +431,16 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         );
     }
     registry.register(
+        "ease",
+        UtilityDefinition::functional(
+            "transition-timing-function",
+            ValueNamespace::Ease,
+            true,
+            false,
+            202,
+        ),
+    );
+    registry.register(
         "text-shadow",
         UtilityDefinition::functional("text-shadow", ValueNamespace::TextShadow, false, false, 188),
     );
@@ -2629,7 +2639,7 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            if value_text.is_some() && !exact_name_match {
+            if value_text.is_some() && !exact_name_match && property != "box-shadow" {
                 return Err(UtilityError::new(
                     UtilityErrorKind::UnexpectedValue,
                     family,
@@ -2637,6 +2647,10 @@ pub fn resolve(
                 ));
             }
             let mut rendered_value = static_theme_value(utility.raw(), property, value, theme);
+            if value_text.is_some() && !exact_name_match {
+                rendered_value =
+                    shadow_value(required_value(utility.value(), family)?, theme, family)?;
+            }
             if unsafe_css_fragment(&rendered_value) {
                 return Err(UtilityError::new(
                     UtilityErrorKind::InvalidDeclaration,
@@ -2862,11 +2876,30 @@ pub fn resolve(
                     modifier: None,
                 });
             }
+            if *kind == ColorKind::Border
+                && utility.value().is_some_and(|value| value.type_hint() == Some("length"))
+            {
+                ensure_no_modifier(utility.modifier(), family)?;
+                let value = border_width_value(required_value(utility.value(), family)?, family)?;
+                resolved_value = Some(ResolvedValue::Length(value.clone()));
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations: vec![
+                        CssDeclaration::new("border-width", value).with_important(important)
+                    ],
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: None,
+                });
+            }
             let value = required_value(utility.value(), family)?;
             if let Some(hint) = value.type_hint() {
                 if *kind == ColorKind::Background && hint == "image" {
                     ensure_no_modifier(utility.modifier(), family)?;
-                    let image = safe_arbitrary(value.content(), family)?;
+                    let image = match value {
+                        ValueAst::CustomProperty { name, .. } => custom_property_reference(name),
+                        _ => safe_arbitrary(value.content(), family)?,
+                    };
                     resolved_value = Some(ResolvedValue::RawCss(image.clone()));
                     return Ok(ResolvedUtility {
                         selector: escape_class_selector(candidate.raw()),
@@ -3099,6 +3132,7 @@ pub fn resolve(
                 ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
                     safe_arbitrary(content, family)?
                 }
+                ValueAst::CustomProperty { name, .. } => custom_property_reference(name),
                 ValueAst::Fraction { numerator, .. } => numerator.to_owned(),
             };
             let property = if *row {
@@ -3132,6 +3166,7 @@ pub fn resolve(
                         UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content))
                     })?
                 }
+                ValueAst::CustomProperty { name, .. } => custom_property_reference(name),
                 ValueAst::Fraction { numerator, .. } => {
                     return Err(UtilityError::new(
                         UtilityErrorKind::InvalidValue,
@@ -3140,6 +3175,13 @@ pub fn resolve(
                     ));
                 }
             };
+            if unsafe_css_fragment(&value) {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::InvalidValue,
+                    family,
+                    Some(&value),
+                ));
+            }
             let declarations = if value == "none" {
                 vec![
                     ("overflow", "visible"),
@@ -3148,7 +3190,7 @@ pub fn resolve(
                     ("-webkit-line-clamp", "none"),
                 ]
             } else {
-                if value.parse::<u16>().is_err() {
+                if !is_css_function_value(&value) && value.parse::<u16>().is_err() {
                     return Err(UtilityError::new(
                         UtilityErrorKind::InvalidValue,
                         family,
@@ -3209,6 +3251,7 @@ pub fn resolve(
                 | Some(ValueAst::TypedArbitrary { content, .. }) => {
                     safe_arbitrary(content, family)?
                 }
+                Some(ValueAst::CustomProperty { name, .. }) => custom_property_reference(name),
                 Some(ValueAst::Fraction { numerator, .. }) => {
                     return Err(UtilityError::new(
                         UtilityErrorKind::InvalidValue,
@@ -3231,7 +3274,6 @@ pub fn resolve(
             ]
         }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
-            ensure_no_modifier(utility.modifier(), family)?;
             if utility.is_negative() && !negative {
                 return Err(UtilityError::new(
                     UtilityErrorKind::UnsupportedNegative,
@@ -3239,6 +3281,37 @@ pub fn resolve(
                     value_text,
                 ));
             }
+            if family == "bg-blend" && property == "background-blend-mode" {
+                if let Some(ValueAst::Named(key)) = utility.value() {
+                    if !is_blend_mode(key) && !is_css_wide_keyword(key) {
+                        let color_key = format!("blend-{key}");
+                        if let Some(color) = theme.color(&color_key) {
+                            let mut color = validated_theme_value(color, family)?;
+                            resolved_value = Some(ResolvedValue::Color(color.clone()));
+                            if let Some(modifier) = utility.modifier() {
+                                let (css_modifier, typed_modifier) =
+                                    color_modifier(modifier, family)?;
+                                resolved_modifier = Some(typed_modifier);
+                                color = format!(
+                                    "color-mix(in srgb, {color} {css_modifier}, transparent)"
+                                );
+                            }
+                            return Ok(ResolvedUtility {
+                                selector: escape_class_selector(candidate.raw()),
+                                declarations: vec![CssDeclaration::new("background-color", color)
+                                    .with_important(important)],
+                                order: registry
+                                    .get("bg")
+                                    .map(UtilityDefinition::order)
+                                    .unwrap_or(40),
+                                value: resolved_value,
+                                modifier: resolved_modifier,
+                            });
+                        }
+                    }
+                }
+            }
+            ensure_no_modifier(utility.modifier(), family)?;
             if family == "text-shadow" && property == "text-shadow" {
                 if let Some(ValueAst::Named(key)) = utility.value() {
                     let color_key = format!("shadow-{key}");
@@ -3331,6 +3404,28 @@ fn is_reverting_keyword(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("revert") || value.trim().eq_ignore_ascii_case("revert-layer")
 }
 
+fn is_blend_mode(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "normal"
+            | "multiply"
+            | "screen"
+            | "overlay"
+            | "darken"
+            | "lighten"
+            | "color-dodge"
+            | "color-burn"
+            | "hard-light"
+            | "soft-light"
+            | "difference"
+            | "exclusion"
+            | "hue"
+            | "saturation"
+            | "color"
+            | "luminosity"
+    )
+}
+
 fn is_none_shadow(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("none")
 }
@@ -3353,6 +3448,7 @@ fn ring_value_is_width(value: ValueAst<'_>, theme: &Theme) -> bool {
             safe_arbitrary(content, "ring").is_ok_and(|value| valid_length_value(&value, true))
         }
         ValueAst::TypedArbitrary { hint, .. } => hint == "length",
+        ValueAst::CustomProperty { hint, .. } => hint != Some("color"),
         ValueAst::Fraction { .. } => false,
     }
 }
@@ -3377,6 +3473,7 @@ fn ring_width_value(value: ValueAst<'_>, family: &str) -> Result<String, Utility
                 Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content)))
             }
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, .. } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
@@ -3526,12 +3623,35 @@ fn split_css_components(value: &str) -> Vec<&str> {
     components
 }
 
+fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
+    match value {
+        ValueAst::Named(key) => {
+            let value = theme.token("shadow", key).ok_or_else(|| {
+                UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, Some(key))
+            })?;
+            validated_theme_value(value, family)
+        }
+        ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+            safe_arbitrary(content, family)
+        }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
+        ValueAst::Fraction { numerator, .. } => {
+            Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
+        }
+    }
+}
+
+fn custom_property_reference(name: &str) -> String {
+    format!("var({name})")
+}
+
 fn value_text(value: ValueAst<'_>) -> Option<&str> {
     match value {
         ValueAst::Named(value) => Some(value),
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             Some(content)
         }
+        ValueAst::CustomProperty { raw, .. } => Some(raw),
         ValueAst::Fraction { numerator, .. } => Some(numerator),
     }
 }
@@ -3553,6 +3673,7 @@ fn transform_angle_value(value: ValueAst<'_>, family: &str) -> Result<String, Ut
                 Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content)))
             }
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, .. } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
@@ -3599,6 +3720,7 @@ fn transform_scale_value(value: ValueAst<'_>, family: &str) -> Result<String, Ut
                 .collect::<Result<Vec<_>, _>>()
                 .map(|components| components.join(" "))
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, denominator } => {
             let percentage = fraction_percentage(numerator, denominator, family)?;
             let numeric = percentage
@@ -3641,6 +3763,7 @@ fn filter_function_value(
                 Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content)))
             }
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, .. } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
@@ -3775,7 +3898,9 @@ fn validate_typed_value(
         UtilityDefinition::Color { kind: ColorKind::Text, .. } => {
             matches!(hint, "color" | "length" | "number")
         }
-        UtilityDefinition::Color { kind: ColorKind::Border, .. } => hint == "color",
+        UtilityDefinition::Color { kind: ColorKind::Border, .. } => {
+            matches!(hint, "color" | "length")
+        }
         UtilityDefinition::Spacing { .. }
         | UtilityDefinition::Gap { .. }
         | UtilityDefinition::Space { .. } => matches!(hint, "length" | "percentage"),
@@ -3867,6 +3992,7 @@ fn spacing_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<Str
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, denominator } => {
             fraction_percentage(numerator, denominator, family)
         }
@@ -3892,6 +4018,7 @@ fn size_value(
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, denominator } => {
             fraction_percentage(numerator, denominator, family)
         }
@@ -3925,6 +4052,7 @@ fn color_value(
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, denominator } => {
             fraction_percentage(numerator, denominator, family)
         }
@@ -3942,6 +4070,7 @@ fn radius_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<Stri
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, denominator } => {
             fraction_percentage(numerator, denominator, family)
         }
@@ -3979,6 +4108,7 @@ fn grid_columns_value(value: ValueAst<'_>, family: &str) -> Result<String, Utili
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, denominator: _ } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
@@ -4042,6 +4172,7 @@ fn color_modifier(
                 UtilityError::new(UtilityErrorKind::InvalidModifier, family, Some(content))
             })?
         }
+        ValueAst::CustomProperty { name, .. } => custom_property_reference(name),
         ValueAst::Fraction { numerator, denominator: _ } => {
             return Err(UtilityError::new(
                 UtilityErrorKind::InvalidModifier,
@@ -4050,6 +4181,16 @@ fn color_modifier(
             ))
         }
     };
+    if is_css_function_value(&content) {
+        if unsafe_css_fragment(&content) {
+            return Err(UtilityError::new(
+                UtilityErrorKind::InvalidModifier,
+                family,
+                Some(&content),
+            ));
+        }
+        return Ok((content.clone(), ResolvedValue::RawCss(content)));
+    }
     let numeric = content.strip_suffix('%').unwrap_or(&content).parse::<f64>().ok();
     let Some(numeric) = numeric.filter(|value| (0.0..=100.0).contains(value)) else {
         return Err(UtilityError::new(UtilityErrorKind::InvalidModifier, family, Some(&content)));
@@ -4112,6 +4253,7 @@ fn resolve_namespace_value(
             ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
                 safe_arbitrary(content, family)
             }
+            ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
             ValueAst::Fraction { numerator, .. } => {
                 Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
             }
@@ -4145,6 +4287,7 @@ fn named_theme_value(
     family: &str,
 ) -> Result<String, UtilityError> {
     match value {
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Named(key) => {
             let value = theme.token(namespace, key).map(str::to_owned).ok_or_else(|| {
                 UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, Some(key))
@@ -4174,6 +4317,10 @@ fn pixel_length_value(value: ValueAst<'_>, family: &str) -> Result<String, Utili
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { hint: Some("number"), name, .. } => {
+            Ok(format!("calc({} * 1px)", custom_property_reference(name)))
+        }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, .. } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
@@ -4194,16 +4341,25 @@ fn primitive_value(
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)?
         }
+        ValueAst::CustomProperty { name, .. } => custom_property_reference(name),
         ValueAst::Fraction { numerator, denominator } => format!("{numerator}/{denominator}"),
     };
+    if unsafe_css_fragment(&content) {
+        return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(&content)));
+    }
     let valid = match namespace {
-        ValueNamespace::Integer => content.parse::<i32>().is_ok(),
-        ValueNamespace::Number => content.parse::<f64>().is_ok(),
-        ValueNamespace::Percentage => content
-            .strip_suffix('%')
-            .unwrap_or(&content)
-            .parse::<f64>()
-            .is_ok_and(|value| (0.0..=100.0).contains(&value)),
+        ValueNamespace::Integer => {
+            content.parse::<i32>().is_ok() || is_css_function_value(&content)
+        }
+        ValueNamespace::Number => content.parse::<f64>().is_ok() || is_css_function_value(&content),
+        ValueNamespace::Percentage => {
+            is_css_function_value(&content)
+                || content
+                    .strip_suffix('%')
+                    .unwrap_or(&content)
+                    .parse::<f64>()
+                    .is_ok_and(|value| (0.0..=100.0).contains(&value))
+        }
         _ => true,
     };
     if valid {
@@ -4307,6 +4463,7 @@ fn raw_value(value: ValueAst<'_>, family: &str) -> Result<String, UtilityError> 
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, denominator } => Ok(format!("{numerator}/{denominator}")),
     }
 }
@@ -4562,6 +4719,7 @@ fn border_width_value(value: ValueAst<'_>, family: &str) -> Result<String, Utili
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             safe_arbitrary(content, family)
         }
+        ValueAst::CustomProperty { name, .. } => Ok(custom_property_reference(name)),
         ValueAst::Fraction { numerator, .. } => {
             Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(numerator)))
         }
@@ -5402,6 +5560,175 @@ mod tests {
                 .any(|declaration| declaration.property() == property
                     && declaration.value() == expected));
         }
+    }
+
+    #[test]
+    fn resolves_custom_property_value_references() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, property, expected) in [
+            ("bg-(--brand)", "background-color", "var(--brand)"),
+            ("p-(--gap)", "padding", "var(--gap)"),
+            ("w-(--width)", "width", "var(--width)"),
+            ("text-(length:--size)", "font-size", "var(--size)"),
+            ("rounded-(--radius)", "border-radius", "var(--radius)"),
+            ("opacity-(--alpha)", "opacity", "var(--alpha)"),
+            ("bg-(image:--hero)", "background-image", "var(--hero)"),
+            ("border-(length:--border-width)", "border-width", "var(--border-width)"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("custom property reference resolves");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+        }
+
+        let shadow = resolve(
+            &parse("shadow-(--shadow)").expect("shadow custom property is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("shadow custom property resolves");
+        assert!(shadow
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-shadow"
+                && declaration.value() == "var(--shadow)"));
+
+        let ease = resolve(
+            &parse("ease-(--ease)").expect("ease custom property is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("ease custom property resolves");
+        assert_eq!(ease.declarations()[0].property(), "transition-timing-function");
+        assert_eq!(ease.declarations()[0].value(), "var(--ease)");
+
+        let ring = resolve(
+            &parse("ring-(color:--ring-color)").expect("ring color is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("typed ring custom property resolves");
+        assert!(ring
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-ring-color"
+                && declaration.value() == "var(--ring-color)"));
+
+        let alpha = resolve(
+            &parse("bg-(--brand)/(--alpha)").expect("alpha custom property is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("custom property alpha modifier resolves");
+        assert!(alpha.declarations()[0].value().contains("var(--alpha)"));
+    }
+
+    #[test]
+    fn converts_number_hinted_custom_properties_to_pixel_lengths() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let width = resolve(
+            &parse("outline-width-(number:--width)").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("number-hinted custom property resolves");
+        assert_eq!(width.declarations()[0].value(), "calc(var(--width) * 1px)");
+
+        let offset = resolve(
+            &parse("-outline-offset-(number:--offset)").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("negative number-hinted custom property resolves");
+        assert_eq!(offset.declarations()[0].value(), "calc(-1 * calc(var(--offset) * 1px))");
+    }
+
+    #[test]
+    fn prefers_theme_colors_for_non_blend_bg_blend_names() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder().color("blend-blue", "rgb(0 0 255)").build();
+        let color =
+            resolve(&parse("bg-blend-blue").expect("candidate is valid"), &theme, &registry)
+                .expect("blend-prefixed theme color resolves");
+        assert_eq!(color.declarations()[0].property(), "background-color");
+        assert_eq!(color.declarations()[0].value(), "rgb(0 0 255)");
+    }
+
+    #[test]
+    fn resolves_compound_family_custom_property_values() {
+        let theme = Theme::default();
+        let registry = UtilityRegistry::default();
+        let blend =
+            resolve(&parse("bg-blend-(--blend)").expect("candidate is valid"), &theme, &registry)
+                .expect("background blend custom property resolves");
+        assert_eq!(blend.declarations()[0].property(), "background-blend-mode");
+        assert_eq!(blend.declarations()[0].value(), "var(--blend)");
+
+        let named =
+            resolve(&parse("bg-blend-multiply").expect("candidate is valid"), &theme, &registry)
+                .expect("named compound blend resolves");
+        assert_eq!(named.declarations()[0].value(), "multiply");
+
+        let mut custom_registry = UtilityRegistry::default();
+        custom_registry.register(
+            "example-compound",
+            UtilityDefinition::functional(
+                "example-property",
+                ValueNamespace::Raw,
+                true,
+                false,
+                900,
+            ),
+        );
+        let custom = resolve(
+            &parse("example-compound-(--value)").expect("candidate is valid"),
+            &theme,
+            &custom_registry,
+        )
+        .expect("user-registered compound custom property resolves");
+        assert_eq!(custom.declarations()[0].value(), "var(--value)");
+    }
+
+    #[test]
+    fn rejects_function_like_css_smuggling_in_runtime_values() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for candidate in [
+            "bg-red-500/[calc(1);color:red;calc(2)]",
+            "order-[calc(1);color:red;calc(2)]",
+            "line-clamp-[calc(1);color:red;calc(2)]",
+        ] {
+            let parsed = parse(candidate).expect("smuggling candidate parses structurally");
+            assert!(resolve(&parsed, &theme, &registry).is_err(), "{candidate} must be rejected");
+        }
+    }
+
+    #[test]
+    fn preserves_raw_blend_values_and_rejects_negative_blend_colors() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder().color("blend-blue", "rgb(0 0 255)").build();
+        let uppercase =
+            resolve(&parse("bg-blend-MULTIPLY").expect("candidate is valid"), &theme, &registry)
+                .expect("case-insensitive blend mode resolves");
+        assert_eq!(uppercase.declarations()[0].property(), "background-blend-mode");
+        assert_eq!(uppercase.declarations()[0].value(), "MULTIPLY");
+
+        let arbitrary = resolve(
+            &parse("bg-blend-[var(--mode)]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("arbitrary blend mode resolves");
+        assert_eq!(arbitrary.declarations()[0].value(), "var(--mode)");
+
+        let negative = parse("-bg-blend-blue").expect("candidate is valid");
+        assert!(resolve(&negative, &theme, &registry).is_err());
     }
 
     #[test]

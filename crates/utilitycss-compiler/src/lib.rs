@@ -1958,7 +1958,6 @@ pub fn composable_custom_property_reset_rule_with_layout(
                 ("--tw-inset-ring-color", "currentColor"),
                 ("--tw-inset-shadow", "0 0 #0000"),
                 ("--tw-inset-shadow-colored", "0 0 #0000"),
-                ("--tw-inset-shadow-color", "currentColor"),
                 ("--tw-shadow", "0 0 #0000"),
                 ("--tw-shadow-colored", "0 0 #0000"),
             ]
@@ -2957,6 +2956,7 @@ mod tests {
         assert!(css.contains("--tw-ring-width:0px;"));
         assert!(css.contains("--tw-ring-offset-width:0px;"));
         assert!(css.contains("--tw-shadow:0 0 #0000;"));
+        assert!(!css.contains("--tw-inset-shadow-color:"));
         assert!(
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".ring{").expect("ring rule is emitted")

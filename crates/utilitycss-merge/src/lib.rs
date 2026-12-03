@@ -11,9 +11,9 @@
 use std::collections::{HashMap, HashSet};
 
 use utilitycss_css_ir::CssDeclaration;
-use utilitycss_syntax::parse;
+use utilitycss_syntax::{parse, CandidateAst, ValueAst};
 use utilitycss_theme::Theme;
-use utilitycss_utilities::{resolve, UtilityRegistry};
+use utilitycss_utilities::{resolve, ResolvedUtility, UtilityRegistry};
 
 /// Merges conflicting classes in `input` using the semantic utility registry.
 ///
@@ -37,10 +37,15 @@ pub fn merge_classes(input: &str, theme: &Theme, registry: &UtilityRegistry) -> 
             continue;
         };
         let covered = covered_by_scope.entry(class.scope.clone()).or_default();
-        if class.dimensions.iter().all(|dimension| covered.contains(dimension)) {
+        if class
+            .outline_style_dimension
+            .as_ref()
+            .is_some_and(|dimension| covered.contains(dimension))
+            || class.dimensions.iter().all(|dimension| dimension_covered(covered, dimension))
+        {
             keep[index] = false;
         } else {
-            covered.extend(class.dimensions.iter().cloned());
+            covered.extend(class.coverage.iter().cloned());
         }
     }
 
@@ -56,6 +61,8 @@ pub fn merge_classes(input: &str, theme: &Theme, registry: &UtilityRegistry) -> 
 struct ClassDimensions {
     scope: String,
     dimensions: HashSet<String>,
+    coverage: HashSet<String>,
+    outline_style_dimension: Option<String>,
 }
 
 impl ClassDimensions {
@@ -66,6 +73,8 @@ impl ClassDimensions {
             candidate.variants().iter().map(|variant| variant.raw()).collect::<Vec<_>>().join(":");
         scope.push_str(if candidate.is_important() { "|important" } else { "|normal" });
         let target = selector_target(resolved.selector()).to_owned();
+        let outline_style_dimension = is_builtin_outline_style(&candidate, theme, &resolved)
+            .then(|| format!("{target}|outline-style"));
         let builtin_container = candidate.utility().raw() == "container"
             && resolved.order() == 9
             && resolved.declarations().len() == 1
@@ -77,11 +86,57 @@ impl ClassDimensions {
             .flat_map(declaration_dimensions)
             .map(|dimension| format!("{target}|{dimension}"))
             .collect();
+        let mut coverage: HashSet<String> = resolved
+            .declarations()
+            .iter()
+            .flat_map(declaration_coverage)
+            .map(|dimension| format!("{target}|{dimension}"))
+            .collect();
         if builtin_container {
             dimensions.insert("container-responsive-max-widths".to_owned());
+            coverage.insert("container-responsive-max-widths".to_owned());
         }
-        Some(Self { scope, dimensions })
+        Some(Self { scope, dimensions, coverage, outline_style_dimension })
     }
+}
+
+fn is_builtin_outline_style(
+    candidate: &CandidateAst<'_>,
+    theme: &Theme,
+    resolved: &ResolvedUtility,
+) -> bool {
+    if outline_style_group(candidate).is_none() {
+        return false;
+    }
+    resolve(candidate, theme, &UtilityRegistry::new()).is_ok_and(|builtin| &builtin == resolved)
+}
+
+fn outline_style_group(candidate: &CandidateAst<'_>) -> Option<&'static str> {
+    let utility = candidate.utility();
+    if utility.family() != "outline" {
+        return None;
+    }
+    match utility.value() {
+        None => Some("style"),
+        Some(ValueAst::Named("solid" | "dashed" | "dotted" | "double" | "hidden" | "none")) => {
+            Some("style")
+        }
+        _ => None,
+    }
+}
+fn dimension_covered(covered: &HashSet<String>, dimension: &str) -> bool {
+    if covered.contains(dimension) {
+        return true;
+    }
+    let Some((target, property)) = dimension.split_once('|') else { return false };
+    let prefix = match property {
+        "margin-inline" | "margin-inline-start" | "margin-inline-end" => "margin",
+        "padding-inline" | "padding-inline-start" | "padding-inline-end" => "padding",
+        _ => return false,
+    };
+    ["top", "right", "bottom", "left"]
+        .iter()
+        .all(|side| covered.contains(&format!("{target}|{prefix}-{side}")))
 }
 
 fn selector_target(selector: &str) -> &str {
@@ -138,32 +193,70 @@ fn selector_target(selector: &str) -> &str {
 }
 
 fn declaration_dimensions(declaration: &CssDeclaration) -> Vec<String> {
-    let property = declaration.property();
-    let expanded: &[&str] = match property {
-        "margin" => &["margin-top", "margin-right", "margin-bottom", "margin-left"],
-        "padding" => &["padding-top", "padding-right", "padding-bottom", "padding-left"],
-        "inset" => &["top", "right", "bottom", "left"],
-        "overflow" => &["overflow-x", "overflow-y"],
-        "gap" => &["row-gap", "column-gap"],
-        "scroll-margin" => &[
+    declaration_dimension_names(declaration.property(), false)
+}
+
+fn declaration_coverage(declaration: &CssDeclaration) -> Vec<String> {
+    declaration_dimension_names(declaration.property(), true)
+}
+
+fn declaration_dimension_names(property: &str, coverage: bool) -> Vec<String> {
+    let mut dimensions: Vec<String> = match property {
+        "margin" => ["margin-top", "margin-right", "margin-bottom", "margin-left"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        "padding" => ["padding-top", "padding-right", "padding-bottom", "padding-left"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        "inset" => ["top", "right", "bottom", "left"].into_iter().map(str::to_owned).collect(),
+        "overflow" => ["overflow-x", "overflow-y"].into_iter().map(str::to_owned).collect(),
+        "gap" => ["row-gap", "column-gap"].into_iter().map(str::to_owned).collect(),
+        "scroll-margin" => [
             "scroll-margin-top",
             "scroll-margin-right",
             "scroll-margin-bottom",
             "scroll-margin-left",
-        ],
-        "scroll-padding" => &[
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        "scroll-padding" => [
             "scroll-padding-top",
             "scroll-padding-right",
             "scroll-padding-bottom",
             "scroll-padding-left",
-        ],
-        _ => &[],
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        "outline" => ["outline-width", "outline-style", "outline-color"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        "grid-column" => {
+            ["grid-column-start", "grid-column-end"].into_iter().map(str::to_owned).collect()
+        }
+        "grid-row" => ["grid-row-start", "grid-row-end"].into_iter().map(str::to_owned).collect(),
+        _ => vec![property.to_owned()],
     };
-    if expanded.is_empty() {
-        vec![property.to_owned()]
-    } else {
-        expanded.iter().map(|property| (*property).to_owned()).collect()
+    if coverage {
+        match property {
+            "margin" => dimensions.extend(
+                ["margin-inline", "margin-inline-start", "margin-inline-end"]
+                    .into_iter()
+                    .map(str::to_owned),
+            ),
+            "padding" => dimensions.extend(
+                ["padding-inline", "padding-inline-start", "padding-inline-end"]
+                    .into_iter()
+                    .map(str::to_owned),
+            ),
+            _ => {}
+        }
     }
+    dimensions
 }
 
 #[cfg(test)]
@@ -207,6 +300,42 @@ mod tests {
         assert_eq!(merge("space-x-2 space-x-4"), "space-x-4");
         assert_eq!(merge("container w-full"), "container w-full");
         assert_eq!(merge("container container w-full"), "container w-full");
+    }
+
+    #[test]
+    fn grid_and_logical_shorthands_cover_their_longhands() {
+        assert_eq!(merge("col-start-2 col-end-3 col-span-full"), "col-span-full");
+        assert_eq!(merge("row-start-2 row-end-3 row-span-full"), "row-span-full");
+        assert_eq!(merge("ms-4 me-2 m-4"), "m-4");
+        assert_eq!(merge("ps-4 pe-2 p-4"), "p-4");
+        assert_eq!(merge("p-8 px-4 py-4"), "px-4 py-4");
+        assert_eq!(merge("m-8 mx-4 my-4"), "mx-4 my-4");
+        assert_eq!(merge("ps-8 p-4 px-2 py-2"), "px-2 py-2");
+        assert_eq!(merge("ms-8 m-4 mx-2 my-2"), "mx-2 my-2");
+    }
+
+    #[test]
+    fn later_outline_styles_replace_composite_hidden_outlines() {
+        assert_eq!(merge("focus:outline-hidden focus:outline-dashed"), "focus:outline-dashed");
+        assert_eq!(
+            merge("focus-visible:outline-none focus-visible:outline-dashed"),
+            "focus-visible:outline-dashed"
+        );
+        assert_eq!(merge("outline-2 outline-dashed"), "outline-2 outline-dashed");
+        assert_eq!(merge("outline-hidden [outline-style:dashed]"), "[outline-style:dashed]");
+    }
+
+    #[test]
+    fn custom_outline_redefinitions_disable_builtin_style_grouping() {
+        let mut registry = UtilityRegistry::new();
+        registry.register(
+            "outline-dashed",
+            utilitycss_utilities::UtilityDefinition::static_declaration("opacity", "0.5", 170),
+        );
+        assert_eq!(
+            merge_classes("outline outline-dashed", &Theme::default(), &registry),
+            "outline outline-dashed"
+        );
     }
 
     #[test]

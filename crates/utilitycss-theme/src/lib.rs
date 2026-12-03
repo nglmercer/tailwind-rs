@@ -372,10 +372,42 @@ impl ThemeBuilder {
         ] {
             builder = builder.radius(key, value);
         }
-        for (key, value) in [("auto", "auto"), ("full", "100%"), ("screen", "100vw")] {
+        for (key, value) in [
+            ("auto", "auto"),
+            ("full", "100%"),
+            ("screen", "100vw"),
+            ("svw", "100svw"),
+            ("lvw", "100lvw"),
+            ("dvw", "100dvw"),
+            ("min", "min-content"),
+            ("max", "max-content"),
+            ("fit", "fit-content"),
+            ("prose", "65ch"),
+            ("xs", "20rem"),
+            ("sm", "24rem"),
+            ("md", "28rem"),
+            ("lg", "32rem"),
+            ("xl", "36rem"),
+            ("2xl", "42rem"),
+            ("3xl", "48rem"),
+            ("4xl", "56rem"),
+            ("5xl", "64rem"),
+            ("6xl", "72rem"),
+            ("7xl", "80rem"),
+        ] {
             builder = builder.width(key, value);
         }
-        for (key, value) in [("auto", "auto"), ("full", "100%"), ("screen", "100vh")] {
+        for (key, value) in [
+            ("auto", "auto"),
+            ("full", "100%"),
+            ("screen", "100vh"),
+            ("svh", "100svh"),
+            ("lvh", "100lvh"),
+            ("dvh", "100dvh"),
+            ("min", "min-content"),
+            ("max", "max-content"),
+            ("fit", "fit-content"),
+        ] {
             builder = builder.height(key, value);
         }
         for (key, value) in [

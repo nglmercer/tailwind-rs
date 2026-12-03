@@ -151,6 +151,7 @@ const npmReady = runNpm("Clean npm install", ["ci", "--ignore-scripts", "--no-au
 run("Rust format", "cargo", ["fmt", "--all", "--", "--check"]);
 run("Rust Clippy", "cargo", ["clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"]);
 run("Rust workspace tests", "cargo", ["test", "--workspace", "--all-features"]);
+run("Malformed input property tests", "cargo", ["test", "malformed", "--workspace", "--all-features"]);
 run("Compiler conformance", "cargo", ["test", "-p", "utilitycss-compiler", "--test", "conformance"]);
 run("Stylesheet Rust tests", "cargo", ["test", "-p", "utilitycss-stylesheet"]);
 run("@apply conformance", "cargo", ["test", "-p", "utilitycss-stylesheet", "--test", "apply_fixtures"]);

@@ -479,7 +479,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("tracking", "letter-spacing", ValueNamespace::LetterSpacing, false, 124),
         ("letter-spacing", "letter-spacing", ValueNamespace::LetterSpacing, false, 124),
         ("font-stretch", "font-stretch", ValueNamespace::Raw, false, 125),
-        ("font-variant", "font-variant", ValueNamespace::Raw, false, 125),
+        ("font-variant", "font-variant", ValueNamespace::Raw, false, 123),
         ("indent", "text-indent", ValueNamespace::Spacing, false, 131),
         ("text-indent", "text-indent", ValueNamespace::Spacing, false, 131),
         ("text-wrap", "text-wrap", ValueNamespace::Raw, false, 132),

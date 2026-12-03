@@ -3641,6 +3641,23 @@ mod tests {
     }
 
     #[test]
+    fn font_variant_shorthand_orders_before_numeric_reset() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="font-variant-[small-caps_tabular-nums] normal-nums"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        let shorthand =
+            css.find("font-variant:small-caps tabular-nums").expect("shorthand is emitted");
+        let reset = css.find("font-variant-numeric:normal").expect("reset is emitted");
+
+        assert!(shorthand < reset, "shorthand must precede the numeric reset: {css}");
+    }
+
+    #[test]
     fn bare_flex_defaults_and_custom_content_classes_do_not_fail_builds() {
         let mut compiler = Compiler::new(CompilerConfig::new());
         compiler

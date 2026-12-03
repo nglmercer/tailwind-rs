@@ -3338,7 +3338,7 @@ fn ring_width_value(value: ValueAst<'_>, family: &str) -> Result<String, Utility
         ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
             let value = safe_arbitrary(content, family)?;
             if valid_length_value(&value, true) {
-                Ok(value)
+                Ok(if value == "0" { "0px".to_owned() } else { value })
             } else {
                 Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(content)))
             }
@@ -5503,6 +5503,17 @@ mod tests {
         .expect("typed ring color resolves");
         assert_eq!(typed_color.declarations()[0].property(), "--tw-ring-color");
         assert_eq!(typed_color.declarations()[0].value(), "var(--brand)");
+
+        let zero = resolve(&parse("ring-[0]").expect("zero ring is valid"), &theme, &registry)
+            .expect("zero ring width resolves");
+        assert_eq!(zero.declarations()[0].value(), "0px");
+        let zero_offset = resolve(
+            &parse("ring-offset-[0]").expect("zero ring offset is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("zero ring offset width resolves");
+        assert_eq!(zero_offset.declarations()[0].value(), "0px");
 
         assert!(resolve(&parse("ring-1/2").expect("candidate parses"), &theme, &registry).is_err());
         assert!(

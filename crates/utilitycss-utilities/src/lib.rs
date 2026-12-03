@@ -3274,6 +3274,13 @@ pub fn resolve(
             ]
         }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
+            if utility.is_negative() && !negative {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
             if family == "bg-blend" && property == "background-blend-mode" {
                 if let Some(ValueAst::Named(key)) = utility.value() {
                     if !is_blend_mode(key) && !is_css_wide_keyword(key) {
@@ -3301,22 +3308,10 @@ pub fn resolve(
                                 modifier: resolved_modifier,
                             });
                         }
-                        return Err(UtilityError::new(
-                            UtilityErrorKind::InvalidValue,
-                            family,
-                            Some(key),
-                        ));
                     }
                 }
             }
             ensure_no_modifier(utility.modifier(), family)?;
-            if utility.is_negative() && !negative {
-                return Err(UtilityError::new(
-                    UtilityErrorKind::UnsupportedNegative,
-                    family,
-                    value_text,
-                ));
-            }
             if family == "text-shadow" && property == "text-shadow" {
                 if let Some(ValueAst::Named(key)) = utility.value() {
                     let color_key = format!("shadow-{key}");
@@ -3411,7 +3406,7 @@ fn is_reverting_keyword(value: &str) -> bool {
 
 fn is_blend_mode(value: &str) -> bool {
     matches!(
-        value,
+        value.to_ascii_lowercase().as_str(),
         "normal"
             | "multiply"
             | "screen"
@@ -5712,6 +5707,28 @@ mod tests {
             let parsed = parse(candidate).expect("smuggling candidate parses structurally");
             assert!(resolve(&parsed, &theme, &registry).is_err(), "{candidate} must be rejected");
         }
+    }
+
+    #[test]
+    fn preserves_raw_blend_values_and_rejects_negative_blend_colors() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder().color("blend-blue", "rgb(0 0 255)").build();
+        let uppercase =
+            resolve(&parse("bg-blend-MULTIPLY").expect("candidate is valid"), &theme, &registry)
+                .expect("case-insensitive blend mode resolves");
+        assert_eq!(uppercase.declarations()[0].property(), "background-blend-mode");
+        assert_eq!(uppercase.declarations()[0].value(), "MULTIPLY");
+
+        let arbitrary = resolve(
+            &parse("bg-blend-[var(--mode)]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("arbitrary blend mode resolves");
+        assert_eq!(arbitrary.declarations()[0].value(), "var(--mode)");
+
+        let negative = parse("-bg-blend-blue").expect("candidate is valid");
+        assert!(resolve(&negative, &theme, &registry).is_err());
     }
 
     #[test]

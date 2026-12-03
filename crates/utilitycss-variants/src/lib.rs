@@ -419,10 +419,10 @@ impl VariantRegistry {
             .map(|variant| match variant.kind() {
                 VariantKind::Named { name, value } => self.get(name).map_or_else(
                     || {
-                        if theme.breakpoint(name).is_some() {
-                            breakpoint_order(name, theme)
-                        } else if let Some(order) = container_variant_order(name, value, theme) {
+                        if let Some(order) = container_variant_order(name, value, theme) {
                             order
+                        } else if theme.breakpoint(name).is_some() {
+                            breakpoint_order(name, theme)
                         } else if let Some(order) = width_variant_order(name, value, theme) {
                             order
                         } else if (value.is_some()
@@ -660,15 +660,6 @@ fn apply_one(
                     Some(value.content()),
                 ));
             }
-            if let Some(breakpoint) = theme.breakpoint(name) {
-                let breakpoint = safe_selector(breakpoint, name)?;
-                return Ok(CssRule::at_rule(
-                    rule.order(),
-                    "media",
-                    format!("(min-width: {breakpoint})"),
-                    vec![rule],
-                ));
-            }
             for prefix in ["has", "not", "in"] {
                 if let Some(inner) =
                     name.strip_prefix(prefix).and_then(|rest| rest.strip_prefix('-'))
@@ -681,6 +672,15 @@ fn apply_one(
             }
             if let Some(breakpoint) = name.strip_prefix("cq-") {
                 return apply_named_container_width_variant("cq", breakpoint, rule, theme);
+            }
+            if let Some(breakpoint) = theme.breakpoint(name) {
+                let breakpoint = safe_selector(breakpoint, name)?;
+                return Ok(CssRule::at_rule(
+                    rule.order(),
+                    "media",
+                    format!("(min-width: {breakpoint})"),
+                    vec![rule],
+                ));
             }
             if let Some(breakpoint) = name.strip_prefix("min-") {
                 return apply_named_width_variant("min", breakpoint, rule, theme);
@@ -1326,6 +1326,9 @@ fn width_variant<'a>(
             _ => return None,
         };
         return Some(WidthVariant { is_max: name == "max", named_key, width });
+    }
+    if name == "cq" || name.starts_with("cq-") {
+        return None;
     }
     if let Some(width) = theme.breakpoint(name).and_then(breakpoint_width_px) {
         return Some(WidthVariant { is_max: false, named_key: Some(name), width });

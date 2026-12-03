@@ -2364,6 +2364,25 @@ mod tests {
     }
 
     #[test]
+    fn compact_container_variants_take_precedence_over_theme_names() {
+        let theme = utilitycss_theme::Theme::builder().breakpoint("cq-sm", "100px").build();
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_theme(theme)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="cq-sm:w-2"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("@container (min-width: 640px)"));
+        assert!(!css.contains("@media (min-width: 100px)"));
+    }
+
+    #[test]
     fn filter_custom_properties_are_reset_before_filter_rules() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

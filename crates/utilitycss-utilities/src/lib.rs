@@ -3650,11 +3650,18 @@ pub fn resolve(
                 ));
             }
             resolved_value = Some(resolved_value_for_namespace(value.clone(), namespace));
+            let mask_image_css_wide_value =
+                (property == "mask-image" && is_css_wide_keyword(&value)).then(|| value.clone());
             let mask_image_overrides_composition =
-                property == "mask-image" && !is_css_wide_keyword(&value);
+                property == "mask-image" && mask_image_css_wide_value.is_none();
             let declaration =
                 CssDeclaration::new(property.clone(), value).with_important(important);
-            if mask_image_overrides_composition {
+            if let Some(css_wide_value) = mask_image_css_wide_value {
+                vec![
+                    declaration,
+                    CssDeclaration::new("mask-composite", css_wide_value).with_important(important),
+                ]
+            } else if mask_image_overrides_composition {
                 vec![
                     declaration,
                     CssDeclaration::new(
@@ -6426,6 +6433,9 @@ mod tests {
             .declarations()
             .iter()
             .any(|declaration| declaration.property() == "--tw-mask-composite-layers"));
+        assert!(reverted.declarations().iter().any(|declaration| {
+            declaration.property() == "mask-composite" && declaration.value() == "revert-layer"
+        }));
 
         let add = resolve(&parse("mask-add").expect("candidate is valid"), &theme, &registry)
             .expect("mask composite utility resolves");

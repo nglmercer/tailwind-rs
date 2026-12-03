@@ -596,19 +596,70 @@ fn contains_container_unit(value: &str) -> bool {
     let bytes = value.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
-        if !(bytes[index].is_ascii_digit() || bytes[index] == b'.') {
-            index += 1;
-            continue;
-        }
-        while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
-            index += 1;
-        }
-        let start = index;
-        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
-            index += 1;
-        }
-        if matches!(&value[start..index], "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax") {
-            return true;
+        match bytes[index] {
+            b'\'' | b'"' => {
+                let quote = bytes[index];
+                index += 1;
+                while index < bytes.len() {
+                    if bytes[index] == b'\\' {
+                        index += 2;
+                    } else if bytes[index] == quote {
+                        index += 1;
+                        break;
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
+            b'u' if value[index..].starts_with("url(") => {
+                index += 4;
+                let mut depth = 1;
+                while index < bytes.len() && depth > 0 {
+                    match bytes[index] {
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    index += 1;
+                }
+            }
+            b'0'..=b'9' | b'.' | b'+' | b'-' => {
+                let number_start = index;
+                if matches!(bytes[index], b'+' | b'-') {
+                    index += 1;
+                }
+                let integer_start = index;
+                while index < bytes.len() && bytes[index].is_ascii_digit() {
+                    index += 1;
+                }
+                let mut has_digit = index > integer_start;
+                if index < bytes.len() && bytes[index] == b'.' {
+                    index += 1;
+                    let fraction_start = index;
+                    while index < bytes.len() && bytes[index].is_ascii_digit() {
+                        index += 1;
+                    }
+                    has_digit |= index > fraction_start;
+                }
+                if !has_digit {
+                    index = number_start + 1;
+                    continue;
+                }
+                let unit_start = index;
+                while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
+                    index += 1;
+                }
+                if matches!(
+                    &value[unit_start..index],
+                    "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
+                ) {
+                    return true;
+                }
+                if index == number_start {
+                    index += 1;
+                }
+            }
+            _ => index += 1,
         }
     }
     false
@@ -832,6 +883,23 @@ mod tests {
         assert_eq!(report.unsupported, report.required);
         assert!(!report.is_supported());
         assert_eq!(BrowserTarget::parse("safari-15"), Some(BrowserTarget::Safari15));
+    }
+
+    #[test]
+    fn container_unit_detection_ignores_url_contents() {
+        let compatible_url = CssRule::style(
+            OrderKey::default(),
+            ".icon",
+            vec![CssDeclaration::new("background-image", "url(/icons/2cqw.svg)")],
+        );
+        assert!(compatible_url.browser_support(BrowserTarget::Safari15).unsupported.is_empty());
+
+        let container_length =
+            CssRule::style(OrderKey::default(), ".box", vec![CssDeclaration::new("width", "2cqw")]);
+        assert_eq!(
+            container_length.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ContainerUnits]
+        );
     }
 
     #[test]

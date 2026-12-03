@@ -5577,7 +5577,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn converts_number_hinted_custom_properties_to_pixel_lengths() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();
@@ -5633,6 +5632,7 @@ mod tests {
         assert_eq!(custom.declarations()[0].value(), "var(--value)");
     }
 
+    #[test]
     fn rejects_function_like_css_smuggling_in_runtime_values() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();

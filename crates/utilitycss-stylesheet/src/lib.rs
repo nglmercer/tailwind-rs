@@ -161,9 +161,25 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             transformer.uses_transform_custom_properties,
         ));
         let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
-        css = format!("{}{separator}{css}", reset_document.to_css(mode));
+        let prefix_len = leading_charset_prefix_len(&css);
+        let (charset_prefix, stylesheet_body) = css.split_at(prefix_len);
+        css =
+            format!("{charset_prefix}{}{separator}{stylesheet_body}", reset_document.to_css(mode));
     }
     StylesheetOutput::new(css, transformer.diagnostics)
+}
+
+fn leading_charset_prefix_len(css: &str) -> usize {
+    let bom_len = if css.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    let rest = &css[bom_len..];
+    if rest.len() >= "@charset".len()
+        && rest.as_bytes()[.."@charset".len()].eq_ignore_ascii_case(b"@charset")
+    {
+        if let Some(end) = rest.as_bytes().iter().position(|byte| *byte == b';') {
+            return bom_len + end + 1;
+        }
+    }
+    bom_len
 }
 
 struct Transformer<'a> {
@@ -1218,6 +1234,9 @@ mod tests {
                 < output.css().find("@layer components").expect("authored layer is emitted")
         );
         assert!(output.css().contains("--tw-translate-x:1rem"));
+
+        let encoded = transform("\u{feff}@charset \"utf-8\";.button { @apply translate-x-4; }");
+        assert!(encoded.css().starts_with("\u{feff}@charset \"utf-8\";@layer utilitycss-reset{"));
     }
 
     #[test]

@@ -2975,6 +2975,13 @@ pub fn resolve(
             if utility.is_negative() {
                 value = negate(value);
             }
+            if property == "perspective" && !valid_perspective_value(&value) {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::InvalidValue,
+                    family,
+                    Some(&value),
+                ));
+            }
             resolved_value = Some(resolved_value_for_namespace(value.clone(), namespace));
             vec![CssDeclaration::new(property.clone(), value).with_important(important)]
         }
@@ -3070,6 +3077,17 @@ fn valid_number_or_percentage_value(value: &str) -> bool {
         .ok()
         .filter(|numeric| numeric.is_finite() && *numeric >= 0.0);
     numeric.is_some() || is_css_function_value(value)
+}
+
+fn valid_perspective_value(value: &str) -> bool {
+    if value == "none" || is_css_function_value(value) || value.parse::<f64>() == Ok(0.0) {
+        return true;
+    }
+    numeric_with_unit(
+        &value.to_ascii_lowercase(),
+        &["px", "rem", "em", "vh", "vw", "svh", "svw", "lvh", "lvw", "dvh", "dvw"],
+    )
+    .is_some_and(|distance| distance >= 0.0)
 }
 
 fn numeric_with_unit(value: &str, units: &[&str]) -> Option<f64> {
@@ -4479,6 +4497,18 @@ mod tests {
                 .iter()
                 .any(|declaration| declaration.property() == "perspective"
                     && declaration.value() == expected));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_perspective_lengths() {
+        for candidate in ["perspective-[50%]", "perspective-[-20px]"] {
+            assert!(resolve(
+                &parse(candidate).expect("candidate is valid"),
+                &Theme::default(),
+                &UtilityRegistry::default(),
+            )
+            .is_err());
         }
     }
 

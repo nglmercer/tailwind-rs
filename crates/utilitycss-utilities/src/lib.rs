@@ -1960,6 +1960,8 @@ impl UtilityRegistry {
             .register("border", UtilityDefinition::Color { kind: ColorKind::Border, order: 42 });
         registry.register("rounded", UtilityDefinition::Radius { order: 50 });
         for (family, edge) in [
+            ("rounded-s", SpacingEdge::Start),
+            ("rounded-e", SpacingEdge::End),
             ("rounded-t", SpacingEdge::Top),
             ("rounded-r", SpacingEdge::Right),
             ("rounded-b", SpacingEdge::Bottom),
@@ -3365,8 +3367,16 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(utility.value(), family)?;
-            let value = radius_value(value, theme, family)?;
+            let value = match utility.value() {
+                Some(value) => radius_value(value, theme, family)?,
+                None => theme
+                    .radius("DEFAULT")
+                    .map(|value| validated_theme_value(value, family))
+                    .transpose()?
+                    .ok_or_else(|| {
+                        UtilityError::new(UtilityErrorKind::UnknownThemeValue, family, value_text)
+                    })?,
+            };
             resolved_value = Some(ResolvedValue::Length(value.clone()));
             radius_declarations(*edge, value, important)
         }
@@ -5691,6 +5701,27 @@ mod tests {
             resolve(&parse("border-e-red-500").expect("valid candidate"), &theme, &registry)
                 .expect("logical inline-end color resolves");
         assert_eq!(logical_color.declarations()[0].property(), "border-inline-end-color");
+    }
+
+    #[test]
+    fn resolves_logical_and_default_directional_radius() {
+        let registry = UtilityRegistry::new();
+        let theme = Theme::default();
+
+        let start = resolve(&parse("rounded-s-lg").expect("valid candidate"), &theme, &registry)
+            .expect("logical radius resolves");
+        assert_eq!(start.declarations()[0].property(), "border-start-start-radius");
+        assert_eq!(start.declarations()[1].property(), "border-end-start-radius");
+        let end = resolve(&parse("rounded-e-sm").expect("valid candidate"), &theme, &registry)
+            .expect("logical end radius resolves");
+        assert_eq!(end.declarations()[0].property(), "border-start-end-radius");
+        assert_eq!(end.declarations()[1].property(), "border-end-end-radius");
+        let default = resolve(&parse("rounded-t").expect("valid candidate"), &theme, &registry)
+            .expect("bare directional radius uses the default radius");
+        assert_eq!(
+            default.declarations()[0].value(),
+            theme.radius("DEFAULT").expect("default radius")
+        );
     }
 
     #[test]

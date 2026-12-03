@@ -333,5 +333,25 @@
     "profile": "native",
     "candidate": "border-s-dashed",
     "expected_css": ".border-s-dashed{border-inline-start-style:dashed;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "rounded-s",
+    "expected_css": ".rounded-s{border-start-start-radius:0.25rem;border-end-start-radius:0.25rem;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "rounded-s-lg",
+    "expected_css": ".rounded-s-lg{border-start-start-radius:0.5rem;border-end-start-radius:0.5rem;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "rounded-e-sm",
+    "expected_css": ".rounded-e-sm{border-start-end-radius:0.125rem;border-end-end-radius:0.125rem;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "rounded-t",
+    "expected_css": ".rounded-t{border-top-left-radius:0.25rem;border-top-right-radius:0.25rem;}"
   }
 ]

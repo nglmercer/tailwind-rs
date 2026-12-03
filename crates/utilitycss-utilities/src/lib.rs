@@ -128,6 +128,9 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("flex-none", "flex", "none", 72),
         ("grow", "flex-grow", "1", 73),
         ("shrink", "flex-shrink", "1", 74),
+        ("order-first", "order", "-9999", 77),
+        ("order-last", "order", "9999", 77),
+        ("order-none", "order", "0", 77),
         ("grid-flow-row", "grid-auto-flow", "row", 75),
         ("grid-flow-col", "grid-auto-flow", "column", 75),
         ("grid-flow-dense", "grid-auto-flow", "dense", 75),
@@ -240,6 +243,11 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("transition-all", "transition-property", "all", 200),
         ("transition", "transition-property", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter", 200),
         ("transition-colors", "transition-property", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke", 200),
+        ("transition-opacity", "transition-property", "opacity", 200),
+        ("transition-shadow", "transition-property", "box-shadow", 200),
+        ("transition-transform", "transition-property", "transform", 200),
+        ("transition-discrete", "transition-behavior", "allow-discrete", 201),
+        ("transition-normal", "transition-behavior", "normal", 201),
         ("ease-linear", "transition-timing-function", "linear", 202),
         ("ease-in", "transition-timing-function", "cubic-bezier(0.4, 0, 1, 1)", 202),
         ("ease-out", "transition-timing-function", "cubic-bezier(0, 0, 0.2, 1)", 202),
@@ -302,6 +310,15 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("border-transparent", "border-color", "transparent", 42),
         ("border-current", "border-color", "currentColor", 42),
         ("content-none", "content", "none", 240),
+        ("normal-nums", "font-variant-numeric", "normal", 125),
+        ("ordinal", "font-variant-numeric", "ordinal", 125),
+        ("slashed-zero", "font-variant-numeric", "slashed-zero", 125),
+        ("lining-nums", "font-variant-numeric", "lining-nums", 125),
+        ("oldstyle-nums", "font-variant-numeric", "oldstyle-nums", 125),
+        ("proportional-nums", "font-variant-numeric", "proportional-nums", 125),
+        ("tabular-nums", "font-variant-numeric", "tabular-nums", 125),
+        ("diagonal-fractions", "font-variant-numeric", "diagonal-fractions", 125),
+        ("stacked-fractions", "font-variant-numeric", "stacked-fractions", 125),
         ("content-auto", "content-visibility", "auto", 241),
         ("contain-none", "contain", "none", 242),
         ("contain-content", "contain", "content", 242),
@@ -436,6 +453,8 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("end", "inset-inline-end", ValueNamespace::Spacing, true, 31),
         ("basis", "flex-basis", ValueNamespace::Width, false, 76),
         ("order", "order", ValueNamespace::Integer, false, 77),
+        ("grow", "flex-grow", ValueNamespace::Number, false, 73),
+        ("shrink", "flex-shrink", ValueNamespace::Number, false, 74),
         ("z", "z-index", ValueNamespace::ZIndex, true, 78),
         ("grid-rows", "grid-template-rows", ValueNamespace::Raw, false, 78),
         ("grid-flow", "grid-auto-flow", ValueNamespace::Raw, false, 79),
@@ -447,6 +466,8 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("justify-self", "justify-self", ValueNamespace::Raw, false, 83),
         ("align-content", "align-content", ValueNamespace::Raw, false, 84),
         ("align-self", "align-self", ValueNamespace::Raw, false, 85),
+        ("list-image", "list-style-image", ValueNamespace::Raw, false, 137),
+        ("content", "content", ValueNamespace::Raw, false, 240),
         ("place-content", "place-content", ValueNamespace::Raw, false, 86),
         ("place-items", "place-items", ValueNamespace::Raw, false, 87),
         ("place-self", "place-self", ValueNamespace::Raw, false, 88),
@@ -458,7 +479,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("tracking", "letter-spacing", ValueNamespace::LetterSpacing, false, 124),
         ("letter-spacing", "letter-spacing", ValueNamespace::LetterSpacing, false, 124),
         ("font-stretch", "font-stretch", ValueNamespace::Raw, false, 125),
-        ("font-variant", "font-variant", ValueNamespace::Raw, false, 125),
+        ("font-variant", "font-variant", ValueNamespace::Raw, false, 123),
         ("indent", "text-indent", ValueNamespace::Spacing, false, 131),
         ("text-indent", "text-indent", ValueNamespace::Spacing, false, 131),
         ("text-wrap", "text-wrap", ValueNamespace::Raw, false, 132),
@@ -518,7 +539,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             UtilityDefinition::functional(
                 property,
                 namespace,
-                !matches!(name, "mask-repeat" | "text-wrap"),
+                !matches!(name, "mask-repeat" | "text-wrap" | "grow" | "shrink" | "content"),
                 negative,
                 order,
             ),
@@ -619,7 +640,17 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("items-end", "align-items", "flex-end", 60),
         ("items-center", "align-items", "center", 60),
         ("items-baseline", "align-items", "baseline", 60),
+        ("items-baseline-first", "align-items", "first baseline", 60),
+        ("items-baseline-last", "align-items", "last baseline", 60),
         ("items-stretch", "align-items", "stretch", 60),
+        ("self-auto", "align-self", "auto", 64),
+        ("self-start", "align-self", "flex-start", 64),
+        ("self-end", "align-self", "flex-end", 64),
+        ("self-center", "align-self", "center", 64),
+        ("self-stretch", "align-self", "stretch", 64),
+        ("self-baseline", "align-self", "baseline", 64),
+        ("self-baseline-first", "align-self", "first baseline", 64),
+        ("self-baseline-last", "align-self", "last baseline", 64),
         ("justify-normal", "justify-content", "normal", 61),
         ("justify-start", "justify-content", "flex-start", 61),
         ("justify-end", "justify-content", "flex-end", 61),
@@ -699,6 +730,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("decoration-from-font", "text-decoration-thickness", "from-font", 142),
         ("underline-offset-auto", "text-underline-offset", "auto", 143),
         ("list-none", "list-style-type", "none", 137),
+        ("list-image-none", "list-style-image", "none", 137),
         ("list-disc", "list-style-type", "disc", 137),
         ("list-decimal", "list-style-type", "decimal", 137),
         ("list-inside", "list-style-position", "inside", 138),
@@ -803,6 +835,42 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             ),
         );
     }
+    const NUMERIC_VARIANT_COMPOSITION: &str = "var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,)";
+    for (name, variable, keyword) in [
+        ("ordinal", "--tw-ordinal", "ordinal"),
+        ("slashed-zero", "--tw-slashed-zero", "slashed-zero"),
+        ("lining-nums", "--tw-numeric-figure", "lining-nums"),
+        ("oldstyle-nums", "--tw-numeric-figure", "oldstyle-nums"),
+        ("proportional-nums", "--tw-numeric-spacing", "proportional-nums"),
+        ("tabular-nums", "--tw-numeric-spacing", "tabular-nums"),
+        ("diagonal-fractions", "--tw-numeric-fraction", "diagonal-fractions"),
+        ("stacked-fractions", "--tw-numeric-fraction", "stacked-fractions"),
+    ] {
+        registry.register(
+            name,
+            UtilityDefinition::composite(
+                vec![
+                    (variable.to_owned(), keyword.to_owned()),
+                    ("font-variant-numeric".to_owned(), NUMERIC_VARIANT_COMPOSITION.to_owned()),
+                ],
+                125,
+            ),
+        );
+    }
+    registry.register(
+        "normal-nums",
+        UtilityDefinition::composite(
+            vec![
+                ("--tw-ordinal".to_owned(), "initial".to_owned()),
+                ("--tw-slashed-zero".to_owned(), "initial".to_owned()),
+                ("--tw-numeric-figure".to_owned(), "initial".to_owned()),
+                ("--tw-numeric-spacing".to_owned(), "initial".to_owned()),
+                ("--tw-numeric-fraction".to_owned(), "initial".to_owned()),
+                ("font-variant-numeric".to_owned(), "normal".to_owned()),
+            ],
+            124,
+        ),
+    );
 }
 
 /// High-level semantic category used by tooling and generated documentation.
@@ -4006,6 +4074,10 @@ pub fn resolve(
                 ValueAst::Named("repeat")
             } else if family == "text-wrap" {
                 ValueAst::Named("wrap")
+            } else if matches!(family, "grow" | "shrink") {
+                ValueAst::Named("1")
+            } else if family == "content" {
+                return Err(UtilityError::new(UtilityErrorKind::UnknownUtility, family, None));
             } else {
                 return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
             };

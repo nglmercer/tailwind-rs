@@ -3621,4 +3621,56 @@ mod tests {
 
         assert_eq!(explanation.css.as_deref(), Some(".container{display:grid;}"));
     }
+
+    #[test]
+    fn numeric_font_reset_orders_before_composed_options() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="sm:normal-nums sm:lining-nums sm:tabular-nums"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        let reset = css.find("font-variant-numeric:normal").expect("reset is emitted");
+        let lining = css.find("--tw-numeric-figure:lining-nums").expect("lining is emitted");
+        let tabular = css.find("--tw-numeric-spacing:tabular-nums").expect("tabular is emitted");
+
+        assert!(reset < lining, "reset must precede lining numerals: {css}");
+        assert!(reset < tabular, "reset must precede tabular numerals: {css}");
+    }
+
+    #[test]
+    fn font_variant_shorthand_orders_before_numeric_reset() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="font-variant-[small-caps_tabular-nums] normal-nums"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        let shorthand =
+            css.find("font-variant:small-caps tabular-nums").expect("shorthand is emitted");
+        let reset = css.find("font-variant-numeric:normal").expect("reset is emitted");
+
+        assert!(shorthand < reset, "shorthand must precede the numeric reset: {css}");
+    }
+
+    #[test]
+    fn bare_flex_defaults_and_custom_content_classes_do_not_fail_builds() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="content grow shrink"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let output = compiler.build();
+
+        assert_eq!(output.diagnostics().len(), 0);
+        assert!(output.css().contains(".grow{flex-grow:1;}"));
+        assert!(output.css().contains(".shrink{flex-shrink:1;}"));
+        assert!(!output.css().contains("content:"));
+    }
 }

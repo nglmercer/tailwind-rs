@@ -387,6 +387,14 @@ mod tests {
     }
 
     #[test]
+    fn independent_numeric_font_variants_are_composable() {
+        assert_eq!(merge("slashed-zero tabular-nums"), "slashed-zero tabular-nums");
+        assert_eq!(merge("lining-nums oldstyle-nums"), "oldstyle-nums");
+        assert_eq!(merge("proportional-nums tabular-nums"), "tabular-nums");
+        assert_eq!(merge("slashed-zero normal-nums tabular-nums"), "normal-nums tabular-nums");
+    }
+
+    #[test]
     fn gradient_stops_merge_by_composed_slot_not_infrastructure() {
         assert_eq!(merge("via-blue-500 from-red-500"), "via-blue-500 from-red-500");
         assert_eq!(merge("from-red-500 via-blue-500"), "from-red-500 via-blue-500");

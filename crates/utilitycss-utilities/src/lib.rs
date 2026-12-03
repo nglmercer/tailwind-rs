@@ -4961,7 +4961,7 @@ fn size_value(
         ValueAst::Named(key) => {
             let token = match dimension {
                 Dimension::Width | Dimension::MinWidth | Dimension::MaxWidth => {
-                    theme.width(key).or_else(|| theme.spacing(key)).or_else(|| {
+                    theme.spacing(key).or_else(|| theme.width(key)).or_else(|| {
                         (family == "max-w")
                             .then(|| {
                                 key.strip_prefix("screen-").and_then(|key| theme.breakpoint(key))
@@ -4970,7 +4970,7 @@ fn size_value(
                     })
                 }
                 Dimension::Height | Dimension::MinHeight | Dimension::MaxHeight => {
-                    theme.height(key).or_else(|| theme.spacing(key))
+                    theme.spacing(key).or_else(|| theme.height(key))
                 }
             };
             if let Some(token) = token {
@@ -6046,6 +6046,17 @@ mod tests {
                 .expect("coverage utility resolves");
             assert_eq!(resolved.declarations()[0].property(), property, "{candidate}");
             assert_eq!(resolved.declarations()[0].value(), value, "{candidate}");
+        }
+    }
+
+    #[test]
+    fn custom_spacing_wins_over_new_default_size_scale_collisions() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder().spacing("sm", "18rem").build();
+        for candidate in ["w-sm", "h-sm"] {
+            let resolved = resolve(&parse(candidate).expect("size is valid"), &theme, &registry)
+                .expect("size resolves");
+            assert_eq!(resolved.declarations()[0].value(), "18rem");
         }
     }
 

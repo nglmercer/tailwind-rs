@@ -959,7 +959,8 @@ impl Compiler {
         let utility_order = utility.order();
         let width_order =
             width_variant_ordering(&candidate, self.config.theme(), self.config.variants());
-        let container_width_order = container_width_constraint_ordering(&candidate);
+        let container_width_order =
+            container_width_constraint_ordering(&candidate, self.config.theme());
         let tie_breaker = stable_hash(raw.as_bytes());
         let Some(rule) = utility.into_rule(tie_breaker).with_selector(selector.to_owned()) else {
             return Err(apply_diagnostic(
@@ -1131,7 +1132,7 @@ impl Compiler {
         }
         let utility_order = utility.order();
         let width_order = width_variant_ordering(&parsed, config.theme(), config.variants());
-        let container_width_order = container_width_constraint_ordering(&parsed);
+        let container_width_order = container_width_constraint_ordering(&parsed, config.theme());
         let tie_breaker = stable_hash(request.candidate.as_bytes());
         let rule = utility.into_rule(tie_breaker);
         let rule = match apply(&parsed, rule, config.theme(), config.variants()) {
@@ -1847,7 +1848,7 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
     };
     let utility_order = utility.order();
     let width_order = width_variant_ordering(&candidate, config.theme(), config.variants());
-    let container_width_order = container_width_constraint_ordering(&candidate);
+    let container_width_order = container_width_constraint_ordering(&candidate, config.theme());
     let tie_breaker = stable_hash(raw.as_bytes());
     let rule = utility.into_rule(tie_breaker);
     let rule = match apply(&candidate, rule, config.theme(), config.variants()) {
@@ -2320,7 +2321,7 @@ mod tests {
         compiler
             .update_source(SourceInput::new(
                 SourceId::new("src/app.html"),
-                r#"<div class="md:p-6 cq-sm:md:p-2 p-6 cq-[40vw]:m-2 cq-[500px]:p-2 cq-[600px]:p-6"></div>"#,
+                r#"<div class="md:p-6 cq-sm:md:p-2 p-6 cq-[40vw]:m-2 cq-[500px]:p-2 cq-[600px]:p-6 cq-lg:cq-[500px]:m-4"></div>"#,
             ))
             .expect("source ID is valid");
         let css = compiler.build().css().to_owned();
@@ -2328,6 +2329,10 @@ mod tests {
         assert!(css.find(r".p-6").unwrap() < css.find(r".cq-\[40vw\]\:m-2").unwrap());
         assert!(
             css.find(r".cq-\[500px\]\:p-2").unwrap() < css.find(r".cq-\[600px\]\:p-6").unwrap()
+        );
+        assert!(
+            css.find(r".cq-\[600px\]\:p-6").unwrap()
+                < css.find(r".cq-lg\:cq-\[500px\]\:m-4").unwrap()
         );
     }
 

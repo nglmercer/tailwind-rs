@@ -1394,14 +1394,14 @@ fn ordered_float_bits(value: f32) -> u32 {
 /// values can depend on the queried container. Unparseable lengths still receive a nonzero key so
 /// unconstrained base rules sort first.
 #[must_use]
-pub fn container_width_constraint_ordering(candidate: &CandidateAst<'_>) -> u64 {
+pub fn container_width_constraint_ordering(candidate: &CandidateAst<'_>, theme: &Theme) -> u64 {
     let mut lower = None;
     let mut upper = None;
     for variant in candidate.variants() {
         let VariantKind::Named { name, value } = variant.kind() else {
             continue;
         };
-        let Some((is_max, key)) = container_width_key(name, value) else {
+        let Some((is_max, key)) = container_width_key(name, value, theme) else {
             continue;
         };
         if is_max {
@@ -1418,7 +1418,11 @@ pub fn container_width_constraint_ordering(candidate: &CandidateAst<'_>) -> u64 
     (u64::from(lower_key) << 32) | u64::from(upper_key)
 }
 
-fn container_width_key(name: &str, value: Option<ValueAst<'_>>) -> Option<(bool, u32)> {
+fn container_width_key(
+    name: &str,
+    value: Option<ValueAst<'_>>,
+    theme: &Theme,
+) -> Option<(bool, u32)> {
     let (is_max, width) = if let Some(value) = value {
         if !matches!(name, "cq" | "cq-max") {
             return None;
@@ -1436,12 +1440,8 @@ fn container_width_key(name: &str, value: Option<ValueAst<'_>>) -> Option<(bool,
         let key = name.strip_prefix("cq-")?;
         (false, key.to_owned())
     };
-    // Compact names are theme keys, not lengths. Their configured breakpoint order is already
-    // represented in the variant rank; use a small nonzero key only for dimension specificity.
-    if width.bytes().all(|byte| byte.is_ascii_alphabetic() || byte == b'-') {
-        return Some((is_max, 1));
-    }
-    Some((is_max, container_length_key(&width)))
+    let width = theme.breakpoint(&width).unwrap_or(&width);
+    Some((is_max, container_length_key(width)))
 }
 
 fn container_length_key(value: &str) -> u32 {

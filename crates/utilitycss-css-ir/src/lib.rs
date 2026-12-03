@@ -592,104 +592,33 @@ fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
     features
 }
 
-fn skip_string(bytes: &[u8], mut index: usize, quote: u8) -> usize {
-    while index < bytes.len() {
-        if bytes[index] == b'\\' {
-            index += 2;
-        } else if bytes[index] == quote {
-            return index + 1;
-        } else {
-            index += 1;
-        }
-    }
-    bytes.len()
-}
-
-fn skip_url_contents(bytes: &[u8], mut index: usize) -> usize {
-    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-        index += 1;
-    }
-    if index < bytes.len() && matches!(bytes[index], b'\'' | b'"') {
-        index = skip_string(bytes, index + 1, bytes[index]);
-        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-            index += 1;
-        }
-        if index < bytes.len() && bytes[index] == b')' {
-            return index + 1;
-        }
-        return index;
-    }
-    while index < bytes.len() {
-        if bytes[index] == b'\\' {
-            index += 2;
-        } else if bytes[index] == b')' {
-            return index + 1;
-        } else {
-            index += 1;
-        }
-    }
-    bytes.len()
-}
-
 fn contains_container_unit(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\'' | b'"' => {
-                let quote = bytes[index];
-                index += 1;
-                while index < bytes.len() {
-                    if bytes[index] == b'\\' {
-                        index += 2;
-                    } else if bytes[index] == quote {
-                        index += 1;
-                        break;
-                    } else {
-                        index += 1;
-                    }
-                }
+    let mut input = cssparser::ParserInput::new(value);
+    let mut parser = cssparser::Parser::new(&mut input);
+    parser_contains_container_unit(&mut parser)
+}
+
+fn parser_contains_container_unit(parser: &mut cssparser::Parser<'_, '_>) -> bool {
+    while let Ok(token) = parser.next() {
+        let token = token.clone();
+        if let cssparser::Token::Dimension { ref unit, .. } = token {
+            if matches!(unit.as_ref(), "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax") {
+                return true;
             }
-            b'u' if value[index..].starts_with("url(") => {
-                index = skip_url_contents(bytes, index + 4);
+        }
+        if matches!(
+            token,
+            cssparser::Token::Function(_)
+                | cssparser::Token::ParenthesisBlock
+                | cssparser::Token::SquareBracketBlock
+                | cssparser::Token::CurlyBracketBlock
+        ) {
+            let nested = parser.parse_nested_block(|nested| {
+                Ok::<bool, cssparser::ParseError<'_, ()>>(parser_contains_container_unit(nested))
+            });
+            if nested.unwrap_or(false) {
+                return true;
             }
-            b'0'..=b'9' | b'.' | b'+' | b'-' => {
-                let number_start = index;
-                if matches!(bytes[index], b'+' | b'-') {
-                    index += 1;
-                }
-                let integer_start = index;
-                while index < bytes.len() && bytes[index].is_ascii_digit() {
-                    index += 1;
-                }
-                let mut has_digit = index > integer_start;
-                if index < bytes.len() && bytes[index] == b'.' {
-                    index += 1;
-                    let fraction_start = index;
-                    while index < bytes.len() && bytes[index].is_ascii_digit() {
-                        index += 1;
-                    }
-                    has_digit |= index > fraction_start;
-                }
-                if !has_digit {
-                    index = number_start + 1;
-                    continue;
-                }
-                let unit_start = index;
-                while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
-                    index += 1;
-                }
-                if matches!(
-                    &value[unit_start..index],
-                    "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
-                ) {
-                    return true;
-                }
-                if index == number_start {
-                    index += 1;
-                }
-            }
-            _ => index += 1,
         }
     }
     false
@@ -924,8 +853,11 @@ mod tests {
         );
         assert!(compatible_url.browser_support(BrowserTarget::Safari15).unsupported.is_empty());
 
-        let container_length =
-            CssRule::style(OrderKey::default(), ".box", vec![CssDeclaration::new("width", "2cqw")]);
+        let container_length = CssRule::style(
+            OrderKey::default(),
+            ".box",
+            vec![CssDeclaration::new("width", "calc(100% - 2cqw)")],
+        );
         assert_eq!(
             container_length.browser_support(BrowserTarget::Safari15).unsupported,
             vec![CssFeature::ContainerUnits]

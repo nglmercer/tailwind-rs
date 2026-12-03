@@ -2103,6 +2103,26 @@ mod tests {
     }
 
     #[test]
+    fn not_sr_only_overrides_sr_only_when_both_are_present() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<span class="sr-only not-sr-only">Help</span>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(".sr-only{").expect("sr-only is emitted")
+                < css.find(".not-sr-only{").expect("not-sr-only is emitted"),
+            "not-sr-only must win the cascade: {css}"
+        );
+    }
+
+    #[test]
     fn compound_and_calc_widths_cascade_by_effective_interval() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

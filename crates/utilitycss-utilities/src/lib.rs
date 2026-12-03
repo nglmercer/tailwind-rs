@@ -484,7 +484,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
                 ("clip-path".to_owned(), "none".to_owned()),
                 ("white-space".to_owned(), "normal".to_owned()),
             ],
-            12,
+            13,
         ),
     );
 

@@ -868,7 +868,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
                 ("--tw-numeric-fraction".to_owned(), "initial".to_owned()),
                 ("font-variant-numeric".to_owned(), "normal".to_owned()),
             ],
-            125,
+            124,
         ),
     );
 }

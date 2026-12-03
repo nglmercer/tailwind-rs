@@ -3623,6 +3623,24 @@ mod tests {
     }
 
     #[test]
+    fn numeric_font_reset_orders_before_composed_options() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="sm:normal-nums sm:lining-nums sm:tabular-nums"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        let reset = css.find("font-variant-numeric:normal").expect("reset is emitted");
+        let lining = css.find("--tw-numeric-figure:lining-nums").expect("lining is emitted");
+        let tabular = css.find("--tw-numeric-spacing:tabular-nums").expect("tabular is emitted");
+
+        assert!(reset < lining, "reset must precede lining numerals: {css}");
+        assert!(reset < tabular, "reset must precede tabular numerals: {css}");
+    }
+
+    #[test]
     fn bare_flex_defaults_and_custom_content_classes_do_not_fail_builds() {
         let mut compiler = Compiler::new(CompilerConfig::new());
         compiler

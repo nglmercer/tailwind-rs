@@ -2103,6 +2103,28 @@ mod tests {
     }
 
     #[test]
+    fn not_sr_only_overrides_sr_only_when_both_are_present() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<span class="sr-only not-sr-only absolute">Help</span>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        let sr_only = css.find(".sr-only{").expect("sr-only is emitted");
+        let not_sr_only = css.find(".not-sr-only{").expect("not-sr-only is emitted");
+        let absolute = css.find(".absolute{").expect("absolute is emitted");
+        assert!(
+            sr_only < not_sr_only && not_sr_only < absolute,
+            "restoration must override sr-only but not an explicit position: {css}"
+        );
+    }
+
+    #[test]
     fn compound_and_calc_widths_cascade_by_effective_interval() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

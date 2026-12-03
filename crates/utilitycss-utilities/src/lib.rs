@@ -51,8 +51,6 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("contents", "display", "contents", 10),
         ("inline-flex", "display", "inline-flex", 10),
         ("inline-grid", "display", "inline-grid", 10),
-        ("sr-only", "position", "absolute", 12),
-        ("not-sr-only", "position", "static", 12),
         ("static", "position", "static", 13),
         ("fixed", "position", "fixed", 13),
         ("absolute", "position", "absolute", 13),
@@ -455,6 +453,40 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
     ] {
         registry.register(name, UtilityDefinition::static_declaration(property, value, order));
     }
+
+    registry.register(
+        "sr-only",
+        UtilityDefinition::composite(
+            vec![
+                ("position".to_owned(), "absolute".to_owned()),
+                ("width".to_owned(), "1px".to_owned()),
+                ("height".to_owned(), "1px".to_owned()),
+                ("padding".to_owned(), "0".to_owned()),
+                ("margin".to_owned(), "-1px".to_owned()),
+                ("overflow".to_owned(), "hidden".to_owned()),
+                ("clip-path".to_owned(), "inset(50%)".to_owned()),
+                ("white-space".to_owned(), "nowrap".to_owned()),
+                ("border-width".to_owned(), "0".to_owned()),
+            ],
+            11,
+        ),
+    );
+    registry.register(
+        "not-sr-only",
+        UtilityDefinition::composite(
+            vec![
+                ("position".to_owned(), "static".to_owned()),
+                ("width".to_owned(), "auto".to_owned()),
+                ("height".to_owned(), "auto".to_owned()),
+                ("padding".to_owned(), "0".to_owned()),
+                ("margin".to_owned(), "0".to_owned()),
+                ("overflow".to_owned(), "visible".to_owned()),
+                ("clip-path".to_owned(), "none".to_owned()),
+                ("white-space".to_owned(), "normal".to_owned()),
+            ],
+            12,
+        ),
+    );
 
     registry.register(
         "truncate",
@@ -3738,6 +3770,49 @@ mod tests {
         let error = resolve(&parse("p-5").expect("candidate is valid"), &theme, &registry)
             .expect_err("unbalanced spacing base is rejected");
         assert_eq!(error.kind(), UtilityErrorKind::InvalidDeclaration);
+    }
+
+    #[test]
+    fn resolves_complete_screen_reader_composites() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        let hidden = resolve(&parse("sr-only").expect("candidate is valid"), &theme, &registry)
+            .expect("sr-only is registered");
+        for (property, expected) in [
+            ("position", "absolute"),
+            ("width", "1px"),
+            ("height", "1px"),
+            ("padding", "0"),
+            ("margin", "-1px"),
+            ("overflow", "hidden"),
+            ("clip-path", "inset(50%)"),
+            ("white-space", "nowrap"),
+            ("border-width", "0"),
+        ] {
+            assert!(hidden
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+        }
+
+        let visible =
+            resolve(&parse("not-sr-only").expect("candidate is valid"), &theme, &registry)
+                .expect("not-sr-only is registered");
+        for (property, expected) in [
+            ("position", "static"),
+            ("width", "auto"),
+            ("height", "auto"),
+            ("overflow", "visible"),
+            ("clip-path", "none"),
+            ("white-space", "normal"),
+        ] {
+            assert!(visible
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == property
+                    && declaration.value() == expected));
+        }
     }
 
     #[test]

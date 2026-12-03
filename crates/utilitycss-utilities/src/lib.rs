@@ -484,7 +484,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("mask-l-from", &["left"][..], MaskStop::From),
         ("mask-l-to", &["left"][..], MaskStop::To),
     ] {
-        registry.register(family, UtilityDefinition::mask(MaskKind::EdgeStop { edges, stop }, 230));
+        registry.register(family, UtilityDefinition::mask(MaskKind::EdgeStop { edges, stop }, 231));
     }
 
     for (name, property, value, order) in [
@@ -3660,6 +3660,16 @@ fn mask_base_pairs() -> Vec<(String, String)> {
     vec![
         (
             "mask-image".to_owned(),
+            "var(--tw-mask-linear,linear-gradient(#fff,#fff)), var(--tw-mask-radial,linear-gradient(#fff,#fff)), var(--tw-mask-conic,linear-gradient(#fff,#fff))".to_owned(),
+        ),
+        ("mask-composite".to_owned(), "intersect".to_owned()),
+    ]
+}
+
+fn mask_edge_base_pairs() -> Vec<(String, String)> {
+    vec![
+        (
+            "mask-image".to_owned(),
             "var(--tw-mask-linear,linear-gradient(#fff,#fff)), var(--tw-mask-radial,linear-gradient(#fff,#fff)), var(--tw-mask-conic,linear-gradient(#fff,#fff)), var(--tw-mask-edge,linear-gradient(#fff,#fff))".to_owned(),
         ),
         ("mask-composite".to_owned(), "intersect".to_owned()),
@@ -3794,7 +3804,7 @@ fn mask_stop_declarations(
             "var(--tw-mask-linear-position,0deg), var(--tw-mask-linear-from-color,black) var(--tw-mask-linear-from-position,0%), var(--tw-mask-linear-to-color,transparent) var(--tw-mask-linear-to-position,100%)"
         }
         MaskGradient::Radial => {
-            "var(--tw-mask-radial-shape,ellipse) var(--tw-mask-radial-size,farthest-corner) at var(--tw-mask-radial-position,center), var(--tw-mask-radial-from-color,black) var(--tw-mask-radial-from-position,0%), var(--tw-mask-radial-to-color,transparent) var(--tw-mask-radial-to-position,100%)"
+            "var(--tw-mask-radial-shape, ) var(--tw-mask-radial-size,farthest-corner) at var(--tw-mask-radial-position,center), var(--tw-mask-radial-from-color,black) var(--tw-mask-radial-from-position,0%), var(--tw-mask-radial-to-color,transparent) var(--tw-mask-radial-to-position,100%)"
         }
         MaskGradient::Conic => {
             "from var(--tw-mask-conic-position,0deg), var(--tw-mask-conic-from-color,black) var(--tw-mask-conic-from-position,0%), var(--tw-mask-conic-to-color,transparent) var(--tw-mask-conic-to-position,100%)"
@@ -3868,7 +3878,7 @@ fn mask_value_pairs(
         MaskKind::EdgeStop { edges, stop } => {
             let (stop_value, color) = mask_stop_value(value, modifier, theme, family)?;
             let component = if color { "color" } else { "position" };
-            let mut pairs = mask_base_pairs();
+            let mut pairs = mask_edge_base_pairs();
             pairs.push((
                 "--tw-mask-edge".to_owned(),
                 "var(--tw-mask-left,linear-gradient(#fff,#fff)), var(--tw-mask-right,linear-gradient(#fff,#fff)), var(--tw-mask-bottom,linear-gradient(#fff,#fff)), var(--tw-mask-top,linear-gradient(#fff,#fff))".to_owned(),
@@ -6264,10 +6274,29 @@ mod tests {
             .declarations()
             .iter()
             .any(|declaration| declaration.property() == "--tw-mask-edge"));
-        assert!(!edge
-            .declarations()
-            .iter()
-            .any(|declaration| declaration.property() == "--tw-mask-linear"));
+        assert!(edge.declarations().iter().any(|declaration| {
+            declaration.property() == "mask-image" && declaration.value().contains("--tw-mask-edge")
+        }));
+        let linear_only = resolve(
+            &parse("mask-linear-from-25%").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("linear mask resolves");
+        assert!(linear_only.declarations().iter().any(|declaration| {
+            declaration.property() == "mask-image" && !declaration.value().contains("--tw-mask-edge")
+        }));
+
+        let radial_stops = resolve(
+            &parse("mask-radial-from-50%").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("radial mask stop resolves");
+        assert!(radial_stops.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-mask-radial-stops"
+                && declaration.value().contains("var(--tw-mask-radial-shape, )")
+        }));
 
         let standalone =
             resolve(&parse("mask-linear-45").expect("candidate is valid"), &theme, &registry)

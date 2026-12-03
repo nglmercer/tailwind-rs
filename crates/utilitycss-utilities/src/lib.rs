@@ -809,6 +809,17 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         );
     }
     registry.register("object", UtilityDefinition::object_position(20));
+    for (name, variable) in [
+        ("space-x-reverse", "--tw-space-x-reverse"),
+        ("space-y-reverse", "--tw-space-y-reverse"),
+        ("divide-x-reverse", "--tw-divide-x-reverse"),
+        ("divide-y-reverse", "--tw-divide-y-reverse"),
+    ] {
+        registry.register(
+            name,
+            UtilityDefinition::composite(vec![(variable.to_owned(), "1".to_owned())], 24),
+        );
+    }
     registry.register("line-clamp", UtilityDefinition::line_clamp(137));
 
     for (name, direction) in [
@@ -3651,11 +3662,33 @@ pub fn resolve(
             let value = spacing_value(value, theme, family)?;
             let value = if utility.is_negative() { negate(value) } else { value };
             resolved_value = Some(ResolvedValue::Length(value.clone()));
-            vec![CssDeclaration::new(
-                if *edge == SpacingEdge::X { "margin-left" } else { "margin-top" },
-                value,
-            )
-            .with_important(important)]
+            if *edge == SpacingEdge::X {
+                vec![
+                    CssDeclaration::new(
+                        "margin-right",
+                        format!("calc({value} * var(--tw-space-x-reverse, 0))"),
+                    )
+                    .with_important(important),
+                    CssDeclaration::new(
+                        "margin-left",
+                        format!("calc({value} * calc(1 - var(--tw-space-x-reverse, 0)))"),
+                    )
+                    .with_important(important),
+                ]
+            } else {
+                vec![
+                    CssDeclaration::new(
+                        "margin-bottom",
+                        format!("calc({value} * var(--tw-space-y-reverse, 0))"),
+                    )
+                    .with_important(important),
+                    CssDeclaration::new(
+                        "margin-top",
+                        format!("calc({value} * calc(1 - var(--tw-space-y-reverse, 0)))"),
+                    )
+                    .with_important(important),
+                ]
+            }
         }
         UtilityDefinition::Divide { edge, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
@@ -3672,11 +3705,33 @@ pub fn resolve(
                 .transpose()?
                 .unwrap_or_else(|| "1px".to_owned());
             resolved_value = Some(ResolvedValue::Length(value.clone()));
-            vec![CssDeclaration::new(
-                if *edge == SpacingEdge::X { "border-left-width" } else { "border-top-width" },
-                value,
-            )
-            .with_important(important)]
+            if *edge == SpacingEdge::X {
+                vec![
+                    CssDeclaration::new(
+                        "border-right-width",
+                        format!("calc({value} * var(--tw-divide-x-reverse, 0))"),
+                    )
+                    .with_important(important),
+                    CssDeclaration::new(
+                        "border-left-width",
+                        format!("calc({value} * calc(1 - var(--tw-divide-x-reverse, 0)))"),
+                    )
+                    .with_important(important),
+                ]
+            } else {
+                vec![
+                    CssDeclaration::new(
+                        "border-bottom-width",
+                        format!("calc({value} * var(--tw-divide-y-reverse, 0))"),
+                    )
+                    .with_important(important),
+                    CssDeclaration::new(
+                        "border-top-width",
+                        format!("calc({value} * calc(1 - var(--tw-divide-y-reverse, 0)))"),
+                    )
+                    .with_important(important),
+                ]
+            }
         }
         UtilityDefinition::DivideStyleColor { .. } => {
             if utility.is_negative() {
@@ -4202,6 +4257,14 @@ pub fn resolve(
             format!("{escaped_selector} > :not(:last-child) ~ *")
         }
         UtilityDefinition::Divide { .. } | UtilityDefinition::DivideStyleColor { .. } => {
+            format!("{escaped_selector} > :not(:last-child) ~ *")
+        }
+        UtilityDefinition::Composite { .. }
+            if matches!(
+                candidate.utility().raw(),
+                "space-x-reverse" | "space-y-reverse" | "divide-x-reverse" | "divide-y-reverse"
+            ) =>
+        {
             format!("{escaped_selector} > :not(:last-child) ~ *")
         }
         _ => escaped_selector,
@@ -6328,6 +6391,39 @@ mod tests {
     #[test]
     fn comma_splitting_ignores_escaped_quotes() {
         assert_eq!(top_level_comma_parts(r"var(--a,x\'),url(y)"), vec![r"var(--a,x\')", "url(y)"]);
+    }
+
+    #[test]
+    fn resolves_reverse_space_and_divide_composition() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let spacing = resolve(&parse("space-x-4").expect("valid candidate"), &theme, &registry)
+            .expect("space utility resolves");
+        assert!(spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "margin-right"
+                && declaration.value() == "calc(1rem * var(--tw-space-x-reverse, 0))"));
+        assert!(spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "margin-left"
+                && declaration.value() == "calc(1rem * calc(1 - var(--tw-space-x-reverse, 0)))"));
+
+        let reverse =
+            resolve(&parse("space-y-reverse").expect("valid candidate"), &theme, &registry)
+                .expect("reverse utility resolves");
+        assert!(reverse.selector().contains("> :not(:last-child) ~ *"));
+        assert_eq!(reverse.declarations()[0].property(), "--tw-space-y-reverse");
+
+        let divide = resolve(&parse("divide-y-2").expect("valid candidate"), &theme, &registry)
+            .expect("divide utility resolves");
+        assert!(divide
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "border-bottom-width"
+                && declaration.value() == "calc(2px * var(--tw-divide-y-reverse, 0))"));
     }
 
     #[test]

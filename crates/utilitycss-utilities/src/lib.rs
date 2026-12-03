@@ -4237,12 +4237,61 @@ fn static_theme_value(raw: &str, property: &str, fallback: &str, theme: &Theme) 
 fn drop_shadow_function_value(value: &str) -> String {
     let value = value.trim();
     if value.is_empty() {
-        " ".to_owned()
-    } else if value.get(..12).is_some_and(|prefix| prefix.eq_ignore_ascii_case("drop-shadow(")) {
-        value.to_owned()
-    } else {
-        format!("drop-shadow({value})")
+        return " ".to_owned();
     }
+    if value.get(..12).is_some_and(|prefix| prefix.eq_ignore_ascii_case("drop-shadow(")) {
+        return value.to_owned();
+    }
+
+    split_top_level_commas(value)
+        .into_iter()
+        .map(|shadow| format!("drop-shadow({shadow})"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn split_top_level_commas(value: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0_u32;
+    let mut quote = None;
+    let mut escaped = false;
+
+    for (index, character) in value.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(active_quote) = quote {
+            if character == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '(' | '[' | '{' => depth = depth.saturating_add(1),
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let part = value[start..index].trim();
+                if !part.is_empty() {
+                    parts.push(part);
+                }
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+
+    let part = value[start..].trim();
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    parts
 }
 
 fn validated_theme_value(value: &str, family: &str) -> Result<String, UtilityError> {
@@ -4965,6 +5014,23 @@ mod tests {
                 .any(|declaration| declaration.property() == "filter"
                     && declaration.value().contains("var(--tw-drop-shadow,)")));
         }
+    }
+
+    #[test]
+    fn comma_separated_drop_shadows_become_separate_filter_functions() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::builder()
+            .token("drop-shadow", "md", "0 4px 3px rgb(0 0 0 / 0.07), 0 2px 2px rgb(0 0 0 / 0.06)")
+            .build();
+        let resolved =
+            resolve(&parse("drop-shadow-md").expect("candidate is valid"), &theme, &registry)
+                .expect("drop-shadow utility is registered");
+
+        assert!(resolved.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-drop-shadow"
+                && declaration.value()
+                    == "drop-shadow(0 4px 3px rgb(0 0 0 / 0.07)) drop-shadow(0 2px 2px rgb(0 0 0 / 0.06))"
+        }));
     }
 
     #[test]

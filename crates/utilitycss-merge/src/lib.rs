@@ -443,6 +443,11 @@ mod tests {
     }
 
     #[test]
+    fn custom_object_classes_do_not_cover_valid_positions() {
+        assert_eq!(merge("object-left object-thumbnail"), "object-left object-thumbnail");
+    }
+
+    #[test]
     fn unknown_classes_are_preserved() {
         assert_eq!(merge("p-2 unknown-class p-4"), "unknown-class p-4");
     }

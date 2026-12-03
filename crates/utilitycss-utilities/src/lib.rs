@@ -104,6 +104,10 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("object-left", "object-position", "left", 20),
         ("object-right", "object-position", "right", 20),
         ("object-top", "object-position", "top", 20),
+        ("object-left-top", "object-position", "left top", 20),
+        ("object-left-bottom", "object-position", "left bottom", 20),
+        ("object-right-top", "object-position", "right top", 20),
+        ("object-right-bottom", "object-position", "right bottom", 20),
         ("overflow-auto", "overflow", "auto", 24),
         ("overflow-hidden", "overflow", "hidden", 24),
         ("overflow-clip", "overflow", "clip", 24),
@@ -804,6 +808,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             ),
         );
     }
+    registry.register("object", UtilityDefinition::object_position(20));
     registry.register("line-clamp", UtilityDefinition::line_clamp(137));
 
     for (name, direction) in [
@@ -1663,6 +1668,11 @@ pub enum UtilityDefinition {
         /// Stable utility ordering rank.
         order: u16,
     },
+    /// A parameterized object-position utility.
+    ObjectPosition {
+        /// Stable utility ordering rank.
+        order: u16,
+    },
     /// A declarative one-property value utility.
     Functional {
         /// CSS property emitted by the family.
@@ -1729,6 +1739,12 @@ impl UtilityDefinition {
     #[must_use]
     pub const fn mask(kind: MaskKind, order: u16) -> Self {
         Self::Mask { kind, order }
+    }
+
+    /// Creates a parameterized object-position utility.
+    #[must_use]
+    pub const fn object_position(order: u16) -> Self {
+        Self::ObjectPosition { order }
     }
 
     /// Creates a functional one-property utility backed by a value namespace.
@@ -1865,6 +1881,7 @@ impl UtilityDefinition {
                 }
                 hash_u16(hash, *order)
             }
+            Self::ObjectPosition { order } => hash_u16(hash_tag(hash, 24), *order),
             Self::Functional { property, namespace, required, negative, order } => {
                 hash = hash_tag(hash, 17);
                 hash = hash_text(hash, property);
@@ -1902,6 +1919,7 @@ impl UtilityDefinition {
             | Self::GridSpan { order, .. }
             | Self::GridLine { order, .. }
             | Self::Mask { order, .. }
+            | Self::ObjectPosition { order }
             | Self::Functional { order, .. } => *order,
         }
     }
@@ -2555,6 +2573,14 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 vec![CssProperty::new("mask-image"), CssProperty::new("mask-composite")],
                 UtilityCategory::Effects,
                 "Composes a CSS mask gradient or edge mask".to_owned(),
+            ),
+            UtilityDefinition::ObjectPosition { .. } => (
+                ValueSchema::new(ValueNamespace::Raw, true, ArbitraryPolicy::Allowed),
+                NegativePolicy::Unsupported,
+                ArbitraryPolicy::Allowed,
+                vec![CssProperty::new("object-position")],
+                UtilityCategory::Layout,
+                "Sets object-position".to_owned(),
             ),
             UtilityDefinition::Functional { property, namespace, required, negative, .. } => (
                 ValueSchema::new(
@@ -3930,6 +3956,19 @@ pub fn resolve(
                 })
                 .collect()
         }
+        UtilityDefinition::ObjectPosition { .. } => {
+            ensure_no_modifier(utility.modifier(), family)?;
+            if utility.is_negative() || !has_explicit_object_position_value(utility.value()) {
+                return Err(if utility.is_negative() {
+                    UtilityError::new(UtilityErrorKind::UnsupportedNegative, family, value_text)
+                } else {
+                    UtilityError::new(UtilityErrorKind::UnknownUtility, family, None)
+                });
+            }
+            let value = raw_value(required_value(utility.value(), family)?, family)?;
+            resolved_value = Some(ResolvedValue::RawCss(value.clone()));
+            vec![CssDeclaration::new("object-position", value).with_important(important)]
+        }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
             if utility.is_negative() && !negative {
                 return Err(UtilityError::new(
@@ -5150,6 +5189,7 @@ fn validate_typed_value(
             }
         }
         UtilityDefinition::Ring { .. } => matches!(hint, "length" | "color"),
+        UtilityDefinition::ObjectPosition { .. } => true,
         UtilityDefinition::Mask { kind, .. } => match kind {
             MaskKind::LinearPosition | MaskKind::ConicPosition => hint == "angle",
             MaskKind::RadialSize | MaskKind::RadialPosition => true,
@@ -5731,6 +5771,17 @@ fn validated_theme_value(value: &str, family: &str) -> Result<String, UtilityErr
     Ok(value.to_owned())
 }
 
+fn has_explicit_object_position_value(value: Option<ValueAst<'_>>) -> bool {
+    matches!(
+        value,
+        Some(
+            ValueAst::Arbitrary { .. }
+                | ValueAst::TypedArbitrary { .. }
+                | ValueAst::CustomProperty { .. }
+        )
+    )
+}
+
 fn raw_value(value: ValueAst<'_>, family: &str) -> Result<String, UtilityError> {
     match value {
         ValueAst::Named(value) => Ok(value.to_owned()),
@@ -6252,6 +6303,27 @@ mod tests {
         escape_class_selector, resolve, top_level_comma_parts, UtilityDefinition, UtilityErrorKind,
         UtilityRegistry, ValueNamespace,
     };
+
+    #[test]
+    fn custom_object_registrations_can_use_named_values() {
+        let mut registry = UtilityRegistry::new();
+        registry.register(
+            "object",
+            UtilityDefinition::functional(
+                "object-position",
+                ValueNamespace::Keyword,
+                true,
+                false,
+                20,
+            ),
+        );
+        let theme = Theme::default();
+
+        let resolved = resolve(&parse("object-hero").expect("valid candidate"), &theme, &registry)
+            .expect("custom object registration resolves");
+
+        assert_eq!(resolved.declarations()[0].value(), "hero");
+    }
 
     #[test]
     fn comma_splitting_ignores_escaped_quotes() {

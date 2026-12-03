@@ -136,6 +136,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("whitespace-pre-wrap", "white-space", "pre-wrap", 135),
         ("break-normal", "overflow-wrap", "normal", 136),
         ("break-words", "overflow-wrap", "break-word", 136),
+        ("wrap-break-word", "overflow-wrap", "break-word", 136),
         ("break-all", "word-break", "break-all", 136),
         ("break-keep", "word-break", "keep-all", 136),
         ("align-sub", "vertical-align", "sub", 139),
@@ -211,6 +212,8 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("perspective-normal", "perspective", "500px", 191),
         ("perspective-midrange", "perspective", "800px", 191),
         ("perspective-distant", "perspective", "1200px", 191),
+        ("backface-hidden", "backface-visibility", "hidden", 192),
+        ("backface-visible", "backface-visibility", "visible", 192),
         ("transform-flat", "transform-style", "flat", 191),
         ("transform-3d", "transform-style", "preserve-3d", 191),
         ("transition-none", "transition-property", "none", 200),
@@ -6061,6 +6064,8 @@ mod tests {
             ("outline-2", "outline-width", "2px"),
             ("outline-dashed", "outline-style", "dashed"),
             ("transition-colors", "transition-property", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke"),
+            ("wrap-break-word", "overflow-wrap", "break-word"),
+            ("backface-hidden", "backface-visibility", "hidden"),
         ] {
             let resolved = resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
                 .expect("coverage utility resolves");

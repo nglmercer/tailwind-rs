@@ -2645,7 +2645,11 @@ pub fn resolve(
             }
             let value = required_value(utility.value(), family)?;
             let value = transform_operation_value(*operation, value, theme, family)?;
-            let value = if utility.is_negative() { negate(value) } else { value };
+            let values = transform_component_values(*operation, &value, family)?;
+            let values = values
+                .into_iter()
+                .map(|value| if utility.is_negative() { negate(value) } else { value })
+                .collect::<Vec<_>>();
             resolved_value = Some(if operation.is_scale() {
                 ResolvedValue::Number(value.clone())
             } else {
@@ -2654,8 +2658,9 @@ pub fn resolve(
             let mut declarations = operation
                 .variables()
                 .iter()
-                .map(|property| {
-                    CssDeclaration::new(*property, value.clone()).with_important(important)
+                .zip(values)
+                .map(|(property, value)| {
+                    CssDeclaration::new(*property, value).with_important(important)
                 })
                 .collect::<Vec<_>>();
             declarations.push(declaration_with_dependencies(
@@ -3230,6 +3235,68 @@ fn transform_operation_value(
     }
 }
 
+fn transform_component_values(
+    operation: TransformOperation,
+    value: &str,
+    family: &str,
+) -> Result<Vec<String>, UtilityError> {
+    let components = split_css_components(value);
+    let variable_count = operation.variables().len();
+    if components.len() == 1 {
+        return Ok(vec![components[0].to_owned(); variable_count]);
+    }
+    if components.len() == 2
+        && variable_count == 2
+        && matches!(operation, TransformOperation::Translate | TransformOperation::Scale)
+    {
+        return Ok(components.iter().map(|component| (*component).to_owned()).collect());
+    }
+    Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(value)))
+}
+
+fn split_css_components(value: &str) -> Vec<&str> {
+    let mut components = Vec::new();
+    let mut start = None;
+    let mut depth = 0_i32;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in value.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(active_quote) = quote {
+            if character == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ if character.is_whitespace() && depth == 0 => {
+                if let Some(start_index) = start.take() {
+                    components.push(&value[start_index..index]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if start.is_none() && !character.is_whitespace() {
+            start = Some(index);
+        }
+    }
+    if let Some(start_index) = start {
+        components.push(&value[start_index..]);
+    }
+    components
+}
+
 fn value_text(value: ValueAst<'_>) -> Option<&str> {
     match value {
         ValueAst::Named(value) => Some(value),
@@ -3280,15 +3347,25 @@ fn transform_scale_value(value: ValueAst<'_>, family: &str) -> Result<String, Ut
             if is_css_function_value(&value) {
                 return Ok(value);
             }
-            let numeric = value
-                .strip_suffix('%')
-                .unwrap_or(&value)
-                .parse::<f64>()
-                .ok()
-                .filter(|value| value.is_finite())
-                .ok_or_else(|| invalid(content))?;
-            let factor = if value.ends_with('%') { numeric / 100.0 } else { numeric };
-            Ok(css_number(factor))
+            let components = split_css_components(&value);
+            if components.is_empty() || components.len() > 2 {
+                return Err(invalid(content));
+            }
+            components
+                .iter()
+                .map(|component| {
+                    let numeric = component
+                        .strip_suffix('%')
+                        .unwrap_or(component)
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|value| value.is_finite())
+                        .ok_or_else(|| invalid(content))?;
+                    let factor = if component.ends_with('%') { numeric / 100.0 } else { numeric };
+                    Ok(css_number(factor))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(|components| components.join(" "))
         }
         ValueAst::Fraction { numerator, denominator } => {
             let percentage = fraction_percentage(numerator, denominator, family)?;
@@ -4791,6 +4868,9 @@ mod tests {
             ("scale-50", "--tw-scale-x", "0.5"),
             ("scale-x-[150%]", "--tw-scale-x", "1.5"),
             ("scale-z-110", "--tw-scale-z", "1.1"),
+            ("translate-[10px_20px]", "--tw-translate-x", "10px"),
+            ("scale-[1.2_1.5]", "--tw-scale-x", "1.2"),
+            ("-translate-[10px_20px]", "--tw-translate-x", "-10px"),
             ("-skew-y-6", "--tw-skew-y", "-6deg"),
         ] {
             let resolved =
@@ -4846,13 +4926,39 @@ mod tests {
             .iter()
             .any(|declaration| declaration.property() == "--tw-scale-y"
                 && declaration.value() == "0.5"));
+
+        let translate = resolve(
+            &parse("translate-[10px_20px]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("two-axis translate resolves");
+        assert!(translate
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-translate-y"
+                && declaration.value() == "20px"));
+        let scale =
+            resolve(&parse("scale-[1.2_1.5]").expect("candidate is valid"), &theme, &registry)
+                .expect("two-axis scale resolves");
+        assert!(scale
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-scale-y"
+                && declaration.value() == "1.5"));
     }
 
     #[test]
     fn rejects_invalid_transform_values() {
-        for candidate in
-            ["rotate-[10px]", "skew-x-1/2", "-scale-50", "translate-z-1/2", "translate-z-[50%]"]
-        {
+        for candidate in [
+            "rotate-[10px]",
+            "skew-x-1/2",
+            "-scale-50",
+            "translate-z-1/2",
+            "translate-z-[50%]",
+            "translate-x-[10px_20px]",
+            "scale-x-[1.2_1.5]",
+        ] {
             assert!(resolve(
                 &parse(candidate).expect("candidate is valid"),
                 &Theme::default(),

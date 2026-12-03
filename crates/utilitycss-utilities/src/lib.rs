@@ -3011,21 +3011,7 @@ pub fn resolve(
                 let value = required_value(utility.value(), family)?;
                 ensure_no_modifier(utility.modifier(), family)?;
                 if let Some(style) = border_style_value(value) {
-                    if style == "hidden" {
-                        resolved_value = Some(ResolvedValue::Keyword(style.to_owned()));
-                        return Ok(ResolvedUtility {
-                            selector: escape_class_selector(candidate.raw()),
-                            declarations: vec![
-                                CssDeclaration::new("outline", "2px solid transparent")
-                                    .with_important(important),
-                                CssDeclaration::new("outline-offset", "2px")
-                                    .with_important(important),
-                            ],
-                            order: definition.order(),
-                            value: resolved_value,
-                            modifier: resolved_modifier,
-                        });
-                    }
+                    let style = if style == "hidden" { "none" } else { style };
                     resolved_value = Some(ResolvedValue::Keyword(style.to_owned()));
                     return Ok(ResolvedUtility {
                         selector: escape_class_selector(candidate.raw()),
@@ -6065,7 +6051,7 @@ mod tests {
     }
 
     #[test]
-    fn outline_hidden_preserves_forced_color_focus_visibility() {
+    fn outline_hidden_uses_valid_outline_style_none() {
         let registry = UtilityRegistry::default();
         let resolved = resolve(
             &parse("outline-hidden").expect("outline-hidden is valid"),
@@ -6073,10 +6059,8 @@ mod tests {
             &registry,
         )
         .expect("outline-hidden resolves");
-        assert_eq!(resolved.declarations()[0].property(), "outline");
-        assert_eq!(resolved.declarations()[0].value(), "2px solid transparent");
-        assert_eq!(resolved.declarations()[1].property(), "outline-offset");
-        assert_eq!(resolved.declarations()[1].value(), "2px");
+        assert_eq!(resolved.declarations()[0].property(), "outline-style");
+        assert_eq!(resolved.declarations()[0].value(), "none");
     }
 
     #[test]

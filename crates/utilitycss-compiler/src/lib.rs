@@ -1643,7 +1643,7 @@ impl Compiler {
         if remove_candidate {
             self.candidate_sources.remove(raw);
             let removed_rules =
-                self.candidate_cache.remove(raw).map_or(1, |entry| entry.rules.len().max(1));
+                self.candidate_cache.remove(raw).map_or(0, |entry| entry.rules.len());
             self.pending_stats.rules_removed += removed_rules;
         }
     }
@@ -1897,7 +1897,11 @@ fn container_rule_bases(base: CssRule, theme: &Theme) -> Vec<(CssRule, u16)> {
         return vec![(base, 0)];
     };
     let mut rules = vec![(base.clone(), 0)];
-    for (index, (_, breakpoint)) in ordered_theme_breakpoints(theme).into_iter().enumerate() {
+    for (index, (_, breakpoint)) in ordered_theme_breakpoints(theme)
+        .into_iter()
+        .filter(|(_, breakpoint)| validate_selector(breakpoint).is_ok())
+        .enumerate()
+    {
         let order_delta = u16::try_from(index.saturating_add(1)).unwrap_or(u16::MAX);
         let child = CssRule::style(
             base.order(),

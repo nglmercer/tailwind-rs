@@ -77,6 +77,7 @@ impl BrowserTarget {
                     | CssFeature::BackdropFilter
                     | CssFeature::Masking
                     | CssFeature::ContainerUnits
+                    | CssFeature::CascadeLayers
             ),
             Self::Legacy => false,
         }
@@ -102,6 +103,8 @@ pub enum CssFeature {
     Masking,
     /// CSS container query length units such as `cqw` and `cqmin`.
     ContainerUnits,
+    /// CSS cascade layers.
+    CascadeLayers,
 }
 
 impl CssFeature {
@@ -117,6 +120,7 @@ impl CssFeature {
             Self::BackdropFilter => "backdrop-filter",
             Self::Masking => "masking",
             Self::ContainerUnits => "container-units",
+            Self::CascadeLayers => "cascade-layers",
         }
     }
 }
@@ -445,7 +449,10 @@ impl CssRule {
                     features.extend(declaration.required_features());
                 }
             }
-            RuleKind::AtRule { children, .. } => {
+            RuleKind::AtRule { name, children, .. } => {
+                if name.eq_ignore_ascii_case("layer") {
+                    features.push(CssFeature::CascadeLayers);
+                }
                 for child in children {
                     features.extend(child.required_features());
                 }

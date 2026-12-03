@@ -866,7 +866,13 @@ impl Compiler {
         }
 
         if uses_filter_custom_properties {
-            document.push(filter_custom_property_reset_rule());
+            let reset = filter_custom_property_reset_rule();
+            for diagnostic in
+                browser_diagnostics(&reset.browser_support(self.config.browser_target()))
+            {
+                diagnostics.push(diagnostic);
+            }
+            document.push(reset);
         }
 
         CompileOutput { css: document.to_css(self.config.serialization_mode()), diagnostics, stats }
@@ -2157,6 +2163,28 @@ mod tests {
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".blur-md{").expect("filter rule is emitted")
         );
+    }
+
+    #[test]
+    fn safari_target_warns_for_layered_filter_resets() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_browser_target(BrowserTarget::Safari15)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="blur-md"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        assert!(compiler
+            .build()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "browser.unsupported-feature"
+                && diagnostic.message().contains("cascade-layers")));
     }
 
     #[test]

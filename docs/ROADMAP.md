@@ -112,12 +112,12 @@ Delivered in the current production-readiness increment:
 - SWC-assisted extractor,
 - Vue/Svelte/Astro framework-specific static extractors,
 - declarative utility/variant plugin descriptions,
-- IDE/LSP diagnostics, completion, and hover services,
+- IDE/LSP diagnostics, completion, hover, and workspace-aware configuration services,
 - explicitly scoped compatibility presets,
 - conservative semantic class-list conflict merging through `utilitycss-merge` and `utilitycss merge`.
 
-Remaining release work is broader compatibility coverage, workspace-aware IDE configuration, and
-platform/package release verification. These MUST be accompanied by conformance fixtures before
+Remaining release work is broader compatibility coverage and platform/package release
+verification. These MUST be accompanied by conformance fixtures before
 being advertised as stable.
 
 See `roadmap/PHASE_6_ECOSYSTEM.md`.

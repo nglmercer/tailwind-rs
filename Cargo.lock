@@ -1892,9 +1892,11 @@ dependencies = [
 name = "utilitycss-lsp"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tokio",
  "tower-lsp",
  "utilitycss-compiler",
+ "utilitycss-config",
  "utilitycss-diagnostics",
  "utilitycss-extractor",
  "utilitycss-scanner",

@@ -3033,6 +3033,53 @@ mod tests {
     }
 
     #[test]
+    fn directional_border_widths_do_not_jump_after_custom_utilities() {
+        let mut utilities = UtilityRegistry::default();
+        utilities.register(
+            "override-border-t",
+            UtilityDefinition::static_declaration("border-top-width", "0", 100),
+        );
+        let mut compiler = Compiler::new(
+            CompilerConfig::new()
+                .with_utility_registry(utilities)
+                .with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="override-border-t border-t-4"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(".border-t-4{").expect("directional width is emitted")
+                < css.find(".override-border-t{").expect("custom override is emitted"),
+            "the order-100 custom utility must remain after the directional width: {css}"
+        );
+    }
+
+    #[test]
+    fn directional_border_styles_override_general_border_styles() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="border-solid border-y-dashed"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(
+            css.find(".border-solid{").expect("general style is emitted")
+                < css.find(".border-y-dashed{").expect("directional style is emitted"),
+            "directional border style must cascade after the general style: {css}"
+        );
+    }
+
+    #[test]
     fn not_sr_only_overrides_sr_only_when_both_are_present() {
         let mut compiler = Compiler::new(
             CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),

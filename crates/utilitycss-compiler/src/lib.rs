@@ -2320,12 +2320,15 @@ mod tests {
         compiler
             .update_source(SourceInput::new(
                 SourceId::new("src/app.html"),
-                r#"<div class="md:p-6 cq-sm:md:p-2 p-6 cq-[40vw]:m-2"></div>"#,
+                r#"<div class="md:p-6 cq-sm:md:p-2 p-6 cq-[40vw]:m-2 cq-[500px]:p-2 cq-[600px]:p-6"></div>"#,
             ))
             .expect("source ID is valid");
         let css = compiler.build().css().to_owned();
         assert!(css.find(r".md\:p-6").unwrap() < css.find(r".cq-sm\:md\:p-2").unwrap());
         assert!(css.find(r".p-6").unwrap() < css.find(r".cq-\[40vw\]\:m-2").unwrap());
+        assert!(
+            css.find(r".cq-\[500px\]\:p-2").unwrap() < css.find(r".cq-\[600px\]\:p-6").unwrap()
+        );
     }
 
     #[test]

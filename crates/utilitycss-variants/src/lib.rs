@@ -1387,21 +1387,90 @@ fn ordered_float_bits(value: f32) -> u32 {
     }
 }
 
-/// Returns whether a candidate has container-width constraints.
+/// Returns the conservative container-width interval ordering component for a candidate.
 ///
-/// Container-query lengths are element-dependent, so unlike viewport widths they are not reduced
-/// to a single pixel axis. Any container constraint receives the same nonzero specificity component:
-/// it sorts after unconstrained rules at equal viewport width and variant ranks, while named
-/// container variants still order through their configured breakpoint ranks.
+/// Lengths keep their unit dimension instead of being reduced to pixels: equal units order by
+/// magnitude, while different units remain in separate deterministic families because their used
+/// values can depend on the queried container. Unparseable lengths still receive a nonzero key so
+/// unconstrained base rules sort first.
 #[must_use]
 pub fn container_width_constraint_ordering(candidate: &CandidateAst<'_>) -> u64 {
-    u64::from(candidate.variants().iter().any(|variant| {
+    let mut lower = None;
+    let mut upper = None;
+    for variant in candidate.variants() {
         let VariantKind::Named { name, value } = variant.kind() else {
-            return false;
+            continue;
         };
-        matches!(name, "cq" | "cq-max") && value.is_some()
-            || name.strip_prefix("cq-").is_some_and(|rest| !rest.is_empty())
-    }))
+        let Some((is_max, key)) = container_width_key(name, value) else {
+            continue;
+        };
+        if is_max {
+            upper = Some(upper.map_or(key, |current: u32| current.min(key)));
+        } else {
+            lower = Some(lower.map_or(key, |current: u32| current.max(key)));
+        }
+    }
+    if lower.is_none() && upper.is_none() {
+        return 0;
+    }
+    let lower_key = lower.unwrap_or(0);
+    let upper_key = upper.map_or(0, |key| u32::MAX - key);
+    (u64::from(lower_key) << 32) | u64::from(upper_key)
+}
+
+fn container_width_key(name: &str, value: Option<ValueAst<'_>>) -> Option<(bool, u32)> {
+    let (is_max, width) = if let Some(value) = value {
+        if !matches!(name, "cq" | "cq-max") {
+            return None;
+        }
+        let width = match value {
+            ValueAst::Named(_) | ValueAst::Fraction { .. } => return None,
+            ValueAst::Arbitrary { content, .. } | ValueAst::TypedArbitrary { content, .. } => {
+                decode_arbitrary(content).ok()?
+            }
+        };
+        (name == "cq-max", width)
+    } else if let Some(key) = name.strip_prefix("cq-max-") {
+        (true, key.to_owned())
+    } else {
+        let key = name.strip_prefix("cq-")?;
+        (false, key.to_owned())
+    };
+    // Compact names are theme keys, not lengths. Their configured breakpoint order is already
+    // represented in the variant rank; use a small nonzero key only for dimension specificity.
+    if width.bytes().all(|byte| byte.is_ascii_alphabetic() || byte == b'-') {
+        return Some((is_max, 1));
+    }
+    Some((is_max, container_length_key(&width)))
+}
+
+fn container_length_key(value: &str) -> u32 {
+    let trimmed = value.trim();
+    let split = trimmed
+        .char_indices()
+        .find(|(_, character)| !character.is_ascii_digit() && !matches!(character, '.' | '+' | '-'))
+        .map_or(trimmed.len(), |(index, _)| index);
+    let (number, unit) = trimmed.split_at(split);
+    let magnitude = number.parse::<f32>().ok().filter(|value| value.is_finite());
+    let Some(magnitude) = magnitude else {
+        return (15 << 28) | 1;
+    };
+    let unit_rank = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "px" => 0,
+        "rem" => 1,
+        "em" => 2,
+        "vw" | "svw" | "lvw" | "dvw" => 3,
+        "vh" | "svh" | "lvh" | "dvh" => 4,
+        "cqw" => 5,
+        "cqh" => 6,
+        "cqi" => 7,
+        "cqb" => 8,
+        "cqmin" => 9,
+        "cqmax" => 10,
+        "%" => 11,
+        _ => 15,
+    };
+    (unit_rank << 28) | (ordered_float_bits(magnitude) >> 4)
 }
 
 /// Returns the responsive-width interval ordering component for a candidate.

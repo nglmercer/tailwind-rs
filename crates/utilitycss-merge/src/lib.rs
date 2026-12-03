@@ -97,8 +97,8 @@ impl ClassDimensions {
             coverage.insert("container-responsive-max-widths".to_owned());
         }
         if is_builtin_gradient(&candidate, theme, &resolved) {
-            strip_gradient_infrastructure(&mut dimensions);
-            strip_gradient_infrastructure(&mut coverage);
+            strip_gradient_infrastructure(&mut dimensions, is_gradient_image(&candidate));
+            strip_gradient_infrastructure(&mut coverage, is_gradient_image(&candidate));
         }
         Some(Self { scope, dimensions, coverage, outline_style_dimension })
     }
@@ -111,20 +111,25 @@ fn is_builtin_gradient(
 ) -> bool {
     let family = candidate.utility().family();
     let raw = candidate.utility().raw();
-    let gradient_image = matches!(family, "bg-linear" | "bg-radial" | "bg-conic")
-        || raw.starts_with("bg-linear-to-")
-        || raw.starts_with("bg-gradient-to-");
+    let gradient_image = is_gradient_image(candidate);
     if !(gradient_image || matches!(family, "from" | "via" | "to")) {
         return false;
     }
     resolve(candidate, theme, &UtilityRegistry::new()).is_ok_and(|builtin| &builtin == resolved)
 }
 
-fn strip_gradient_infrastructure(dimensions: &mut HashSet<String>) {
+fn is_gradient_image(candidate: &CandidateAst<'_>) -> bool {
+    matches!(candidate.utility().family(), "bg-linear" | "bg-radial" | "bg-conic")
+        || candidate.utility().raw().starts_with("bg-linear-to-")
+        || candidate.utility().raw().starts_with("bg-gradient-to-")
+}
+
+fn strip_gradient_infrastructure(dimensions: &mut HashSet<String>, include_endpoints: bool) {
     dimensions.retain(|dimension| {
-        dimension
-            .split_once('|')
-            .is_none_or(|(_, property)| !property.starts_with("--tw-gradient-"))
+        dimension.split_once('|').is_none_or(|(_, property)| {
+            !property.starts_with("--tw-gradient-")
+                && !(include_endpoints && property.starts_with("gradient-"))
+        })
     });
 }
 
@@ -379,6 +384,18 @@ mod tests {
         assert_eq!(merge("via-blue-500 via-red-500"), "via-red-500");
         assert_eq!(merge("from-red-500 from-blue-500"), "from-blue-500");
         assert_eq!(merge("from-red-500 from-10%"), "from-red-500 from-10%");
+    }
+
+    #[test]
+    fn gradient_image_local_context_does_not_replace_explicit_stops() {
+        assert_eq!(
+            merge("from-red-500 to-blue-500 bg-linear-to-r"),
+            "from-red-500 to-blue-500 bg-linear-to-r"
+        );
+        assert_eq!(
+            merge("bg-linear-to-r from-red-500 to-blue-500"),
+            "bg-linear-to-r from-red-500 to-blue-500"
+        );
     }
 
     #[test]

@@ -236,6 +236,23 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("snap-end", "scroll-snap-align", "end", 225),
         ("snap-center", "scroll-snap-align", "center", 225),
         ("snap-align-none", "scroll-snap-align", "none", 225),
+        ("snap-none", "scroll-snap-type", "none", 226),
+        ("snap-x", "scroll-snap-type", "x var(--tw-scroll-snap-strictness)", 226),
+        ("snap-y", "scroll-snap-type", "y var(--tw-scroll-snap-strictness)", 226),
+        ("snap-mandatory", "--tw-scroll-snap-strictness", "mandatory", 226),
+        ("snap-proximity", "--tw-scroll-snap-strictness", "proximity", 226),
+        ("text-nowrap", "text-wrap", "nowrap", 127),
+        ("columns-xs", "columns", "20rem", 27),
+        ("columns-sm", "columns", "24rem", 27),
+        ("columns-md", "columns", "28rem", 27),
+        ("columns-lg", "columns", "32rem", 27),
+        ("columns-xl", "columns", "36rem", 27),
+        ("columns-2xl", "columns", "42rem", 27),
+        ("columns-3xl", "columns", "48rem", 27),
+        ("columns-4xl", "columns", "56rem", 27),
+        ("columns-5xl", "columns", "64rem", 27),
+        ("columns-6xl", "columns", "72rem", 27),
+        ("columns-7xl", "columns", "80rem", 27),
         ("appearance-none", "appearance", "none", 225),
         ("appearance-auto", "appearance", "auto", 225),
         ("bg-inherit", "background-color", "inherit", 40),
@@ -458,7 +475,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             UtilityDefinition::functional(
                 property,
                 namespace,
-                name != "mask-repeat",
+                !matches!(name, "mask-repeat" | "text-wrap"),
                 negative,
                 order,
             ),
@@ -2568,21 +2585,28 @@ fn gap_properties(edge: SpacingEdge) -> Vec<CssProperty> {
 }
 
 fn border_properties(edge: SpacingEdge) -> Vec<CssProperty> {
-    match edge {
-        SpacingEdge::All => vec![CssProperty::new("border-width")],
-        SpacingEdge::X => {
-            vec![CssProperty::new("border-left-width"), CssProperty::new("border-right-width")]
+    let sides: &[&str] = match edge {
+        SpacingEdge::All => &[""],
+        SpacingEdge::X => &["left", "right"],
+        SpacingEdge::Y => &["top", "bottom"],
+        SpacingEdge::Top => &["top"],
+        SpacingEdge::Right => &["right"],
+        SpacingEdge::Bottom => &["bottom"],
+        SpacingEdge::Left => &["left"],
+    };
+    let mut properties = Vec::new();
+    for component in ["width", "color", "style"] {
+        for side in sides {
+            let property = if side.is_empty() {
+                format!("border-{component}")
+            } else {
+                format!("border-{side}-{component}")
+            };
+            properties.push(CssProperty::new(property));
         }
-        SpacingEdge::Y => {
-            vec![CssProperty::new("border-top-width"), CssProperty::new("border-bottom-width")]
-        }
-        SpacingEdge::Top => vec![CssProperty::new("border-top-width")],
-        SpacingEdge::Right => vec![CssProperty::new("border-right-width")],
-        SpacingEdge::Bottom => vec![CssProperty::new("border-bottom-width")],
-        SpacingEdge::Left => vec![CssProperty::new("border-left-width")],
     }
+    properties
 }
-
 fn radius_properties(edge: SpacingEdge) -> Vec<CssProperty> {
     match edge {
         SpacingEdge::All => vec![CssProperty::new("border-radius")],
@@ -3275,7 +3299,6 @@ pub fn resolve(
             vec![CssDeclaration::new("grid-template-columns", value).with_important(important)]
         }
         UtilityDefinition::BorderWidth { edge, .. } => {
-            ensure_no_modifier(utility.modifier(), family)?;
             if utility.is_negative() {
                 return Err(UtilityError::new(
                     UtilityErrorKind::UnsupportedNegative,
@@ -3284,9 +3307,27 @@ pub fn resolve(
                 ));
             }
             let value = required_value(utility.value(), family)?;
-            let value = border_width_value(value, family)?;
-            resolved_value = Some(ResolvedValue::Length(value.clone()));
-            border_declarations(*edge, value, important)
+            if let Some(style) = border_style_value(value) {
+                ensure_no_modifier(utility.modifier(), family)?;
+                resolved_value = Some(ResolvedValue::Keyword(style.to_owned()));
+                border_side_declarations(*edge, "style", style, important)
+            } else if border_value_is_width(value) {
+                ensure_no_modifier(utility.modifier(), family)?;
+                let value = border_width_value(value, family)?;
+                resolved_value = Some(ResolvedValue::Length(value.clone()));
+                border_side_declarations(*edge, "width", &value, important)
+            } else {
+                let color = color_value(value, theme, family, ColorKind::Border)?;
+                let color = if let Some(modifier) = utility.modifier() {
+                    let (alpha, typed_modifier) = color_modifier(modifier, family)?;
+                    resolved_modifier = Some(typed_modifier);
+                    format!("color-mix(in srgb, {color} {alpha}, transparent)")
+                } else {
+                    color
+                };
+                resolved_value = Some(ResolvedValue::Color(color.clone()));
+                border_side_declarations(*edge, "color", &color, important)
+            }
         }
         UtilityDefinition::RadiusEdge { edge, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
@@ -3690,6 +3731,8 @@ pub fn resolve(
                 ValueAst::Named("DEFAULT")
             } else if family == "mask-repeat" {
                 ValueAst::Named("repeat")
+            } else if family == "text-wrap" {
+                ValueAst::Named("wrap")
             } else {
                 return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
             };
@@ -4529,9 +4572,8 @@ fn validate_typed_value(
         UtilityDefinition::Radius { .. } | UtilityDefinition::RadiusEdge { .. } => {
             matches!(hint, "length" | "percentage")
         }
-        UtilityDefinition::BorderWidth { .. } | UtilityDefinition::Divide { .. } => {
-            matches!(hint, "length" | "number")
-        }
+        UtilityDefinition::BorderWidth { .. } => matches!(hint, "length" | "number" | "color"),
+        UtilityDefinition::Divide { .. } => matches!(hint, "length" | "number"),
         UtilityDefinition::DivideStyleColor { .. } => hint == "color",
         UtilityDefinition::LineClamp { .. } => hint == "number",
         UtilityDefinition::Filter { kind, .. } => match kind {
@@ -5364,19 +5406,61 @@ fn border_width_value(value: ValueAst<'_>, family: &str) -> Result<String, Utili
     }
 }
 
-fn border_declarations(edge: SpacingEdge, value: String, important: bool) -> Vec<CssDeclaration> {
-    let properties = match edge {
-        SpacingEdge::All => vec!["border-width"],
-        SpacingEdge::X => vec!["border-left-width", "border-right-width"],
-        SpacingEdge::Y => vec!["border-top-width", "border-bottom-width"],
-        SpacingEdge::Top => vec!["border-top-width"],
-        SpacingEdge::Right => vec!["border-right-width"],
-        SpacingEdge::Bottom => vec!["border-bottom-width"],
-        SpacingEdge::Left => vec!["border-left-width"],
+fn border_style_value(value: ValueAst<'_>) -> Option<&'static str> {
+    let ValueAst::Named(name) = value else { return None };
+    match name {
+        "solid" | "dashed" | "dotted" | "double" | "hidden" | "none" => Some(match name {
+            "solid" => "solid",
+            "dashed" => "dashed",
+            "dotted" => "dotted",
+            "double" => "double",
+            "hidden" => "hidden",
+            "none" => "none",
+            _ => unreachable!(),
+        }),
+        _ => None,
+    }
+}
+
+fn border_value_is_width(value: ValueAst<'_>) -> bool {
+    match value {
+        ValueAst::Named(name) => name == "DEFAULT" || name.parse::<u16>().is_ok(),
+        ValueAst::Arbitrary { content, .. } => valid_length_value(content, true),
+        ValueAst::TypedArbitrary { hint, content, .. } => match hint {
+            "length" => true,
+            "color" => false,
+            _ => valid_length_value(content, true),
+        },
+        ValueAst::CustomProperty { hint, .. } => hint != Some("color"),
+        ValueAst::Fraction { .. } => false,
+    }
+}
+
+fn border_side_declarations(
+    edge: SpacingEdge,
+    component: &str,
+    value: &str,
+    important: bool,
+) -> Vec<CssDeclaration> {
+    let sides: &[&str] = match edge {
+        SpacingEdge::All => &[""],
+        SpacingEdge::X => &["left", "right"],
+        SpacingEdge::Y => &["top", "bottom"],
+        SpacingEdge::Top => &["top"],
+        SpacingEdge::Right => &["right"],
+        SpacingEdge::Bottom => &["bottom"],
+        SpacingEdge::Left => &["left"],
     };
-    properties
-        .into_iter()
-        .map(|property| CssDeclaration::new(property, value.clone()).with_important(important))
+    sides
+        .iter()
+        .map(|side| {
+            let property = if side.is_empty() {
+                format!("border-{component}")
+            } else {
+                format!("border-{side}-{component}")
+            };
+            CssDeclaration::new(property, value).with_important(important)
+        })
         .collect()
 }
 
@@ -5486,6 +5570,66 @@ mod tests {
         assert_eq!(resolved.selector(), r".\!hover\:bg-\[rgb\(1_2_3\)\]");
         assert_eq!(resolved.declarations()[0].value(), "rgb(1 2 3)");
         assert!(resolved.declarations()[0].is_important());
+    }
+
+    #[test]
+    fn resolves_text_wrap_snap_and_column_width_utilities() {
+        let registry = UtilityRegistry::new();
+        let theme = Theme::default();
+        for (candidate, property, value) in [
+            ("text-wrap", "text-wrap", "wrap"),
+            ("text-nowrap", "text-wrap", "nowrap"),
+            ("columns-xs", "columns", "20rem"),
+            ("columns-7xl", "columns", "80rem"),
+            ("snap-none", "scroll-snap-type", "none"),
+            ("snap-mandatory", "--tw-scroll-snap-strictness", "mandatory"),
+        ] {
+            let resolved = resolve(&parse(candidate).expect("valid candidate"), &theme, &registry)
+                .expect("utility resolves");
+            assert_eq!(resolved.declarations()[0].property(), property);
+            assert_eq!(resolved.declarations()[0].value(), value);
+        }
+        let snap_x = resolve(&parse("snap-x").expect("valid candidate"), &theme, &registry)
+            .expect("snap axis resolves");
+        assert_eq!(snap_x.declarations()[0].value(), "x var(--tw-scroll-snap-strictness)");
+    }
+
+    #[test]
+    fn resolves_directional_border_width_style_and_color() {
+        let registry = UtilityRegistry::new();
+        let theme = Theme::default();
+
+        let width = resolve(&parse("border-x-4").expect("valid candidate"), &theme, &registry)
+            .expect("directional width resolves");
+        assert_eq!(width.declarations()[0].property(), "border-left-width");
+        assert_eq!(width.declarations()[0].value(), "4px");
+        assert_eq!(width.declarations()[1].property(), "border-right-width");
+
+        let style = resolve(&parse("border-y-dashed").expect("valid candidate"), &theme, &registry)
+            .expect("directional style resolves");
+        assert_eq!(style.declarations()[0].property(), "border-top-style");
+        assert_eq!(style.declarations()[0].value(), "dashed");
+        assert_eq!(style.declarations()[1].property(), "border-bottom-style");
+
+        let color =
+            resolve(&parse("border-r-red-500/50").expect("valid candidate"), &theme, &registry)
+                .expect("directional color resolves");
+        assert_eq!(color.declarations()[0].property(), "border-right-color");
+        assert_eq!(color.declarations()[0].value(), "color-mix(in srgb, #ef4444 50%, transparent)");
+
+        let arbitrary_width =
+            resolve(&parse("border-t-[2px]").expect("valid candidate"), &theme, &registry)
+                .expect("arbitrary width remains a width");
+        assert_eq!(arbitrary_width.declarations()[0].property(), "border-top-width");
+        let arbitrary_color =
+            resolve(&parse("border-t-[red]").expect("valid candidate"), &theme, &registry)
+                .expect("arbitrary non-length resolves as a color");
+        assert_eq!(arbitrary_color.declarations()[0].property(), "border-top-color");
+        let typed_color =
+            resolve(&parse("border-t-(color:--edge)").expect("valid candidate"), &theme, &registry)
+                .expect("typed custom property color resolves");
+        assert_eq!(typed_color.declarations()[0].property(), "border-top-color");
+        assert_eq!(typed_color.declarations()[0].value(), "var(--edge)");
     }
 
     #[test]

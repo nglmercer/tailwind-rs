@@ -258,5 +258,65 @@
     "profile": "native",
     "candidate": "divide-current",
     "expected_css": ".divide-current > :not(:last-child) ~ *{border-color:currentColor;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "text-wrap",
+    "expected_css": ".text-wrap{text-wrap:wrap;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "text-nowrap",
+    "expected_css": ".text-nowrap{text-wrap:nowrap;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "columns-xs",
+    "expected_css": ".columns-xs{columns:20rem;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "snap-x",
+    "expected_css": ".snap-x{scroll-snap-type:x var(--tw-scroll-snap-strictness);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "snap-y",
+    "expected_css": ".snap-y{scroll-snap-type:y var(--tw-scroll-snap-strictness);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "snap-none",
+    "expected_css": ".snap-none{scroll-snap-type:none;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "snap-mandatory",
+    "expected_css": ".snap-mandatory{--tw-scroll-snap-strictness:mandatory;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "snap-proximity",
+    "expected_css": ".snap-proximity{--tw-scroll-snap-strictness:proximity;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "border-r-red-500",
+    "expected_css": ".border-r-red-500{border-right-color:#ef4444;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "border-y-dashed",
+    "expected_css": ".border-y-dashed{border-top-style:dashed;border-bottom-style:dashed;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "border-x-4",
+    "expected_css": ".border-x-4{border-left-width:4px;border-right-width:4px;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "border-t-(color:--edge)",
+    "expected_css": ".border-t-\\(color\\:--edge\\){border-top-color:var(--edge);}"
   }
 ]

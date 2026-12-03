@@ -480,6 +480,7 @@ fn theme_variable(variable: &str) -> (String, String) {
         ("width-", "width"),
         ("height-", "height"),
         ("drop-shadow-", "drop-shadow"),
+        ("text-shadow-", "text-shadow"),
         ("shadow-", "shadow"),
         ("ease-", "ease"),
         ("font-", "font-family"),
@@ -488,6 +489,9 @@ fn theme_variable(variable: &str) -> (String, String) {
     ];
     if variable == "drop-shadow" {
         return ("drop-shadow".to_owned(), "DEFAULT".to_owned());
+    }
+    if variable == "text-shadow" {
+        return ("text-shadow".to_owned(), "DEFAULT".to_owned());
     }
     for (prefix, namespace) in prefixes {
         if let Some(key) = variable.strip_prefix(prefix) {
@@ -1199,6 +1203,7 @@ mod tests {
                     --spacing-card: 1.125rem;
                     --font-display: "Inter", sans-serif;
                     --drop-shadow-md: 0 8px 8px rgb(0 0 0 / 0.2);
+                    --text-shadow-lg: 0 6px 12px rgb(0 0 0 / 0.3);
                 }
                 @utility content-auto { content-visibility: auto; }
                 @variant theme-midnight (&:where([data-theme="midnight"] *));
@@ -1210,6 +1215,7 @@ mod tests {
         assert_eq!(config.theme().spacing("card"), Some("1.125rem"));
         assert_eq!(config.theme().font_family("display"), Some("\"Inter\", sans-serif"));
         assert_eq!(config.theme().token("drop-shadow", "md"), Some("0 8px 8px rgb(0 0 0 / 0.2)"));
+        assert_eq!(config.theme().token("text-shadow", "lg"), Some("0 6px 12px rgb(0 0 0 / 0.3)"));
         assert!(config.utilities().contains("content-auto"));
         assert!(config.variants().get("theme-midnight").is_some());
     }

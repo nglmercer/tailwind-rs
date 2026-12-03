@@ -436,6 +436,19 @@ impl ThemeBuilder {
             builder = builder.token("drop-shadow", key, value);
         }
         for (key, value) in [
+            ("2xs", "0 1px 0 rgb(0 0 0 / 0.15)"),
+            ("xs", "0 1px 1px rgb(0 0 0 / 0.2)"),
+            ("sm", "0 1px 2px rgb(0 0 0 / 0.2)"),
+            ("DEFAULT", "0 2px 4px rgb(0 0 0 / 0.2)"),
+            ("md", "0 4px 6px rgb(0 0 0 / 0.2)"),
+            ("lg", "0 8px 12px rgb(0 0 0 / 0.2)"),
+            ("xl", "0 12px 20px rgb(0 0 0 / 0.2)"),
+            ("2xl", "0 16px 32px rgb(0 0 0 / 0.25)"),
+            ("none", "none"),
+        ] {
+            builder = builder.token("text-shadow", key, value);
+        }
+        for (key, value) in [
             ("75", "75ms"),
             ("100", "100ms"),
             ("150", "150ms"),

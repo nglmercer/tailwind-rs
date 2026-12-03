@@ -388,6 +388,10 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
             UtilityDefinition::functional(property, namespace, true, negative, order),
         );
     }
+    registry.register(
+        "text-shadow",
+        UtilityDefinition::functional("text-shadow", ValueNamespace::TextShadow, false, false, 188),
+    );
 
     for (name, property, value, order) in [
         ("text-left", "text-align", "left", 125),
@@ -664,6 +668,8 @@ pub enum ValueNamespace {
     LetterSpacing,
     /// Box-shadow tokens.
     Shadow,
+    /// Text-shadow tokens.
+    TextShadow,
     /// Transition duration tokens.
     Duration,
     /// Easing tokens.
@@ -700,6 +706,7 @@ impl ValueNamespace {
             Self::LineHeight => "line-height",
             Self::LetterSpacing => "letter-spacing",
             Self::Shadow => "shadow",
+            Self::TextShadow => "text-shadow",
             Self::Duration => "duration",
             Self::Ease => "ease",
             Self::ZIndex => "z-index",
@@ -855,6 +862,7 @@ fn modifier_kind_for_namespace(namespace: &ValueNamespace) -> ModifierKind {
         | ValueNamespace::LineHeight
         | ValueNamespace::LetterSpacing
         | ValueNamespace::Shadow
+        | ValueNamespace::TextShadow
         | ValueNamespace::Duration
         | ValueNamespace::Ease
         | ValueNamespace::ZIndex => ModifierKind::ThemeBacked,
@@ -2905,14 +2913,21 @@ pub fn resolve(
                     value_text,
                 ));
             }
+            let has_explicit_value = utility.value().is_some();
             let value = if *required {
                 required_value(utility.value(), family)?
             } else if let Some(value) = utility.value() {
                 value
             } else {
-                return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
+                ValueAst::Named("DEFAULT")
             };
-            let mut value = resolve_namespace_value(value, theme, namespace, family)?;
+            let mut value = match resolve_namespace_value(value, theme, namespace, family) {
+                Ok(value) => value,
+                Err(_) if !has_explicit_value => {
+                    return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
+                }
+                Err(error) => return Err(error),
+            };
             if utility.is_negative() {
                 value = negate(value);
             }
@@ -3146,6 +3161,7 @@ fn typed_namespace_accepts(namespace: &ValueNamespace, hint: &str) -> bool {
         ValueNamespace::Color => hint == "color",
         ValueNamespace::FontFamily
         | ValueNamespace::Shadow
+        | ValueNamespace::TextShadow
         | ValueNamespace::Duration
         | ValueNamespace::Ease
         | ValueNamespace::ZIndex => false,
@@ -3389,6 +3405,7 @@ fn resolve_namespace_value(
         ValueNamespace::LineHeight => line_height_value(value, theme, family),
         ValueNamespace::LetterSpacing => named_theme_value(value, theme, "letter-spacing", family),
         ValueNamespace::Shadow => named_theme_value(value, theme, "shadow", family),
+        ValueNamespace::TextShadow => named_theme_value(value, theme, "text-shadow", family),
         ValueNamespace::Duration => named_theme_value(value, theme, "duration", family),
         ValueNamespace::Ease => named_theme_value(value, theme, "ease", family),
         ValueNamespace::ZIndex => match value {
@@ -3640,7 +3657,9 @@ fn resolved_value_for_namespace(value: String, namespace: &ValueNamespace) -> Re
         ValueNamespace::FontFamily | ValueNamespace::Ease | ValueNamespace::Keyword => {
             ResolvedValue::Keyword(value)
         }
-        ValueNamespace::Raw | ValueNamespace::Shadow => ResolvedValue::RawCss(value),
+        ValueNamespace::Raw | ValueNamespace::Shadow | ValueNamespace::TextShadow => {
+            ResolvedValue::RawCss(value)
+        }
     }
 }
 
@@ -4284,6 +4303,27 @@ mod tests {
             &theme,
             &registry,
         );
+    }
+
+    #[test]
+    fn resolves_text_shadow_scale_and_arbitrary_values() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, expected) in [
+            ("text-shadow", "0 2px 4px rgb(0 0 0 / 0.2)"),
+            ("text-shadow-sm", "0 1px 2px rgb(0 0 0 / 0.2)"),
+            ("text-shadow-none", "none"),
+            ("text-shadow-[0_1px_2px_red]", "0 1px 2px red"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("text-shadow utility is registered");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == "text-shadow"
+                    && declaration.value() == expected));
+        }
     }
 
     #[test]

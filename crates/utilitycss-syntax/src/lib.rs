@@ -852,6 +852,7 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "stroke-width",
     "hue-rotate",
     "drop-shadow",
+    "text-shadow",
     "mix-blend",
     "background-blend",
     "backdrop-blur",
@@ -1329,6 +1330,7 @@ mod tests {
             "backdrop-invert",
             "backdrop-sepia",
             "drop-shadow",
+            "text-shadow",
         ] {
             let compound = parse(raw).expect("bare compound utility is valid");
             assert_eq!(compound.utility().family(), raw);

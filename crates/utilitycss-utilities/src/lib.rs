@@ -3354,6 +3354,9 @@ fn transform_scale_value(value: ValueAst<'_>, family: &str) -> Result<String, Ut
             components
                 .iter()
                 .map(|component| {
+                    if is_css_function_value(component) {
+                        return Ok((*component).to_owned());
+                    }
                     let numeric = component
                         .strip_suffix('%')
                         .unwrap_or(component)
@@ -4870,6 +4873,7 @@ mod tests {
             ("scale-z-110", "--tw-scale-z", "1.1"),
             ("translate-[10px_20px]", "--tw-translate-x", "10px"),
             ("scale-[1.2_1.5]", "--tw-scale-x", "1.2"),
+            ("scale-[1.2_var(--scale-y)]", "--tw-scale-x", "1.2"),
             ("-translate-[10px_20px]", "--tw-translate-x", "-10px"),
             ("-skew-y-6", "--tw-skew-y", "-6deg"),
         ] {
@@ -4946,6 +4950,17 @@ mod tests {
             .iter()
             .any(|declaration| declaration.property() == "--tw-scale-y"
                 && declaration.value() == "1.5"));
+        let mixed_scale = resolve(
+            &parse("scale-[1.2_var(--scale-y)]").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("mixed function scale resolves");
+        assert!(mixed_scale
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-scale-y"
+                && declaration.value() == "var(--scale-y)"));
     }
 
     #[test]

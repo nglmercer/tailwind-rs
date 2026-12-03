@@ -1854,10 +1854,10 @@ pub fn composable_custom_property_reset_rule_with_masks(
                 ("--tw-mask-linear", "linear-gradient(transparent,transparent)"),
                 ("--tw-mask-radial", "linear-gradient(transparent,transparent)"),
                 ("--tw-mask-conic", "linear-gradient(transparent,transparent)"),
-                ("--tw-mask-composite", "intersect"),
-                ("--tw-mask-linear-composite", "add"),
-                ("--tw-mask-radial-composite", "add"),
-                ("--tw-mask-conic-composite", "add"),
+                ("--tw-mask-composite", "initial"),
+                ("--tw-mask-linear-composite", "initial"),
+                ("--tw-mask-radial-composite", "initial"),
+                ("--tw-mask-conic-composite", "initial"),
                 ("--tw-mask-linear-stops", "var(--tw-mask-linear-position), black 0%, transparent 100%"),
                 ("--tw-mask-linear-position", "0deg"),
                 ("--tw-mask-linear-from-position", "0%"),
@@ -1887,7 +1887,8 @@ pub fn composable_custom_property_reset_rule_with_masks(
                 format!("--tw-mask-{edge}"),
                 "linear-gradient(transparent,transparent)",
             ));
-            declarations.push(CssDeclaration::new(format!("--tw-mask-{edge}-composite"), "initial"));
+            declarations
+                .push(CssDeclaration::new(format!("--tw-mask-{edge}-composite"), "initial"));
             for (stop, position, color) in [("from", "0%", "black"), ("to", "100%", "transparent")]
             {
                 declarations.push(CssDeclaration::new(
@@ -2570,7 +2571,8 @@ mod tests {
 
         let css = compiler.build().css().to_owned();
         assert!(css.contains("--tw-mask-linear:linear-gradient(transparent,transparent);"));
-        assert!(css.contains("--tw-mask-linear-composite:add;"));
+        assert!(css.contains("--tw-mask-linear-composite:initial;"));
+        assert!(css.contains("--tw-mask-top:linear-gradient(transparent,transparent);"));
         assert!(css.contains("--tw-mask-radial-shape: ;"));
         assert!(css.contains(
             "--tw-mask-linear-stops:var(--tw-mask-linear-position), black 0%, transparent 100%;"
@@ -2579,6 +2581,24 @@ mod tests {
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".mask-linear-45{").expect("mask rule is emitted")
         );
+    }
+
+    #[test]
+    fn custom_mask_images_use_the_selected_composite_variable() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="mask-[url(a.png),url(b.png)] mask-intersect"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        let css = compiler.build().css().to_owned();
+        assert!(css.contains("mask-composite:var(--tw-mask-composite,add);"));
+        assert!(css.contains("--tw-mask-composite:intersect;"));
+        assert!(css.contains("--tw-mask-linear-composite:initial;"));
     }
 
     #[test]

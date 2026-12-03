@@ -40,7 +40,7 @@ pub fn merge_classes(input: &str, theme: &Theme, registry: &UtilityRegistry) -> 
         if class.dimensions.iter().all(|dimension| covered.contains(dimension)) {
             keep[index] = false;
         } else {
-            covered.extend(class.dimensions.iter().cloned());
+            covered.extend(class.coverage.iter().cloned());
         }
     }
 
@@ -56,6 +56,7 @@ pub fn merge_classes(input: &str, theme: &Theme, registry: &UtilityRegistry) -> 
 struct ClassDimensions {
     scope: String,
     dimensions: HashSet<String>,
+    coverage: HashSet<String>,
 }
 
 impl ClassDimensions {
@@ -77,10 +78,17 @@ impl ClassDimensions {
             .flat_map(declaration_dimensions)
             .map(|dimension| format!("{target}|{dimension}"))
             .collect();
+        let mut coverage: HashSet<String> = resolved
+            .declarations()
+            .iter()
+            .flat_map(declaration_coverage)
+            .map(|dimension| format!("{target}|{dimension}"))
+            .collect();
         if builtin_container {
             dimensions.insert("container-responsive-max-widths".to_owned());
+            coverage.insert("container-responsive-max-widths".to_owned());
         }
-        Some(Self { scope, dimensions })
+        Some(Self { scope, dimensions, coverage })
     }
 }
 
@@ -138,50 +146,70 @@ fn selector_target(selector: &str) -> &str {
 }
 
 fn declaration_dimensions(declaration: &CssDeclaration) -> Vec<String> {
-    let property = declaration.property();
-    let expanded: &[&str] = match property {
-        "margin" => &[
-            "margin-top",
-            "margin-right",
-            "margin-bottom",
-            "margin-left",
-            "margin-inline",
-            "margin-inline-start",
-            "margin-inline-end",
-        ],
-        "padding" => &[
-            "padding-top",
-            "padding-right",
-            "padding-bottom",
-            "padding-left",
-            "padding-inline",
-            "padding-inline-start",
-            "padding-inline-end",
-        ],
-        "grid-column" => &["grid-column", "grid-column-start", "grid-column-end"],
-        "grid-row" => &["grid-row", "grid-row-start", "grid-row-end"],
-        "inset" => &["top", "right", "bottom", "left"],
-        "overflow" => &["overflow-x", "overflow-y"],
-        "gap" => &["row-gap", "column-gap"],
-        "scroll-margin" => &[
+    declaration_dimension_names(declaration.property(), false)
+}
+
+fn declaration_coverage(declaration: &CssDeclaration) -> Vec<String> {
+    declaration_dimension_names(declaration.property(), true)
+}
+
+fn declaration_dimension_names(property: &str, coverage: bool) -> Vec<String> {
+    let mut dimensions: Vec<String> = match property {
+        "margin" => ["margin-top", "margin-right", "margin-bottom", "margin-left"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        "padding" => ["padding-top", "padding-right", "padding-bottom", "padding-left"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        "inset" => ["top", "right", "bottom", "left"].into_iter().map(str::to_owned).collect(),
+        "overflow" => ["overflow-x", "overflow-y"].into_iter().map(str::to_owned).collect(),
+        "gap" => ["row-gap", "column-gap"].into_iter().map(str::to_owned).collect(),
+        "scroll-margin" => [
             "scroll-margin-top",
             "scroll-margin-right",
             "scroll-margin-bottom",
             "scroll-margin-left",
-        ],
-        "scroll-padding" => &[
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        "scroll-padding" => [
             "scroll-padding-top",
             "scroll-padding-right",
             "scroll-padding-bottom",
             "scroll-padding-left",
-        ],
-        _ => &[],
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        "grid-column" => ["grid-column-start", "grid-column-end"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        "grid-row" => ["grid-row-start", "grid-row-end"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        _ => vec![property.to_owned()],
     };
-    if expanded.is_empty() {
-        vec![property.to_owned()]
-    } else {
-        expanded.iter().map(|property| (*property).to_owned()).collect()
+    if coverage {
+        match property {
+            "margin" => dimensions.extend(
+                ["margin-inline", "margin-inline-start", "margin-inline-end"]
+                    .into_iter()
+                    .map(str::to_owned),
+            ),
+            "padding" => dimensions.extend(
+                ["padding-inline", "padding-inline-start", "padding-inline-end"]
+                    .into_iter()
+                    .map(str::to_owned),
+            ),
+            _ => {}
+        }
     }
+    dimensions
 }
 
 #[cfg(test)]
@@ -233,6 +261,8 @@ mod tests {
         assert_eq!(merge("row-start-2 row-end-3 row-span-full"), "row-span-full");
         assert_eq!(merge("ms-4 me-2 m-4"), "m-4");
         assert_eq!(merge("ps-4 pe-2 p-4"), "p-4");
+        assert_eq!(merge("p-8 px-4 py-4"), "px-4 py-4");
+        assert_eq!(merge("m-8 mx-4 my-4"), "mx-4 my-4");
     }
 
     #[test]

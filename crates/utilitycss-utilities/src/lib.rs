@@ -3660,7 +3660,7 @@ fn mask_base_pairs() -> Vec<(String, String)> {
     vec![
         (
             "mask-image".to_owned(),
-            "var(--tw-mask-linear,linear-gradient(#fff,#fff)), var(--tw-mask-radial,linear-gradient(#fff,#fff)), var(--tw-mask-conic,linear-gradient(#fff,#fff))".to_owned(),
+            "var(--tw-mask-linear,linear-gradient(#fff,#fff)), var(--tw-mask-radial,linear-gradient(#fff,#fff)), var(--tw-mask-conic,linear-gradient(#fff,#fff)), var(--tw-mask-edge,linear-gradient(#fff,#fff))".to_owned(),
         ),
         ("mask-composite".to_owned(), "intersect".to_owned()),
     ]
@@ -3729,6 +3729,9 @@ fn mask_stop_is_color(value: ValueAst<'_>, theme: &Theme) -> bool {
                 || lower.starts_with("oklab")
                 || lower.starts_with("color-mix")
                 || lower.starts_with("light-dark")
+                || lower
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'-' | b' '))
         }
         ValueAst::CustomProperty { .. } | ValueAst::Fraction { .. } => false,
     }
@@ -3822,7 +3825,7 @@ fn mask_value_pairs(
             let mut pairs = mask_base_pairs();
             pairs.push((
                 "--tw-mask-linear".to_owned(),
-                "linear-gradient(var(--tw-mask-linear-stops,var(--tw-mask-linear-position,0deg)))"
+                "linear-gradient(var(--tw-mask-linear-stops,var(--tw-mask-linear-position,0deg), black 0%, transparent 100%))"
                     .to_owned(),
             ));
             pairs.push(("--tw-mask-linear-position".to_owned(), angle));
@@ -3834,7 +3837,7 @@ fn mask_value_pairs(
             let mut pairs = mask_base_pairs();
             pairs.push((
                 "--tw-mask-radial".to_owned(),
-                "radial-gradient(var(--tw-mask-radial-stops,var(--tw-mask-radial-size,farthest-corner)))".to_owned(),
+                "radial-gradient(var(--tw-mask-radial-stops,var(--tw-mask-radial-size,farthest-corner), black 0%, transparent 100%))".to_owned(),
             ));
             pairs.push(("--tw-mask-radial-size".to_owned(), size));
             Ok(pairs)
@@ -3852,7 +3855,7 @@ fn mask_value_pairs(
             let mut pairs = mask_base_pairs();
             pairs.push((
                 "--tw-mask-conic".to_owned(),
-                "conic-gradient(var(--tw-mask-conic-stops,var(--tw-mask-conic-position,0deg)))"
+                "conic-gradient(var(--tw-mask-conic-stops,from var(--tw-mask-conic-position,0deg), black 0%, transparent 100%))"
                     .to_owned(),
             ));
             pairs.push(("--tw-mask-conic-position".to_owned(), angle));
@@ -3867,7 +3870,7 @@ fn mask_value_pairs(
             let component = if color { "color" } else { "position" };
             let mut pairs = mask_base_pairs();
             pairs.push((
-                "--tw-mask-linear".to_owned(),
+                "--tw-mask-edge".to_owned(),
                 "var(--tw-mask-left,linear-gradient(#fff,#fff)), var(--tw-mask-right,linear-gradient(#fff,#fff)), var(--tw-mask-bottom,linear-gradient(#fff,#fff)), var(--tw-mask-top,linear-gradient(#fff,#fff))".to_owned(),
             ));
             for edge in edges {
@@ -6242,6 +6245,37 @@ mod tests {
                 declaration.property() == property && declaration.value() == "20%"
             }));
         }
+
+        let named_color = resolve(
+            &parse("mask-linear-from-[red]/50").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("arbitrary named color resolves as a color");
+        assert!(named_color.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-mask-linear-from-color"
+                && declaration.value().contains("color-mix")
+        }));
+
+        let edge =
+            resolve(&parse("mask-t-from-10%").expect("candidate is valid"), &theme, &registry)
+                .expect("single-edge mask resolves");
+        assert!(edge
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-mask-edge"));
+        assert!(!edge
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "--tw-mask-linear"));
+
+        let standalone =
+            resolve(&parse("mask-linear-45").expect("candidate is valid"), &theme, &registry)
+                .expect("standalone linear mask resolves");
+        assert!(standalone.declarations().iter().any(|declaration| {
+            declaration.property() == "--tw-mask-linear"
+                && declaration.value().contains("black 0%, transparent 100%")
+        }));
 
         let custom = resolve(
             &parse("mask-conic-to-(color:--edge-color)").expect("candidate is valid"),

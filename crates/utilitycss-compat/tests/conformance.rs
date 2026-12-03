@@ -60,3 +60,31 @@ fn tailwind_v4_numeric_line_heights_follow_spacing_overrides() {
     assert_eq!(explanation.css.as_deref(), Some(".leading-5{line-height:2rem;}"));
 }
 
+#[test]
+fn safari_target_warns_for_preset_viewport_units_and_infinite_radius() {
+    for preset in [CompatibilityPreset::TailwindV4Subset, CompatibilityPreset::TailwindV3Subset] {
+        let compiler = Compiler::new(
+            compiler_config_for_preset(preset)
+                .with_browser_target(utilitycss_compiler::BrowserTarget::Safari15),
+        );
+        let explanation = compiler.explain(ExplainRequest::new("h-dvh"));
+
+        assert!(explanation
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "browser.unsupported-feature"
+                && diagnostic.message.contains("viewport-unit-variants")));
+    }
+
+    let compiler = Compiler::new(
+        compiler_config_for_preset(CompatibilityPreset::TailwindV4Subset)
+            .with_browser_target(utilitycss_compiler::BrowserTarget::Safari15),
+    );
+    let explanation = compiler.explain(ExplainRequest::new("rounded-full"));
+
+    assert!(explanation
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "browser.unsupported-feature"
+            && diagnostic.message.contains("calc-keywords")));
+}

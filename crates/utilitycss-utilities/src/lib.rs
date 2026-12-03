@@ -189,6 +189,12 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("filter-none", "filter", "none", 182),
         ("backdrop-filter-none", "backdrop-filter", "none", 184),
         ("transform-none", "transform", "none", 190),
+        ("perspective-none", "perspective", "none", 191),
+        ("perspective-dramatic", "perspective", "100px", 191),
+        ("perspective-near", "perspective", "300px", 191),
+        ("perspective-normal", "perspective", "500px", 191),
+        ("perspective-midrange", "perspective", "800px", 191),
+        ("perspective-distant", "perspective", "1200px", 191),
         ("transform-flat", "transform-style", "flat", 191),
         ("transform-3d", "transform-style", "preserve-3d", 191),
         ("transition-none", "transition-property", "none", 200),
@@ -344,6 +350,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("opacity", "opacity", ValueNamespace::Percentage, false, 185),
         ("mix-blend", "mix-blend-mode", ValueNamespace::Raw, false, 186),
         ("bg-blend", "background-blend-mode", ValueNamespace::Raw, false, 187),
+        ("perspective", "perspective", ValueNamespace::Length, false, 191),
         ("translate", "translate", ValueNamespace::Spacing, true, 192),
         ("translate-x", "translate", ValueNamespace::Spacing, true, 192),
         ("translate-y", "translate", ValueNamespace::Spacing, true, 192),
@@ -2968,6 +2975,13 @@ pub fn resolve(
             if utility.is_negative() {
                 value = negate(value);
             }
+            if property == "perspective" && !valid_perspective_value(&value) {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::InvalidValue,
+                    family,
+                    Some(&value),
+                ));
+            }
             resolved_value = Some(resolved_value_for_namespace(value.clone(), namespace));
             vec![CssDeclaration::new(property.clone(), value).with_important(important)]
         }
@@ -3063,6 +3077,10 @@ fn valid_number_or_percentage_value(value: &str) -> bool {
         .ok()
         .filter(|numeric| numeric.is_finite() && *numeric >= 0.0);
     numeric.is_some() || is_css_function_value(value)
+}
+
+fn valid_perspective_value(value: &str) -> bool {
+    value == "none" || valid_length_value(value, true)
 }
 
 fn numeric_with_unit(value: &str, units: &[&str]) -> Option<f64> {
@@ -4453,6 +4471,41 @@ mod tests {
         assert!(
             registry.descriptor("optionalraw").expect("descriptor exists").value_schema.required
         );
+    }
+
+    #[test]
+    fn resolves_perspective_keywords_and_arbitrary_lengths() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for (candidate, expected) in [
+            ("perspective-none", "none"),
+            ("perspective-normal", "500px"),
+            ("perspective-[20rem]", "20rem"),
+            ("perspective-[50vmin]", "50vmin"),
+            ("perspective-[10cm]", "10cm"),
+            ("perspective-[30cqw]", "30cqw"),
+        ] {
+            let resolved =
+                resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
+                    .expect("perspective utility is registered");
+            assert!(resolved
+                .declarations()
+                .iter()
+                .any(|declaration| declaration.property() == "perspective"
+                    && declaration.value() == expected));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_perspective_lengths() {
+        for candidate in ["perspective-[50%]", "perspective-[-20px]"] {
+            assert!(resolve(
+                &parse(candidate).expect("candidate is valid"),
+                &Theme::default(),
+                &UtilityRegistry::default(),
+            )
+            .is_err());
+        }
     }
 
     #[test]

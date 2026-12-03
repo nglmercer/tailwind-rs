@@ -4763,7 +4763,7 @@ fn top_level_comma_parts(value: &str) -> Vec<&str> {
             escaped = false;
             continue;
         }
-        if quote.is_some() && character == '\\' {
+        if character == '\\' {
             escaped = true;
             continue;
         }
@@ -6177,9 +6177,14 @@ mod tests {
     use utilitycss_theme::Theme;
 
     use super::{
-        escape_class_selector, resolve, UtilityDefinition, UtilityErrorKind, UtilityRegistry,
-        ValueNamespace,
+        escape_class_selector, resolve, top_level_comma_parts, UtilityDefinition, UtilityErrorKind,
+        UtilityRegistry, ValueNamespace,
     };
+
+    #[test]
+    fn comma_splitting_ignores_escaped_quotes() {
+        assert_eq!(top_level_comma_parts(r"var(--a,x\'),url(y)"), vec![r"var(--a,x\')", "url(y)"]);
+    }
 
     #[test]
     fn resolves_static_spacing_and_color_utilities() {

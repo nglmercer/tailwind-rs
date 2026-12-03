@@ -96,8 +96,50 @@ impl ClassDimensions {
             dimensions.insert("container-responsive-max-widths".to_owned());
             coverage.insert("container-responsive-max-widths".to_owned());
         }
+        if is_builtin_gradient(&candidate, theme, &resolved) {
+            strip_gradient_infrastructure(&mut dimensions, is_gradient_image(&candidate));
+            strip_gradient_infrastructure(&mut coverage, is_gradient_image(&candidate));
+        }
+        if resolved.declarations().iter().any(|declaration| {
+            declaration.property() == "background-image"
+                && !declaration.value().contains("--tw-gradient")
+        }) {
+            coverage.insert(format!("{target}|--tw-gradient-stops"));
+            coverage.insert(format!("{target}|--tw-gradient-via-stops"));
+        }
         Some(Self { scope, dimensions, coverage, outline_style_dimension })
     }
+}
+
+fn is_builtin_gradient(
+    candidate: &CandidateAst<'_>,
+    theme: &Theme,
+    resolved: &ResolvedUtility,
+) -> bool {
+    let family = candidate.utility().family();
+    let gradient_image = is_gradient_image(candidate);
+    if !(gradient_image || matches!(family, "from" | "via" | "to")) {
+        return false;
+    }
+    resolve(candidate, theme, &UtilityRegistry::new()).is_ok_and(|builtin| &builtin == resolved)
+}
+
+fn is_gradient_image(candidate: &CandidateAst<'_>) -> bool {
+    matches!(candidate.utility().family(), "bg-linear" | "bg-radial" | "bg-conic")
+        || candidate.utility().raw().starts_with("bg-linear-to-")
+        || candidate.utility().raw().starts_with("bg-gradient-to-")
+}
+
+fn strip_gradient_infrastructure(dimensions: &mut HashSet<String>, image_context: bool) {
+    dimensions.retain(|dimension| {
+        dimension.split_once('|').is_none_or(|(_, property)| {
+            if image_context {
+                !property.starts_with("gradient-")
+            } else {
+                !property.starts_with("--tw-gradient-")
+            }
+        })
+    });
 }
 
 fn is_builtin_outline_style(
@@ -202,6 +244,12 @@ fn declaration_coverage(declaration: &CssDeclaration) -> Vec<String> {
 
 fn declaration_dimension_names(property: &str, coverage: bool) -> Vec<String> {
     let mut dimensions: Vec<String> = match property {
+        "--tw-gradient-from" => vec!["gradient-from".to_owned()],
+        "--tw-gradient-via" => vec!["gradient-via".to_owned()],
+        "--tw-gradient-to" => vec!["gradient-to".to_owned()],
+        "--tw-gradient-from-position" => vec!["gradient-from-position".to_owned()],
+        "--tw-gradient-via-position" => vec!["gradient-via-position".to_owned()],
+        "--tw-gradient-to-position" => vec!["gradient-to-position".to_owned()],
         "margin" => ["margin-top", "margin-right", "margin-bottom", "margin-left"]
             .into_iter()
             .map(str::to_owned)
@@ -335,6 +383,54 @@ mod tests {
         assert_eq!(
             merge_classes("outline outline-dashed", &Theme::default(), &registry),
             "outline outline-dashed"
+        );
+    }
+
+    #[test]
+    fn gradient_stops_merge_by_composed_slot_not_infrastructure() {
+        assert_eq!(merge("via-blue-500 from-red-500"), "via-blue-500 from-red-500");
+        assert_eq!(merge("from-red-500 via-blue-500"), "from-red-500 via-blue-500");
+        assert_eq!(merge("via-blue-500 via-red-500"), "via-red-500");
+        assert_eq!(merge("from-red-500 from-blue-500"), "from-blue-500");
+        assert_eq!(merge("from-red-500 from-10%"), "from-red-500 from-10%");
+    }
+
+    #[test]
+    fn gradient_image_local_context_does_not_replace_explicit_stops() {
+        assert_eq!(
+            merge("from-red-500 to-blue-500 bg-linear-to-r"),
+            "from-red-500 to-blue-500 bg-linear-to-r"
+        );
+        assert_eq!(
+            merge("bg-linear-to-r from-red-500 to-blue-500"),
+            "bg-linear-to-r from-red-500 to-blue-500"
+        );
+    }
+
+    #[test]
+    fn non_gradient_background_image_replaces_gradient_initialization() {
+        assert_eq!(merge("bg-linear-to-r bg-none"), "bg-none");
+        assert_eq!(
+            merge("bg-linear-to-r [background-image:url(image.png)]"),
+            "[background-image:url(image.png)]"
+        );
+    }
+
+    #[test]
+    fn custom_gradient_image_preserves_native_stop_initialization() {
+        assert_eq!(
+            merge("bg-linear-to-r [background-image:linear-gradient(var(--tw-gradient-stops))]"),
+            "bg-linear-to-r [background-image:linear-gradient(var(--tw-gradient-stops))]"
+        );
+    }
+
+    #[test]
+    fn arbitrary_gradient_endpoint_properties_merge_by_composed_slot() {
+        assert_eq!(merge("to-blue-500 [--tw-gradient-to:red]"), "[--tw-gradient-to:red]");
+        assert_eq!(merge("[--tw-gradient-to:red] to-blue-500"), "to-blue-500");
+        assert_eq!(
+            merge("from-red-500 [--tw-gradient-from-position:20%]"),
+            "from-red-500 [--tw-gradient-from-position:20%]"
         );
     }
 

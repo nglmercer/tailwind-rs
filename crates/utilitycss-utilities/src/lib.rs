@@ -1489,6 +1489,11 @@ pub enum UtilityDefinition {
         /// Stable utility ordering rank.
         order: u16,
     },
+    /// A sibling divider color or style utility.
+    DivideStyleColor {
+        /// Stable utility ordering rank.
+        order: u16,
+    },
     /// A utility that sets both width and height.
     SizeBoth {
         /// Stable utility ordering rank.
@@ -1683,6 +1688,7 @@ impl UtilityDefinition {
                 hash = hash_tag(hash, spacing_edge_tag(*edge));
                 hash_u16(hash, *order)
             }
+            Self::DivideStyleColor { order } => hash_u16(hash_tag(hash, 24), *order),
             Self::SizeBoth { order } => hash_u16(hash_tag(hash, 14), *order),
             Self::GridSpan { row, order } => {
                 hash = hash_tag(hash, 15);
@@ -1750,6 +1756,7 @@ impl UtilityDefinition {
             | Self::RadiusEdge { order, .. }
             | Self::Space { order, .. }
             | Self::Divide { order, .. }
+            | Self::DivideStyleColor { order }
             | Self::SizeBoth { order }
             | Self::GridSpan { order, .. }
             | Self::GridLine { order, .. }
@@ -1953,6 +1960,7 @@ impl UtilityRegistry {
         for (family, edge) in [("divide-x", SpacingEdge::X), ("divide-y", SpacingEdge::Y)] {
             registry.register(family, UtilityDefinition::Divide { edge, order: 44 });
         }
+        registry.register("divide", UtilityDefinition::DivideStyleColor { order: 45 });
         registry.register("size", UtilityDefinition::SizeBoth { order: 32 });
         for (family, row) in [("col-span", false), ("row-span", true)] {
             registry.register(family, UtilityDefinition::GridSpan { row, order: 89 });
@@ -2343,6 +2351,14 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 UtilityCategory::BackgroundBorder,
                 "Adds borders between siblings".to_owned(),
             ),
+            UtilityDefinition::DivideStyleColor { .. } => (
+                ValueSchema::new(ValueNamespace::Color, true, ArbitraryPolicy::Allowed),
+                NegativePolicy::Unsupported,
+                ArbitraryPolicy::Allowed,
+                vec![CssProperty::new("border-color"), CssProperty::new("border-style")],
+                UtilityCategory::BackgroundBorder,
+                "Sets sibling divider color or style".to_owned(),
+            ),
             UtilityDefinition::SizeBoth { .. } => (
                 ValueSchema::new(ValueNamespace::Spacing, true, ArbitraryPolicy::Allowed),
                 NegativePolicy::Unsupported,
@@ -2402,14 +2418,18 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 format!("Sets {property}"),
             ),
         };
-    let modifier_schema =
-        if matches!(definition, UtilityDefinition::Color { .. } | UtilityDefinition::Ring { .. }) {
-            ModifierSchema::optional(ValueNamespace::Percentage, "Optional color alpha modifier")
-        } else if name.starts_with("shadow") {
-            ModifierSchema::utility_specific("Optional shadow alpha modifier")
-        } else {
-            ModifierSchema::unsupported()
-        };
+    let modifier_schema = if matches!(
+        definition,
+        UtilityDefinition::Color { .. }
+            | UtilityDefinition::Ring { .. }
+            | UtilityDefinition::DivideStyleColor { .. }
+    ) {
+        ModifierSchema::optional(ValueNamespace::Percentage, "Optional color alpha modifier")
+    } else if name.starts_with("shadow") {
+        ModifierSchema::utility_specific("Optional shadow alpha modifier")
+    } else {
+        ModifierSchema::unsupported()
+    };
     let value_schema = if value_schema.description.is_empty() {
         let namespace = value_schema.namespace.as_str();
         value_schema.with_description(format!("{namespace} values"))
@@ -3321,6 +3341,53 @@ pub fn resolve(
             )
             .with_important(important)]
         }
+        UtilityDefinition::DivideStyleColor { .. } => {
+            if utility.is_negative() {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
+            let value = required_value(utility.value(), family)?;
+            if let ValueAst::Named(name) = value {
+                if matches!(name, "solid" | "dashed" | "dotted" | "double" | "hidden" | "none") {
+                    ensure_no_modifier(utility.modifier(), family)?;
+                    resolved_value = Some(ResolvedValue::RawCss(name.to_owned()));
+                    vec![CssDeclaration::new("border-style", name).with_important(important)]
+                } else {
+                    let color = if matches!(name, "current" | "transparent" | "inherit") {
+                        if name == "current" {
+                            "currentColor".to_owned()
+                        } else {
+                            name.to_owned()
+                        }
+                    } else {
+                        color_value(value, theme, family, ColorKind::Border)?
+                    };
+                    resolved_value = Some(ResolvedValue::Color(color.clone()));
+                    let color = if let Some(modifier) = utility.modifier() {
+                        let (css_modifier, typed_modifier) = color_modifier(modifier, family)?;
+                        resolved_modifier = Some(typed_modifier);
+                        format!("color-mix(in srgb, {color} {css_modifier}, transparent)")
+                    } else {
+                        color
+                    };
+                    vec![CssDeclaration::new("border-color", color).with_important(important)]
+                }
+            } else {
+                let color = color_value(value, theme, family, ColorKind::Border)?;
+                resolved_value = Some(ResolvedValue::Color(color.clone()));
+                let color = if let Some(modifier) = utility.modifier() {
+                    let (css_modifier, typed_modifier) = color_modifier(modifier, family)?;
+                    resolved_modifier = Some(typed_modifier);
+                    format!("color-mix(in srgb, {color} {css_modifier}, transparent)")
+                } else {
+                    color
+                };
+                vec![CssDeclaration::new("border-color", color).with_important(important)]
+            }
+        }
         UtilityDefinition::SizeBoth { .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             if utility.is_negative() {
@@ -3684,10 +3751,10 @@ pub fn resolve(
     let escaped_selector = escape_class_selector(candidate.raw());
     let selector = match definition {
         UtilityDefinition::Space { .. } => {
-            format!("{escaped_selector} > :not(:last-child)")
+            format!("{escaped_selector} > :not(:last-child) ~ *")
         }
-        UtilityDefinition::Divide { .. } => {
-            format!("{escaped_selector} > :not(:last-child) ~ :not(:last-child)")
+        UtilityDefinition::Divide { .. } | UtilityDefinition::DivideStyleColor { .. } => {
+            format!("{escaped_selector} > :not(:last-child) ~ *")
         }
         _ => escaped_selector,
     };
@@ -4465,6 +4532,7 @@ fn validate_typed_value(
         UtilityDefinition::BorderWidth { .. } | UtilityDefinition::Divide { .. } => {
             matches!(hint, "length" | "number")
         }
+        UtilityDefinition::DivideStyleColor { .. } => hint == "color",
         UtilityDefinition::LineClamp { .. } => hint == "number",
         UtilityDefinition::Filter { kind, .. } => match kind {
             FilterKind::Blur => hint == "length",
@@ -6768,5 +6836,34 @@ mod tests {
         .expect("reverting shadow resolves");
         assert_eq!(reverting.declarations()[0].value(), "revert-layer");
         assert_eq!(reverting.declarations()[1].value(), "revert-layer");
+    }
+
+    #[test]
+    fn divide_color_and_style_apply_to_sibling_selector() {
+        let theme = Theme::default();
+        let registry = UtilityRegistry::default();
+        let color =
+            resolve(&parse("divide-red-500/50").expect("candidate parses"), &theme, &registry)
+                .expect("divide color resolves");
+        assert_eq!(color.selector(), ".divide-red-500\\/50 > :not(:last-child) ~ *");
+        assert_eq!(color.declarations()[0].property(), "border-color");
+        assert_eq!(color.declarations()[0].value(), "color-mix(in srgb, #ef4444 50%, transparent)");
+
+        let style = resolve(&parse("divide-dashed").expect("candidate parses"), &theme, &registry)
+            .expect("divide style resolves");
+        assert_eq!(style.selector(), ".divide-dashed > :not(:last-child) ~ *");
+        assert_eq!(style.declarations()[0].property(), "border-style");
+        assert_eq!(style.declarations()[0].value(), "dashed");
+
+        let current =
+            resolve(&parse("divide-current").expect("candidate parses"), &theme, &registry)
+                .expect("current divide color resolves");
+        assert_eq!(current.declarations()[0].value(), "currentColor");
+        assert!(resolve(&parse("-divide-red-500").expect("candidate parses"), &theme, &registry)
+            .is_err());
+
+        let width = resolve(&parse("divide-y").expect("candidate parses"), &theme, &registry)
+            .expect("divide width resolves");
+        assert_eq!(width.selector(), ".divide-y > :not(:last-child) ~ *");
     }
 }

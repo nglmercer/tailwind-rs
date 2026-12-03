@@ -243,5 +243,20 @@
     "profile": "native",
     "candidate": "text-(length:--size)",
     "expected_css": ".text-\\(length\\:--size\\){font-size:var(--size);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "divide-red-500",
+    "expected_css": ".divide-red-500 > :not(:last-child) ~ *{border-color:#ef4444;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "divide-dashed",
+    "expected_css": ".divide-dashed > :not(:last-child) ~ *{border-style:dashed;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "divide-current",
+    "expected_css": ".divide-current > :not(:last-child) ~ *{border-color:currentColor;}"
   }
 ]

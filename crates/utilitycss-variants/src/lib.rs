@@ -9,6 +9,7 @@ use serde::Serialize;
 use utilitycss_css_ir::{ContainerWidthOrder, CssRule, CONTAINER_WIDTH_ORDER_ZERO};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{SourceId, Span};
+use utilitycss_syntax::selector_subject_end;
 use utilitycss_syntax::{decode_arbitrary, CandidateAst, ValueAst, VariantAst, VariantKind};
 use utilitycss_theme::Theme;
 
@@ -693,20 +694,88 @@ fn apply_one(
                 if attribute.is_empty() {
                     return Err(VariantError::new(VariantErrorKind::InvalidValue, name, None));
                 }
-                return Ok(rule.map_selectors(|selector| format!("{selector}[data-{attribute}]")));
+                return Ok(rule.map_selectors(|selector| {
+                    append_subject_suffix(selector, &format!("[data-{attribute}]"))
+                }));
             }
             if let Some(attribute) = name.strip_prefix("aria-") {
                 let attribute = safe_selector(attribute, name)?;
                 if attribute.is_empty() {
                     return Err(VariantError::new(VariantErrorKind::InvalidValue, name, None));
                 }
-                return Ok(
-                    rule.map_selectors(|selector| format!("{selector}[aria-{attribute}=\"true\"]"))
-                );
+                return Ok(rule.map_selectors(|selector| {
+                    append_subject_suffix(selector, &format!("[aria-{attribute}=\"true\"]"))
+                }));
             }
             Err(VariantError::new(VariantErrorKind::UnknownVariant, name, None))
         }
     }
+}
+
+fn selector_list_items(selector: &str) -> Vec<&str> {
+    let bytes = selector.as_bytes();
+    let (mut items, mut start, mut index, mut parentheses, mut brackets) =
+        (Vec::new(), 0, 0, 0_u32, 0_u32);
+    let mut quote = None;
+    while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+            } else {
+                if bytes[index] == active_quote {
+                    quote = None;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        match bytes[index] {
+            b'\'' | b'"' if parentheses > 0 || brackets > 0 => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
+            b'\\' => index += 2,
+            b'(' if brackets == 0 => {
+                parentheses += 1;
+                index += 1;
+            }
+            b')' if parentheses > 0 => {
+                parentheses -= 1;
+                index += 1;
+            }
+            b'[' => {
+                brackets += 1;
+                index += 1;
+            }
+            b']' if brackets > 0 => {
+                brackets -= 1;
+                index += 1;
+            }
+            b',' if parentheses == 0 && brackets == 0 => {
+                items.push(selector[start..index].trim());
+                index += 1;
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+    items.push(selector[start..].trim());
+    items
+}
+
+fn append_subject_suffix(selector: &str, suffix: &str) -> String {
+    selector_list_items(selector)
+        .into_iter()
+        .map(|item| {
+            if item.ends_with("> :not(:last-child) ~ *") {
+                let subject_end = selector_subject_end(item);
+                format!("{}{}{}", &item[..subject_end], suffix, &item[subject_end..])
+            } else {
+                format!("{item}{suffix}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn apply_definition(
@@ -720,7 +789,7 @@ fn apply_definition(
             if !suffix.starts_with(':') {
                 return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(suffix)));
             }
-            Ok(rule.map_selectors(|selector| format!("{selector}{suffix}")))
+            Ok(rule.map_selectors(|selector| append_subject_suffix(selector, suffix)))
         }
         VariantDefinition::Media { name, prelude, .. } => {
             if name.is_empty()
@@ -764,7 +833,8 @@ fn apply_attribute(
     if content.is_empty() {
         return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(content)));
     }
-    Ok(rule.map_selectors(|selector| format!("{selector}[{name}-{content}]")))
+    Ok(rule
+        .map_selectors(|selector| append_subject_suffix(selector, &format!("[{name}-{content}]"))))
 }
 
 fn apply_relational_variant(

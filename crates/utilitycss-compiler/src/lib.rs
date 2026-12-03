@@ -17,7 +17,7 @@ use utilitycss_diagnostics::{Diagnostic, DiagnosticBag, DiagnosticCode, Severity
 use utilitycss_scanner::{scan_checked, ExtractionMode};
 use utilitycss_span::{validate_source_len, SourceSizeError};
 use utilitycss_span::{SourceId, Span};
-use utilitycss_syntax::{parse, CandidateAstOwned, GRAMMAR_VERSION};
+use utilitycss_syntax::{parse, selector_subject_end, CandidateAstOwned, GRAMMAR_VERSION};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::{resolve, ResolvedUtility, UtilityErrorKind, UtilityRegistry};
 use utilitycss_variants::{
@@ -1925,6 +1925,57 @@ fn container_rule_bases(base: CssRule, theme: &Theme) -> Vec<(CssRule, u16)> {
     rules
 }
 
+fn selector_list_items(selector: &str) -> Vec<&str> {
+    let bytes = selector.as_bytes();
+    let (mut items, mut start, mut index, mut parentheses, mut brackets) =
+        (Vec::new(), 0, 0, 0_u32, 0_u32);
+    let mut quote = None;
+    while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+            } else {
+                if bytes[index] == active_quote {
+                    quote = None;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        match bytes[index] {
+            b'\'' | b'"' if parentheses > 0 || brackets > 0 => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
+            b'\\' => index += 2,
+            b'(' if brackets == 0 => {
+                parentheses += 1;
+                index += 1;
+            }
+            b')' if parentheses > 0 => {
+                parentheses -= 1;
+                index += 1;
+            }
+            b'[' => {
+                brackets += 1;
+                index += 1;
+            }
+            b']' if brackets > 0 => {
+                brackets -= 1;
+                index += 1;
+            }
+            b',' if parentheses == 0 && brackets == 0 => {
+                items.push(selector[start..index].trim());
+                index += 1;
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+    items.push(selector[start..].trim());
+    items
+}
+
 fn lower_candidate_rules(
     candidate: &utilitycss_syntax::CandidateAst<'_>,
     utility: ResolvedUtility,
@@ -1941,9 +1992,21 @@ fn lower_candidate_rules(
         && utility.declarations().len() == 1
         && utility.declarations()[0].property() == "width"
         && utility.declarations()[0].value() == "100%";
+    let utility_selector = utility.selector().to_owned();
     let base = utility.into_rule(tie_breaker);
     let base = if let Some(selector) = selector_override {
-        base.with_selector(selector.to_owned()).unwrap_or(base)
+        let subject_end = selector_subject_end(&utility_selector);
+        let relational_suffix = &utility_selector[subject_end..];
+        let selector = if relational_suffix.is_empty() {
+            selector.to_owned()
+        } else {
+            selector_list_items(selector)
+                .into_iter()
+                .map(|item| format!("{item}{relational_suffix}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        base.with_selector(selector).unwrap_or(base)
     } else {
         base
     };
@@ -2410,6 +2473,106 @@ mod tests {
         assert!(output.css().contains("@media (min-width: 768px){"));
         assert_eq!(output.css().matches(".p-4{").count(), 1);
         assert!(output.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn relational_utilities_keep_variants_on_the_class_subject() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="hover:divide-red-500"></div>"#,
+            ))
+            .expect("source ID is valid");
+
+        assert!(compiler.build().css().contains(
+            ".hover\\:divide-red-500:hover > :not(:last-child) ~ *{border-color:#ef4444;}"
+        ));
+
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/arbitrary.html"),
+                r#"<div class="hover:bg-[rgb(0,0,0)]"></div>"#,
+            ))
+            .expect("source ID is valid");
+        assert!(compiler.build().css().contains(":hover{background-color:rgb(0,0,0);}"));
+    }
+
+    #[test]
+    fn composition_preserves_relational_utility_targets() {
+        let source = SourceId::new("styles.css");
+        let candidates = [ApplyCandidate::new("divide-red-500", Span::new(0, 13).expect("span"))];
+        let mut compiler = Compiler::new(CompilerConfig::new());
+
+        let output = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".button",
+            candidates: &candidates,
+        });
+
+        assert!(output.diagnostics.is_empty());
+        assert_eq!(output.rules[0].selector(), Some(".button > :not(:last-child) ~ *"));
+
+        let stateful = [ApplyCandidate::new(
+            "data-[state=open]:divide-red-500",
+            Span::new(14, 45).expect("span"),
+        )];
+        let output = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".button",
+            candidates: &stateful,
+        });
+        assert_eq!(
+            output.rules[0].selector(),
+            Some(".button[data-state=open] > :not(:last-child) ~ *")
+        );
+
+        let nested = [ApplyCandidate::new("data-active:block", Span::new(46, 62).expect("span"))];
+        let output = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".panel .item",
+            candidates: &nested,
+        });
+        assert_eq!(output.rules[0].selector(), Some(".panel .item[data-active]"));
+
+        let grouped = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".list, #featured",
+            candidates: &candidates,
+        });
+        assert_eq!(
+            grouped.rules[0].selector(),
+            Some(".list > :not(:last-child) ~ *,#featured > :not(:last-child) ~ *")
+        );
+
+        let grouped_hover = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".list, .grid",
+            candidates: &stateful,
+        });
+        assert_eq!(
+            grouped_hover.rules[0].selector(),
+            Some(
+                ".list[data-state=open] > :not(:last-child) ~ *,.grid[data-state=open] > :not(:last-child) ~ *"
+            )
+        );
+
+        let quoted = compiler.compose(CompositionInput {
+            source: &source,
+            selector: r#".list[data-value="["], .grid"#,
+            candidates: &stateful,
+        });
+        assert_eq!(
+            quoted.rules[0].selector(),
+            Some(
+                r#".list[data-value="["][data-state=open] > :not(:last-child) ~ *,.grid[data-state=open] > :not(:last-child) ~ *"#
+            )
+        );
     }
 
     #[test]

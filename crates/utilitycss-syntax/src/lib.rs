@@ -15,6 +15,79 @@ use utilitycss_span::{SourceId, Span};
 /// Version of the native candidate grammar implemented by this crate.
 pub const GRAMMAR_VERSION: u16 = 1;
 
+/// Returns the byte index where the first compound selector subject ends.
+///
+/// The scan understands CSS escape sequences, attribute brackets, and parentheses so
+/// escaped breakpoint selectors such as `.\\32 xl\\:p-4` do not expose their hexadecimal escape
+/// terminator as a descendant combinator.
+#[must_use]
+pub fn selector_subject_end(selector: &str) -> usize {
+    let bytes = selector.as_bytes();
+    let mut index = 0;
+    let mut parentheses = 0_u32;
+    let mut brackets = 0_u32;
+    let mut quote = None;
+    while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+            } else {
+                if bytes[index] == active_quote {
+                    quote = None;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        match bytes[index] {
+            b'\'' | b'"' if parentheses > 0 || brackets > 0 => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
+            b'\\' => {
+                index += 1;
+                if index < bytes.len() {
+                    if bytes[index].is_ascii_hexdigit() {
+                        let mut digits = 0;
+                        while index < bytes.len() && digits < 6 && bytes[index].is_ascii_hexdigit()
+                        {
+                            index += 1;
+                            digits += 1;
+                        }
+                        if index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                            index += 1;
+                        }
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
+            b'(' if brackets == 0 => {
+                parentheses = parentheses.saturating_add(1);
+                index += 1;
+            }
+            b')' if parentheses > 0 => {
+                parentheses -= 1;
+                index += 1;
+            }
+            b'[' => {
+                brackets = brackets.saturating_add(1);
+                index += 1;
+            }
+            b']' if brackets > 0 => {
+                brackets -= 1;
+                index += 1;
+            }
+            b'>' | b'+' | b'~' if parentheses == 0 && brackets == 0 => return index,
+            byte if byte.is_ascii_whitespace() && parentheses == 0 && brackets == 0 => {
+                return index;
+            }
+            _ => index += 1,
+        }
+    }
+    selector.len()
+}
+
 /// A parsed utility candidate.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct CandidateAst<'source> {
@@ -1415,7 +1488,10 @@ mod tests {
 
     use utilitycss_span::{SourceId, Span};
 
-    use super::{decode_arbitrary, parse, parse_bytes, ParseErrorKind, ValueAst, VariantKind};
+    use super::{
+        decode_arbitrary, parse, parse_bytes, selector_subject_end, ParseErrorKind, ValueAst,
+        VariantKind,
+    };
 
     #[test]
     fn parses_variants_values_modifiers_and_important() {
@@ -1597,6 +1673,14 @@ mod tests {
 
         assert_eq!(error.kind(), ParseErrorKind::InvalidUtf8);
         assert_eq!(error.offset(), 3);
+    }
+
+    #[test]
+    fn selector_subject_end_skips_css_escape_terminators() {
+        assert_eq!(selector_subject_end(".p-4"), 4);
+        assert_eq!(selector_subject_end(r".\32 xl\:p-4 > *"), 12);
+        assert_eq!(selector_subject_end(".x:not(.a .b) > *"), 13);
+        assert_eq!(selector_subject_end(r#".x[data-value="["] > *"#), 18);
     }
 
     #[test]

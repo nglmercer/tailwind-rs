@@ -2654,7 +2654,8 @@ pub fn resolve(
                     CssDeclaration::new(property.clone(), rendered_value).with_important(important),
                 ]
             } else if property == "box-shadow" {
-                let shadow = if rendered_value == "none" { "0 0 #0000" } else { &rendered_value };
+                let shadow =
+                    if is_none_shadow(&rendered_value) { "0 0 #0000" } else { &rendered_value };
                 vec![
                     CssDeclaration::new("--tw-shadow", shadow).with_important(important),
                     declaration_with_dependencies("box-shadow", ring_composition(), important),
@@ -3307,7 +3308,13 @@ pub fn resolve(
 }
 
 fn is_css_wide_keyword(value: &str) -> bool {
-    matches!(value, "inherit" | "initial" | "revert" | "revert-layer" | "unset")
+    ["inherit", "initial", "revert", "revert-layer", "unset"]
+        .into_iter()
+        .any(|keyword| value.trim().eq_ignore_ascii_case(keyword))
+}
+
+fn is_none_shadow(value: &str) -> bool {
+    value.trim().eq_ignore_ascii_case("none")
 }
 
 fn ring_composition() -> &'static str {
@@ -5570,5 +5577,14 @@ mod tests {
         assert_eq!(inherited.declarations()[0].value(), "0 0 #0000");
         assert_eq!(inherited.declarations()[1].property(), "box-shadow");
         assert_eq!(inherited.declarations()[1].value(), "inherit");
+
+        let uppercase_theme = Theme::builder().shadow("md", " INHERIT ").build();
+        let uppercase = resolve(
+            &parse("shadow-md").expect("shadow is valid"),
+            &uppercase_theme,
+            &UtilityRegistry::default(),
+        )
+        .expect("case-insensitive CSS-wide shadow resolves");
+        assert_eq!(uppercase.declarations()[1].value(), " INHERIT ");
     }
 }

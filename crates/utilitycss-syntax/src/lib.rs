@@ -806,7 +806,9 @@ fn is_fraction_utility_family(family: &str) -> bool {
 }
 
 fn split_utility(segment: &str) -> Result<(&str, Option<ValueAst<'_>>), ParseError> {
-    if let Some(value_start) = find_top_level_sequence(segment, "-[") {
+    if let Some(value_start) =
+        find_top_level_sequence(segment, "-[").or_else(|| find_top_level_sequence(segment, "-("))
+    {
         let family = &segment[..value_start];
         if family.is_empty() {
             return Err(ParseError::new(ParseErrorKind::MissingName, 0));
@@ -904,6 +906,7 @@ const COMPOUND_UTILITY_FAMILIES: &[&str] = &[
     "drop-shadow",
     "text-shadow",
     "mix-blend",
+    "bg-blend",
     "background-blend",
     "backdrop-blur",
     "backdrop-brightness",

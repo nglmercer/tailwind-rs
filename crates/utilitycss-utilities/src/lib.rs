@@ -5601,6 +5601,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn resolves_compound_family_custom_property_values() {
+        let theme = Theme::default();
+        let registry = UtilityRegistry::default();
+        let blend = resolve(
+            &parse("bg-blend-(--blend)").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("background blend custom property resolves");
+        assert_eq!(blend.declarations()[0].property(), "background-blend-mode");
+        assert_eq!(blend.declarations()[0].value(), "var(--blend)");
+
+        let named = resolve(
+            &parse("bg-blend-multiply").expect("candidate is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("named compound blend resolves");
+        assert_eq!(named.declarations()[0].value(), "multiply");
+
+        let mut custom_registry = UtilityRegistry::default();
+        custom_registry.register(
+            "example-compound",
+            UtilityDefinition::functional(
+                "example-property",
+                ValueNamespace::Raw,
+                true,
+                false,
+                900,
+            ),
+        );
+        let custom = resolve(
+            &parse("example-compound-(--value)").expect("candidate is valid"),
+            &theme,
+            &custom_registry,
+        )
+        .expect("user-registered compound custom property resolves");
+        assert_eq!(custom.declarations()[0].value(), "var(--value)");
+    }
+
 fn rejects_function_like_css_smuggling_in_runtime_values() {
         let registry = UtilityRegistry::default();
         let theme = Theme::default();

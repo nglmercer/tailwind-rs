@@ -919,8 +919,8 @@ impl Compiler {
             })?;
 
         let utility_order = utility.order();
-        let (width_modifier, tie_breaker) =
-            width_variant_ordering(&candidate, self.config.theme(), stable_hash(raw.as_bytes()));
+        let width_order = width_variant_ordering(&candidate, self.config.theme());
+        let tie_breaker = stable_hash(raw.as_bytes());
         let Some(rule) = utility.into_rule(tie_breaker).with_selector(selector.to_owned()) else {
             return Err(apply_diagnostic(
                 "apply.invalid-selector",
@@ -944,7 +944,7 @@ impl Compiler {
         let variant_order = self.config.variants().order(&candidate, self.config.theme());
         Ok(rule.with_order(
             OrderKey::new(0, variant_order, utility_order, tie_breaker)
-                .with_modifier(width_modifier),
+                .with_width_order(width_order),
         ))
     }
 
@@ -1073,11 +1073,8 @@ impl Compiler {
             provenance.push(value_provenance(&parsed, value, config));
         }
         let utility_order = utility.order();
-        let (width_modifier, tie_breaker) = width_variant_ordering(
-            &parsed,
-            config.theme(),
-            stable_hash(request.candidate.as_bytes()),
-        );
+        let width_order = width_variant_ordering(&parsed, config.theme());
+        let tie_breaker = stable_hash(request.candidate.as_bytes());
         let rule = utility.into_rule(tie_breaker);
         let rule = match apply(&parsed, rule, config.theme(), config.variants()) {
             Ok(rule) => rule,
@@ -1106,7 +1103,7 @@ impl Compiler {
         let variant_order = config.variants().order(&parsed, config.theme());
         let ordered_rule = rule.with_order(
             OrderKey::new(0, variant_order, utility_order, tie_breaker)
-                .with_modifier(width_modifier),
+                .with_width_order(width_order),
         );
         let browser_report = ordered_rule.browser_support(config.browser_target());
         let diagnostics = browser_diagnostics(&browser_report);
@@ -1629,8 +1626,8 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
         }
     };
     let utility_order = utility.order();
-    let (width_modifier, tie_breaker) =
-        width_variant_ordering(&candidate, config.theme(), stable_hash(raw.as_bytes()));
+    let width_order = width_variant_ordering(&candidate, config.theme());
+    let tie_breaker = stable_hash(raw.as_bytes());
     let rule = utility.into_rule(tie_breaker);
     let rule = match apply(&candidate, rule, config.theme(), config.variants()) {
         Ok(rule) => rule,
@@ -1643,7 +1640,7 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
     };
     let variant_order = config.variants().order(&candidate, config.theme());
     let rule = rule.with_order(
-        OrderKey::new(0, variant_order, utility_order, tie_breaker).with_modifier(width_modifier),
+        OrderKey::new(0, variant_order, utility_order, tie_breaker).with_width_order(width_order),
     );
     let browser_report = rule.browser_support(config.browser_target());
     CandidateCacheEntry { rule: Some(rule), diagnostics: browser_diagnostics(&browser_report) }
@@ -2082,7 +2079,7 @@ mod tests {
         compiler
             .update_source(SourceInput::new(
                 SourceId::new("src/app.html"),
-                r#"<div class="md:max-lg:grid md:flex min-[calc(49rem)]:p-6 min-md:p-2"></div>"#,
+                r#"<div class="md:max-lg:grid md:flex min-[calc(49rem)]:p-6 min-md:p-2 min-[769px]:size-4 min-[calc(770px)]:w-8"></div>"#,
             ))
             .expect("source ID is valid");
 
@@ -2091,6 +2088,10 @@ mod tests {
         assert!(
             css.find(".min-md\\:p-2").unwrap()
                 < css.find(".min-\\[calc\\(49rem\\)\\]\\:p-6").unwrap()
+        );
+        assert!(
+            css.find(".min-\\[769px\\]\\:size-4").unwrap()
+                < css.find(".min-\\[calc\\(770px\\)\\]\\:w-8").unwrap()
         );
     }
 

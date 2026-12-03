@@ -141,6 +141,7 @@ impl BrowserSupportReport {
 pub struct OrderKey {
     layer: u16,
     variant: u16,
+    width_order: u64,
     utility: u16,
     modifier: u16,
     tie_breaker: u64,
@@ -150,7 +151,7 @@ impl OrderKey {
     /// Creates an ordering key from explicit semantic ordering components.
     #[must_use]
     pub const fn new(layer: u16, variant: u16, utility: u16, tie_breaker: u64) -> Self {
-        Self { layer, variant, utility, modifier: 0, tie_breaker }
+        Self { layer, variant, width_order: 0, utility, modifier: 0, tie_breaker }
     }
 
     /// Returns the layer ordering component.
@@ -163,6 +164,19 @@ impl OrderKey {
     #[must_use]
     pub const fn variant(self) -> u16 {
         self.variant
+    }
+
+    /// Returns the responsive-width interval ordering component.
+    #[must_use]
+    pub const fn width_order(self) -> u64 {
+        self.width_order
+    }
+
+    /// Returns a copy with an explicit responsive-width interval ordering component.
+    #[must_use]
+    pub const fn with_width_order(mut self, width_order: u64) -> Self {
+        self.width_order = width_order;
+        self
     }
 
     /// Returns the utility ordering component.
@@ -196,6 +210,7 @@ impl OrderKey {
         RuleOrderKey {
             layer: self.layer,
             variant_order: self.variant as u32,
+            width_order: self.width_order,
             utility_order: self.utility as u32,
             modifier_order: self.modifier,
             candidate_tiebreaker: self.tie_breaker,
@@ -210,6 +225,8 @@ pub struct RuleOrderKey {
     pub layer: u16,
     /// Variant order.
     pub variant_order: u32,
+    /// Responsive-width interval order.
+    pub width_order: u64,
     /// Utility order.
     pub utility_order: u32,
     /// Modifier order.
@@ -228,7 +245,21 @@ impl RuleOrderKey {
         modifier_order: u16,
         candidate_tiebreaker: u64,
     ) -> Self {
-        Self { layer, variant_order, utility_order, modifier_order, candidate_tiebreaker }
+        Self {
+            layer,
+            variant_order,
+            width_order: 0,
+            utility_order,
+            modifier_order,
+            candidate_tiebreaker,
+        }
+    }
+
+    /// Returns a copy with an explicit responsive-width interval ordering component.
+    #[must_use]
+    pub const fn with_width_order(mut self, width_order: u64) -> Self {
+        self.width_order = width_order;
+        self
     }
 
     /// Converts this key to the compact CSS IR key when all ranks fit in `u16`.
@@ -240,6 +271,7 @@ impl RuleOrderKey {
         Some(OrderKey {
             layer: self.layer,
             variant: self.variant_order as u16,
+            width_order: self.width_order,
             utility: self.utility_order as u16,
             modifier: self.modifier_order,
             tie_breaker: self.candidate_tiebreaker,

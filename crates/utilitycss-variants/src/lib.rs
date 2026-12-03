@@ -1304,18 +1304,14 @@ fn ordered_float_bits(value: f32) -> u32 {
     }
 }
 
-/// Returns the modifier and tie-breaker ordering components for responsive width constraints.
+/// Returns the responsive-width interval ordering component for a candidate.
 ///
 /// Width variants describe an effective interval after the whole variant chain is combined. The
 /// ordering key sorts broader intervals before narrower intervals: ascending lower bounds first,
-/// then descending upper bounds. Unconditional candidates keep a compressed fallback hash below
-/// every width-constrained candidate so a conditional rule cannot be hidden by the broad rule.
+/// then descending upper bounds. Zero means the candidate has no statically evaluable width
+/// constraint, which sorts before every width-constrained candidate at the same variant rank.
 #[must_use]
-pub fn width_variant_ordering(
-    candidate: &CandidateAst<'_>,
-    theme: &Theme,
-    fallback: u64,
-) -> (u16, u64) {
+pub fn width_variant_ordering(candidate: &CandidateAst<'_>, theme: &Theme) -> u64 {
     let mut lower = None;
     let mut upper = None;
     for variant in candidate.variants() {
@@ -1337,15 +1333,11 @@ pub fn width_variant_ordering(
         }
     }
     if lower.is_none() && upper.is_none() {
-        return (0, fallback >> 1);
+        return 0;
     }
     let lower_key = lower.map_or(0, ordered_float_bits);
     let upper_key = upper.map_or(0, |width| u32::MAX - ordered_float_bits(width));
-    let key = (1_u128 << 79)
-        | (u128::from(lower_key) << 47)
-        | (u128::from(upper_key) << 15)
-        | u128::from(fallback & 0x7fff);
-    ((key >> 64) as u16, key as u64)
+    (u64::from(lower_key) << 32) | u64::from(upper_key)
 }
 
 fn breakpoint_order(name: &str, theme: &Theme) -> u16 {
@@ -1581,26 +1573,23 @@ mod tests {
     #[test]
     fn width_variant_orderings_preserve_responsive_specificity() {
         let theme = Theme::default();
-        let key = |candidate: &str, fallback: u64| {
+        let key = |candidate: &str| {
             let parsed = parse(candidate).expect("candidate is valid");
-            width_variant_ordering(&parsed, &theme, fallback)
+            width_variant_ordering(&parsed, &theme)
         };
 
-        assert!(
-            key("motion-reduce:transition-all", u64::MAX)
-                < key("motion-reduce:min-md:transition-none", 0)
-        );
-        assert!(key("min-md:p-4", 42) < key("min-lg:p-4", 42));
-        assert!(key("max-lg:p-4", 42) < key("max-md:p-4", 42));
-        assert!(key("min-[45rem]:p-4", 42) < key("min-[45.1rem]:p-4", 42));
-        assert!(key("md:flex", 42) < key("md:max-lg:grid", 42));
+        assert!(key("motion-reduce:transition-all") < key("motion-reduce:min-md:transition-none"));
+        assert!(key("min-md:p-4") < key("min-lg:p-4"));
+        assert!(key("max-lg:p-4") < key("max-md:p-4"));
+        assert!(key("min-[45rem]:p-4") < key("min-[45.1rem]:p-4"));
+        assert!(key("md:flex") < key("md:max-lg:grid"));
         assert_eq!(super::breakpoint_width_px("calc(45rem + 8px)"), Some(728.0));
-        assert!(key("min-[calc(45rem_+_8px)]:p-4", 42) < key("min-[calc(46rem)]:p-4", 42));
+        assert!(key("min-[calc(45rem_+_8px)]:p-4") < key("min-[calc(46rem)]:p-4"));
 
         let prefixed_theme = Theme::builder().breakpoint("max-sm", "700px").build();
         let prefixed_key = |candidate: &str| {
             let parsed = parse(candidate).expect("candidate is valid");
-            width_variant_ordering(&parsed, &prefixed_theme, 42)
+            width_variant_ordering(&parsed, &prefixed_theme)
         };
         assert!(prefixed_key("sm:p-4") < prefixed_key("max-sm:p-4"));
     }

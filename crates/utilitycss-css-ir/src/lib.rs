@@ -501,10 +501,11 @@ impl CssRule {
                     features.extend(declaration.required_features());
                 }
             }
-            RuleKind::AtRule { name, children, .. } => {
+            RuleKind::AtRule { name, prelude, children } => {
                 if name.eq_ignore_ascii_case("layer") {
                     features.push(CssFeature::CascadeLayers);
                 }
+                features.extend(scanned_value_features(&prelude.to_ascii_lowercase()));
                 for child in children {
                     features.extend(child.required_features());
                 }
@@ -638,7 +639,13 @@ fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
     if lower_property.starts_with("mask-") || lower_property == "mask" {
         features.push(CssFeature::Masking);
     }
-    let value_scan = scan_css_value(&lower_value);
+    features.extend(scanned_value_features(&lower_value));
+    features
+}
+
+fn scanned_value_features(value: &str) -> Vec<CssFeature> {
+    let value_scan = scan_css_value(value);
+    let mut features = Vec::new();
     if value_scan.container_units {
         features.push(CssFeature::ContainerUnits);
     }
@@ -1015,6 +1022,22 @@ mod tests {
         );
         assert_eq!(
             viewport_length.browser_support(BrowserTarget::Safari15).unsupported,
+            vec![CssFeature::ViewportUnitVariants]
+        );
+    }
+
+    #[test]
+    fn at_rule_preconditions_contribute_browser_features() {
+        let style = CssRule::style(
+            OrderKey::default(),
+            ".box",
+            vec![CssDeclaration::new("padding", "1rem")],
+        );
+        let media =
+            CssRule::at_rule(OrderKey::default(), "media", "(min-width: 100dvh)", vec![style]);
+
+        assert_eq!(
+            media.browser_support(BrowserTarget::Safari15).unsupported,
             vec![CssFeature::ViewportUnitVariants]
         );
     }

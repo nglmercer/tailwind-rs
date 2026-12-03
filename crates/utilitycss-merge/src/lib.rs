@@ -100,6 +100,13 @@ impl ClassDimensions {
             strip_gradient_infrastructure(&mut dimensions, is_gradient_image(&candidate));
             strip_gradient_infrastructure(&mut coverage, is_gradient_image(&candidate));
         }
+        if resolved.declarations().iter().any(|declaration| {
+            declaration.property() == "background-image"
+                && !declaration.value().contains("--tw-gradient")
+        }) {
+            coverage.insert(format!("{target}|--tw-gradient-stops"));
+            coverage.insert(format!("{target}|--tw-gradient-via-stops"));
+        }
         Some(Self { scope, dimensions, coverage, outline_style_dimension })
     }
 }
@@ -397,6 +404,15 @@ mod tests {
         assert_eq!(
             merge("bg-linear-to-r from-red-500 to-blue-500"),
             "bg-linear-to-r from-red-500 to-blue-500"
+        );
+    }
+
+    #[test]
+    fn non_gradient_background_image_replaces_gradient_initialization() {
+        assert_eq!(merge("bg-linear-to-r bg-none"), "bg-none");
+        assert_eq!(
+            merge("bg-linear-to-r [background-image:url(image.png)]"),
+            "[background-image:url(image.png)]"
         );
     }
 

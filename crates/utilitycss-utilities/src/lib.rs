@@ -468,7 +468,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
                 ("white-space".to_owned(), "nowrap".to_owned()),
                 ("border-width".to_owned(), "0".to_owned()),
             ],
-            12,
+            11,
         ),
     );
     registry.register(
@@ -484,7 +484,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
                 ("clip-path".to_owned(), "none".to_owned()),
                 ("white-space".to_owned(), "normal".to_owned()),
             ],
-            13,
+            12,
         ),
     );
 

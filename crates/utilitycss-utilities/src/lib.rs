@@ -3228,11 +3228,61 @@ fn transform_operation_value(
             ));
         }
         let resolved = spacing_value(value, theme, family)?;
-        if operation == TransformOperation::TranslateZ && resolved.contains('%') {
+        if operation == TransformOperation::TranslateZ && contains_percentage_outside_var(&resolved)
+        {
             return Err(UtilityError::new(UtilityErrorKind::InvalidValue, family, Some(&resolved)));
         }
         Ok(resolved)
     }
+}
+
+fn contains_percentage_outside_var(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            return true;
+        }
+        if index + 4 <= bytes.len() && bytes[index..index + 4].eq_ignore_ascii_case(b"var(") {
+            index = skip_balanced_css_block(bytes, index + 3);
+        } else {
+            index += 1;
+        }
+    }
+    false
+}
+
+fn skip_balanced_css_block(bytes: &[u8], open: usize) -> usize {
+    let mut depth = 0_i32;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut index = open;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if let Some(active_quote) = quote {
+            if byte == active_quote {
+                quote = None;
+            }
+        } else {
+            match byte {
+                b'\'' | b'"' => quote = Some(byte),
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return index + 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    bytes.len()
 }
 
 fn transform_component_values(
@@ -4866,6 +4916,7 @@ mod tests {
             ("translate-x-4", "--tw-translate-x", "1rem"),
             ("-translate-y-1/2", "--tw-translate-y", "-50%"),
             ("translate-z-8", "--tw-translate-z", "2rem"),
+            ("translate-z-[var(--depth,50%)]", "--tw-translate-z", "var(--depth,50%)"),
             ("rotate-x-45", "--tw-rotate-x", "45deg"),
             ("rotate-z-[0.25turn]", "--tw-rotate-z", "0.25turn"),
             ("scale-50", "--tw-scale-x", "0.5"),
@@ -4971,6 +5022,7 @@ mod tests {
             "-scale-50",
             "translate-z-1/2",
             "translate-z-[50%]",
+            "translate-z-[calc(50%_-_1rem)]",
             "translate-x-[10px_20px]",
             "scale-x-[1.2_1.5]",
         ] {

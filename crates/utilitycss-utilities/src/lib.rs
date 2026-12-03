@@ -2962,6 +2962,31 @@ pub fn resolve(
                     value_text,
                 ));
             }
+            if property == "box-shadow" && !exact_name_match && utility.value().is_some() {
+                if let Some(color) =
+                    box_shadow_color_value(required_value(utility.value(), family)?, theme, family)?
+                {
+                    let mut color = color;
+                    resolved_value = Some(ResolvedValue::Color(color.clone()));
+                    if let Some(modifier) = utility.modifier() {
+                        let (css_modifier, typed_modifier) = color_modifier(modifier, family)?;
+                        resolved_modifier = Some(typed_modifier);
+                        color = format!("color-mix(in srgb, {color} {css_modifier}, transparent)");
+                    }
+                    return Ok(ResolvedUtility {
+                        selector: escape_class_selector(candidate.raw()),
+                        declarations: vec![
+                            CssDeclaration::new("--tw-shadow-color", color)
+                                .with_important(important),
+                            CssDeclaration::new("--tw-shadow", "var(--tw-shadow-colored)")
+                                .with_important(important),
+                        ],
+                        order: 182,
+                        value: resolved_value,
+                        modifier: resolved_modifier,
+                    });
+                }
+            }
             let mut rendered_value = static_theme_value(utility.raw(), property, value, theme);
             if value_text.is_some() && !exact_name_match {
                 rendered_value =
@@ -2998,10 +3023,18 @@ pub fn resolve(
                     CssDeclaration::new(property.clone(), rendered_value).with_important(important),
                 ]
             } else if property == "box-shadow" {
-                let shadow =
-                    if is_none_shadow(&rendered_value) { "0 0 #0000" } else { &rendered_value };
+                let shadow = if is_none_shadow(&rendered_value) {
+                    "0 0 #0000".to_owned()
+                } else {
+                    rendered_value.clone()
+                };
+                let (fallback_shadow, colored_shadow) = shadow_color_custom_properties(&shadow)
+                    .unwrap_or_else(|| (shadow.clone(), shadow.clone()));
+                let shadow = if candidate.variants().is_empty() { shadow } else { fallback_shadow };
                 vec![
                     CssDeclaration::new("--tw-shadow", shadow).with_important(important),
+                    CssDeclaration::new("--tw-shadow-colored", colored_shadow)
+                        .with_important(important),
                     declaration_with_dependencies("box-shadow", ring_composition(), important),
                 ]
             } else {
@@ -4328,6 +4361,138 @@ fn split_css_components(value: &str) -> Vec<&str> {
     components
 }
 
+fn box_shadow_color_value(
+    value: ValueAst<'_>,
+    theme: &Theme,
+    family: &str,
+) -> Result<Option<String>, UtilityError> {
+    match value {
+        ValueAst::Named(key) if theme.token("shadow", key).is_none() => {
+            theme.color(key).map(|color| validated_theme_value(color, family)).transpose()
+        }
+        ValueAst::TypedArbitrary { hint: "color", content, .. } => {
+            safe_arbitrary(content, family).map(Some)
+        }
+        ValueAst::CustomProperty { hint: Some("color"), name, .. } => {
+            Ok(Some(custom_property_reference(name)))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn shadow_color_custom_properties(shadow: &str) -> Option<(String, String)> {
+    let mut fallback = String::with_capacity(shadow.len() + 32);
+    let mut colored = String::with_capacity(shadow.len() + 24);
+    let mut cursor = 0;
+    let mut replaced = false;
+    while let Some((start, end)) = next_shadow_color(shadow, cursor) {
+        fallback.push_str(&shadow[cursor..start]);
+        fallback.push_str("var(--tw-shadow-color, ");
+        fallback.push_str(&shadow[start..end]);
+        fallback.push(')');
+        colored.push_str(&shadow[cursor..start]);
+        colored.push_str("var(--tw-shadow-color)");
+        cursor = end;
+        replaced = true;
+    }
+    if !replaced {
+        return None;
+    }
+    fallback.push_str(&shadow[cursor..]);
+    colored.push_str(&shadow[cursor..]);
+    Some((fallback, colored))
+}
+
+fn next_shadow_color(shadow: &str, cursor: usize) -> Option<(usize, usize)> {
+    let bytes = shadow.as_bytes();
+    let mut index = cursor;
+    let mut parentheses = 0_u32;
+    let mut quote = None;
+    while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+                continue;
+            }
+            if bytes[index] == active_quote {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match bytes[index] {
+            b'\'' | b'"' => {
+                quote = Some(bytes[index]);
+                index += 1;
+                continue;
+            }
+            b'\\' => {
+                index += 2;
+                continue;
+            }
+            b'(' => parentheses = parentheses.saturating_add(1),
+            b')' => parentheses = parentheses.saturating_sub(1),
+            b'#' if parentheses == 0 && shadow_color_boundary(shadow, index) => {
+                if let Some(end) = hex_shadow_color_end(shadow, index) {
+                    return Some((index, end));
+                }
+            }
+            _ if parentheses == 0 => {
+                if let Some(end) = rgb_shadow_color_end(shadow, index) {
+                    return Some((index, end));
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn shadow_color_boundary(shadow: &str, index: usize) -> bool {
+    shadow[..index]
+        .chars()
+        .next_back()
+        .is_none_or(|character| character.is_whitespace() || character == ',')
+}
+
+fn hex_shadow_color_end(shadow: &str, start: usize) -> Option<usize> {
+    let bytes = shadow.as_bytes();
+    let mut end = start + 1;
+    while end < bytes.len() && bytes[end].is_ascii_hexdigit() {
+        end += 1;
+    }
+    let digits = end - start - 1;
+    if !matches!(digits, 3 | 4 | 6 | 8) {
+        return None;
+    }
+    if end < bytes.len()
+        && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(end)
+}
+
+fn rgb_shadow_color_end(shadow: &str, start: usize) -> Option<usize> {
+    let tail = shadow.get(start..)?;
+    let function_len = if tail.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("rgba(")) {
+        5
+    } else if tail.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("rgb(")) {
+        4
+    } else {
+        return None;
+    };
+    if start > 0
+        && shadow[..start].chars().next_back().is_some_and(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+        })
+    {
+        return None;
+    }
+    matching_parenthesis(shadow, start + function_len).map(|close| close + 1)
+}
+
 fn shadow_value(value: ValueAst<'_>, theme: &Theme, family: &str) -> Result<String, UtilityError> {
     match value {
         ValueAst::Named(key) => {
@@ -4668,11 +4833,11 @@ fn typed_namespace_accepts(namespace: &ValueNamespace, hint: &str) -> bool {
         | ValueNamespace::Radius => matches!(hint, "length" | "percentage" | "number"),
         ValueNamespace::Color => hint == "color",
         ValueNamespace::FontFamily
-        | ValueNamespace::Shadow
         | ValueNamespace::TextShadow
         | ValueNamespace::Duration
         | ValueNamespace::Ease
         | ValueNamespace::ZIndex => false,
+        ValueNamespace::Shadow => hint == "color",
         ValueNamespace::FontSize | ValueNamespace::LineHeight => {
             matches!(hint, "length" | "number")
         }
@@ -6191,6 +6356,70 @@ mod tests {
     }
 
     #[test]
+    fn resolves_composable_box_shadow_colors() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+
+        let size = resolve(&parse("shadow-md").expect("shadow size is valid"), &theme, &registry)
+            .expect("shadow size resolves");
+        assert_eq!(size.declarations()[0].value(), "0 4px 6px -1px rgb(0 0 0 / 0.1)");
+        let variant_size = resolve(
+            &parse("hover:shadow-md").expect("variant shadow size is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("variant shadow size resolves");
+        assert_eq!(
+            variant_size.declarations()[0].value(),
+            "0 4px 6px -1px var(--tw-shadow-color, rgb(0 0 0 / 0.1))"
+        );
+        assert_eq!(size.declarations()[1].property(), "--tw-shadow-colored");
+        assert_eq!(size.declarations()[1].value(), "0 4px 6px -1px var(--tw-shadow-color)");
+        let uppercase_theme = Theme::builder().shadow("md", "0 1px 2px RGB(0 0 0 / 0.2)").build();
+        let uppercase = resolve(
+            &parse("shadow-md").expect("shadow size is valid"),
+            &uppercase_theme,
+            &registry,
+        )
+        .expect("uppercase rgb shadow resolves");
+        assert!(uppercase.declarations()[0].value().contains("RGB(0 0 0 / 0.2)"));
+        assert!(uppercase.declarations()[1].value().contains("var(--tw-shadow-color)"));
+
+        let color =
+            resolve(&parse("shadow-red-500").expect("shadow color is valid"), &theme, &registry)
+                .expect("named shadow color resolves");
+        assert_eq!(color.order(), 182);
+        assert_eq!(color.declarations()[0].property(), "--tw-shadow-color");
+        assert_eq!(color.declarations()[0].value(), "#ef4444");
+        assert_eq!(color.declarations()[1].value(), "var(--tw-shadow-colored)");
+
+        let alpha = resolve(
+            &parse("shadow-red-500/50").expect("alpha shadow color is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("alpha modifier resolves");
+        assert_eq!(alpha.declarations()[0].value(), "color-mix(in srgb, #ef4444 50%, transparent)");
+
+        let typed = resolve(
+            &parse("shadow-(color:--edge)").expect("typed shadow color is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("typed custom-property shadow color resolves");
+        assert_eq!(typed.declarations()[0].value(), "var(--edge)");
+
+        let hex = resolve(
+            &parse("shadow-[0_1px_4px_#000]").expect("hex shadow is valid"),
+            &theme,
+            &registry,
+        )
+        .expect("hex shadow resolves");
+        assert_eq!(hex.declarations()[0].value(), "0 1px 4px #000");
+        assert_eq!(hex.declarations()[1].value(), "0 1px 4px var(--tw-shadow-color)");
+    }
+
+    #[test]
     fn optional_raw_functional_values_do_not_use_literal_defaults() {
         let mut registry = UtilityRegistry::new();
         registry.register(
@@ -7088,9 +7317,10 @@ mod tests {
         )
         .expect("shadow resolves");
         assert_eq!(resolved.declarations()[0].property(), "--tw-shadow");
-        assert_eq!(resolved.declarations()[1].property(), "box-shadow");
-        assert!(resolved.declarations()[1].value().contains("--tw-ring-width"));
-        assert!(resolved.declarations()[1]
+        assert_eq!(resolved.declarations()[1].property(), "--tw-shadow-colored");
+        assert_eq!(resolved.declarations()[2].property(), "box-shadow");
+        assert!(resolved.declarations()[2].value().contains("--tw-ring-width"));
+        assert!(resolved.declarations()[2]
             .dependencies()
             .iter()
             .any(|dependency| dependency.name == "--tw-shadow"));
@@ -7101,11 +7331,12 @@ mod tests {
             &UtilityRegistry::default(),
         )
         .expect("shadow none resolves");
-        assert_eq!(none.declarations().len(), 2);
+        assert_eq!(none.declarations().len(), 3);
         assert_eq!(none.declarations()[0].property(), "--tw-shadow");
         assert_eq!(none.declarations()[0].value(), "0 0 #0000");
-        assert_eq!(none.declarations()[1].property(), "box-shadow");
-        assert!(none.declarations()[1].value().contains("--tw-ring-width"));
+        assert_eq!(none.declarations()[1].property(), "--tw-shadow-colored");
+        assert_eq!(none.declarations()[2].property(), "box-shadow");
+        assert!(none.declarations()[2].value().contains("--tw-ring-width"));
 
         let theme = Theme::builder().shadow("md", "inherit").build();
         let inherited = resolve(

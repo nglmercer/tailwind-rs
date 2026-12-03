@@ -539,6 +539,7 @@ fn theme_variable(variable: &str) -> (String, String) {
         ("width-", "width"),
         ("height-", "height"),
         ("drop-shadow-", "drop-shadow"),
+        ("inset-shadow-", "inset-shadow"),
         ("text-shadow-", "text-shadow"),
         ("shadow-", "shadow"),
         ("ease-", "ease"),

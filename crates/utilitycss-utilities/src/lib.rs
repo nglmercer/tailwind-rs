@@ -3723,6 +3723,13 @@ pub fn resolve(
             } else {
                 declarations.push(
                     CssDeclaration::new(
+                        if *edge == SpacingEdge::X { "margin-right" } else { "margin-bottom" },
+                        "0",
+                    )
+                    .with_important(important),
+                );
+                declarations.push(
+                    CssDeclaration::new(
                         if *edge == SpacingEdge::X { "margin-left" } else { "margin-top" },
                         value,
                     )
@@ -3770,6 +3777,17 @@ pub fn resolve(
                     .with_important(important),
                 );
             } else {
+                declarations.push(
+                    CssDeclaration::new(
+                        if *edge == SpacingEdge::X {
+                            "border-right-width"
+                        } else {
+                            "border-bottom-width"
+                        },
+                        "0",
+                    )
+                    .with_important(important),
+                );
                 declarations.push(
                     CssDeclaration::new(
                         if *edge == SpacingEdge::X {
@@ -6511,6 +6529,11 @@ mod tests {
             .iter()
             .any(|declaration| declaration.property() == "margin-left"
                 && declaration.value() == "auto"));
+        assert!(spacing
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "margin-right"
+                && declaration.value() == "0"));
         assert!(!spacing
             .declarations()
             .iter()
@@ -6524,6 +6547,11 @@ mod tests {
             .iter()
             .any(|declaration| declaration.property() == "border-left-width"
                 && declaration.value() == "thick"));
+        assert!(divide
+            .declarations()
+            .iter()
+            .any(|declaration| declaration.property() == "border-right-width"
+                && declaration.value() == "0"));
         assert!(!divide
             .declarations()
             .iter()

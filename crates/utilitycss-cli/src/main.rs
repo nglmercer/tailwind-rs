@@ -741,23 +741,28 @@ fn combine_output_css(
     if stylesheet_css.is_empty() {
         return generated_css.to_owned();
     }
-    if generated_css.is_empty() {
-        return stylesheet_css.to_owned();
-    }
     let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
-    let reset_layer_order = if generated_css.starts_with("@layer utilitycss-reset{")
+    let needs_reset_layer_order = generated_css.starts_with("@layer utilitycss-reset{")
         || generated_css.starts_with("@layer utilitycss-reset {")
-    {
-        format!("@layer {COMPOSABLE_RESET_LAYER};{separator}")
-    } else {
-        String::new()
-    };
-    if reset_layer_order.is_empty() {
+        || stylesheet_css.contains("@layer utilitycss-reset");
+    if generated_css.is_empty() {
+        if !needs_reset_layer_order {
+            return stylesheet_css.to_owned();
+        }
+        let prefix_len = leading_charset_prefix_len(stylesheet_css);
+        let (charset_prefix, stylesheet_body) = stylesheet_css.split_at(prefix_len);
+        return format!(
+            "{charset_prefix}@layer {COMPOSABLE_RESET_LAYER};{separator}{stylesheet_body}"
+        );
+    }
+    if !needs_reset_layer_order {
         return format!("{stylesheet_css}{separator}{generated_css}");
     }
     let prefix_len = leading_charset_prefix_len(stylesheet_css);
     let (charset_prefix, stylesheet_body) = stylesheet_css.split_at(prefix_len);
-    format!("{charset_prefix}{reset_layer_order}{stylesheet_body}{separator}{generated_css}")
+    format!(
+        "{charset_prefix}@layer {COMPOSABLE_RESET_LAYER};{separator}{stylesheet_body}{separator}{generated_css}"
+    )
 }
 
 fn leading_charset_prefix_len(css: &str) -> usize {
@@ -1000,6 +1005,23 @@ mod tests {
         );
         assert!(encoded
             .starts_with("\u{feff}@charset \"utf-8\";@layer utilitycss-reset;@layer components{"));
+    }
+
+    #[test]
+    fn reset_layer_precedes_layered_styles_from_multiple_files() {
+        let combined = combine_output_css(
+            "@layer components{.first{color:red;}}@layer utilitycss-reset;@layer components{.second{--tw-translate-x:1rem;}}@layer utilitycss-reset{*, ::before, ::after{--tw-translate-x:0;}}",
+            "",
+            CssSerializationMode::Minified,
+        );
+        assert!(combined.starts_with("@layer utilitycss-reset;@layer components{.first"));
+
+        let combined = combine_output_css(
+            "@layer components{.first{color:red;}}@layer utilitycss-reset;@layer components{.second{--tw-translate-x:1rem;}}@layer utilitycss-reset{*, ::before, ::after{--tw-translate-x:0;}}",
+            ".translate-y-4{--tw-translate-y:1rem;}",
+            CssSerializationMode::Minified,
+        );
+        assert!(combined.starts_with("@layer utilitycss-reset;@layer components{.first"));
     }
 
     #[test]

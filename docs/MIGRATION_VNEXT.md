@@ -25,6 +25,8 @@ This release keeps the initial utilitycss behavior while making the candidate la
 - Container-query variants use the native `cq-*` grammar: `cq-md` and `cq-[30rem]` emit minimum-width
   `@container` rules, while `cq-max-md` and `cq-max-[30rem]` emit modern maximum-width range rules.
   `container-type-inline-size`, `container-type-size`, and `container-type-normal` define query containers.
+  Container lengths are element-dependent, so container constraints are ordered as an independent
+  specificity dimension rather than being reduced to viewport pixels.
 - `tailwind-v3-subset` and `tailwind-v4-subset` are explicit compatibility labels, not full
   compatibility promises.
 

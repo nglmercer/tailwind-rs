@@ -20,7 +20,10 @@ use utilitycss_span::{SourceId, Span};
 use utilitycss_syntax::{parse, CandidateAstOwned, GRAMMAR_VERSION};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::{resolve, UtilityErrorKind, UtilityRegistry};
-use utilitycss_variants::{apply, validate_selector, width_variant_ordering, VariantRegistry};
+use utilitycss_variants::{
+    apply, container_width_constraint_ordering, validate_selector, width_variant_ordering,
+    VariantRegistry,
+};
 
 pub use utilitycss_css_ir::{BrowserSupportReport, BrowserTarget, CssFeature};
 
@@ -956,6 +959,7 @@ impl Compiler {
         let utility_order = utility.order();
         let width_order =
             width_variant_ordering(&candidate, self.config.theme(), self.config.variants());
+        let container_width_order = container_width_constraint_ordering(&candidate);
         let tie_breaker = stable_hash(raw.as_bytes());
         let Some(rule) = utility.into_rule(tie_breaker).with_selector(selector.to_owned()) else {
             return Err(apply_diagnostic(
@@ -980,7 +984,8 @@ impl Compiler {
         let variant_order = self.config.variants().order(&candidate, self.config.theme());
         Ok(rule.with_order(
             OrderKey::new(0, variant_order, utility_order, tie_breaker)
-                .with_width_order(width_order),
+                .with_width_order(width_order)
+                .with_container_width_order(container_width_order),
         ))
     }
 
@@ -1126,6 +1131,7 @@ impl Compiler {
         }
         let utility_order = utility.order();
         let width_order = width_variant_ordering(&parsed, config.theme(), config.variants());
+        let container_width_order = container_width_constraint_ordering(&parsed);
         let tie_breaker = stable_hash(request.candidate.as_bytes());
         let rule = utility.into_rule(tie_breaker);
         let rule = match apply(&parsed, rule, config.theme(), config.variants()) {
@@ -1155,7 +1161,8 @@ impl Compiler {
         let variant_order = config.variants().order(&parsed, config.theme());
         let ordered_rule = rule.with_order(
             OrderKey::new(0, variant_order, utility_order, tie_breaker)
-                .with_width_order(width_order),
+                .with_width_order(width_order)
+                .with_container_width_order(container_width_order),
         );
         let browser_report = ordered_rule.browser_support(config.browser_target());
         let diagnostics = browser_diagnostics(&browser_report);
@@ -1840,6 +1847,7 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
     };
     let utility_order = utility.order();
     let width_order = width_variant_ordering(&candidate, config.theme(), config.variants());
+    let container_width_order = container_width_constraint_ordering(&candidate);
     let tie_breaker = stable_hash(raw.as_bytes());
     let rule = utility.into_rule(tie_breaker);
     let rule = match apply(&candidate, rule, config.theme(), config.variants()) {
@@ -1853,7 +1861,9 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
     };
     let variant_order = config.variants().order(&candidate, config.theme());
     let rule = rule.with_order(
-        OrderKey::new(0, variant_order, utility_order, tie_breaker).with_width_order(width_order),
+        OrderKey::new(0, variant_order, utility_order, tie_breaker)
+            .with_width_order(width_order)
+            .with_container_width_order(container_width_order),
     );
     let browser_report = rule.browser_support(config.browser_target());
     CandidateCacheEntry { rule: Some(rule), diagnostics: browser_diagnostics(&browser_report) }
@@ -2300,6 +2310,22 @@ mod tests {
             css.find(".motion-reduce\\:transition-all").unwrap()
                 < css.find(".motion-reduce\\:min-md\\:transition-none").unwrap()
         );
+    }
+
+    #[test]
+    fn container_constraints_are_ordered_independently_from_viewport_widths() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="md:p-6 cq-sm:md:p-2 p-6 cq-[40vw]:m-2"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        assert!(css.find(r".md\:p-6").unwrap() < css.find(r".cq-sm\:md\:p-2").unwrap());
+        assert!(css.find(r".p-6").unwrap() < css.find(r".cq-\[40vw\]\:m-2").unwrap());
     }
 
     #[test]

@@ -421,6 +421,8 @@ impl VariantRegistry {
                     || {
                         if theme.breakpoint(name).is_some() {
                             breakpoint_order(name, theme)
+                        } else if let Some(order) = container_variant_order(name, value, theme) {
+                            order
                         } else if let Some(order) = width_variant_order(name, value, theme) {
                             order
                         } else if (value.is_some()
@@ -430,6 +432,8 @@ impl VariantRegistry {
                             || name.starts_with("in-")
                             || name.starts_with("min-")
                             || name.starts_with("max-")
+                            || name.starts_with("cq-")
+                            || matches!(name, "cq" | "cq-max")
                         {
                             500
                         } else {
@@ -1299,7 +1303,7 @@ fn width_variant<'a>(
     theme: &Theme,
 ) -> Option<WidthVariant<'a>> {
     if let Some(value) = value {
-        if !matches!(name, "min" | "max" | "cq" | "cq-max") {
+        if !matches!(name, "min" | "max") {
             return None;
         }
         let (named_key, width) = match value {
@@ -1321,18 +1325,10 @@ fn width_variant<'a>(
             }
             _ => return None,
         };
-        return Some(WidthVariant { is_max: matches!(name, "max" | "cq-max"), named_key, width });
+        return Some(WidthVariant { is_max: name == "max", named_key, width });
     }
     if let Some(width) = theme.breakpoint(name).and_then(breakpoint_width_px) {
         return Some(WidthVariant { is_max: false, named_key: Some(name), width });
-    }
-    if let Some(key) = name.strip_prefix("cq-max-") {
-        let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
-        return Some(WidthVariant { is_max: true, named_key: Some(key), width });
-    }
-    if let Some(key) = name.strip_prefix("cq-") {
-        let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
-        return Some(WidthVariant { is_max: false, named_key: Some(key), width });
     }
     if let Some(key) = name.strip_prefix("min-") {
         let width = theme.breakpoint(key).and_then(breakpoint_width_px)?;
@@ -1357,6 +1353,27 @@ fn rank_width_variant(width_variant: WidthVariant<'_>, theme: &Theme) -> u16 {
     responsive_width_order(width_variant.width, width_variant.is_max, theme)
 }
 
+fn container_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
+    let (is_max, key) = if let Some(value) = value {
+        if !matches!(name, "cq" | "cq-max") {
+            return None;
+        }
+        match value {
+            ValueAst::Named(key) => (name == "cq-max", key),
+            ValueAst::Arbitrary { .. } | ValueAst::TypedArbitrary { .. } => return Some(500),
+            ValueAst::Fraction { .. } => return None,
+        }
+    } else if let Some(key) = name.strip_prefix("cq-max-") {
+        (true, key)
+    } else {
+        let key = name.strip_prefix("cq-")?;
+        (false, key)
+    };
+    let rank =
+        if is_max { inverse_breakpoint_rank(key, theme) } else { breakpoint_rank(key, theme) };
+    rank.or(Some(500))
+}
+
 fn width_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
     width_variant(name, value, theme).map(|width_variant| rank_width_variant(width_variant, theme))
 }
@@ -1368,6 +1385,23 @@ fn ordered_float_bits(value: f32) -> u32 {
     } else {
         !bits
     }
+}
+
+/// Returns whether a candidate has container-width constraints.
+///
+/// Container-query lengths are element-dependent, so unlike viewport widths they are not reduced
+/// to a single pixel axis. Any container constraint receives the same nonzero specificity component:
+/// it sorts after unconstrained rules at equal viewport width and variant ranks, while named
+/// container variants still order through their configured breakpoint ranks.
+#[must_use]
+pub fn container_width_constraint_ordering(candidate: &CandidateAst<'_>) -> u64 {
+    u64::from(candidate.variants().iter().any(|variant| {
+        let VariantKind::Named { name, value } = variant.kind() else {
+            return false;
+        };
+        matches!(name, "cq" | "cq-max") && value.is_some()
+            || name.strip_prefix("cq-").is_some_and(|rest| !rest.is_empty())
+    }))
 }
 
 /// Returns the responsive-width interval ordering component for a candidate.

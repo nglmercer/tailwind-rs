@@ -429,7 +429,13 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
     ] {
         registry.register(
             name,
-            UtilityDefinition::functional(property, namespace, true, negative, order),
+            UtilityDefinition::functional(
+                property,
+                namespace,
+                name != "mask-repeat",
+                negative,
+                order,
+            ),
         );
     }
     registry.register(
@@ -545,7 +551,6 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("mask-left", "mask-position", "left", 230),
         ("mask-right", "mask-position", "right", 230),
         ("mask-center", "mask-position", "center", 230),
-        ("mask-repeat", "mask-repeat", "repeat", 230),
         ("mask-no-repeat", "mask-repeat", "no-repeat", 230),
         ("mask-repeat-x", "mask-repeat", "repeat-x", 230),
         ("mask-repeat-y", "mask-repeat", "repeat-y", 230),
@@ -3393,9 +3398,22 @@ pub fn resolve(
                 value
             } else if namespace_has_theme_defaults(namespace) {
                 ValueAst::Named("DEFAULT")
+            } else if family == "mask-repeat" {
+                ValueAst::Named("repeat")
             } else {
                 return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
             };
+            if property == "mask-image" {
+                if let ValueAst::Named(key) = value {
+                    if key != "none" && !is_css_wide_keyword(key) {
+                        return Err(UtilityError::new(
+                            UtilityErrorKind::InvalidValue,
+                            family,
+                            Some(key),
+                        ));
+                    }
+                }
+            }
             let mut value = match resolve_namespace_value(value, theme, namespace, family) {
                 Ok(value) => value,
                 Err(_) if !has_explicit_value => {
@@ -4172,9 +4190,17 @@ fn safe_arbitrary(content: &str, family: &str) -> Result<String, UtilityError> {
             Some(content),
         ));
     }
-    decode_arbitrary(content).map_err(|_| {
+    let decoded = decode_arbitrary(content).map_err(|_| {
         UtilityError::new(UtilityErrorKind::InvalidArbitraryValue, family, Some(content))
-    })
+    })?;
+    if unsafe_css_fragment(&decoded) {
+        return Err(UtilityError::new(
+            UtilityErrorKind::InvalidArbitraryValue,
+            family,
+            Some(content),
+        ));
+    }
+    Ok(decoded)
 }
 
 fn fraction_percentage(
@@ -5736,6 +5762,24 @@ mod tests {
         )
         .expect("user-registered compound custom property resolves");
         assert_eq!(custom.declarations()[0].value(), "var(--value)");
+    }
+
+    #[test]
+    fn mask_regressions_preserve_repeat_images_and_decoding() {
+        let registry = UtilityRegistry::default();
+        let theme = Theme::default();
+        for candidate in ["mask-repeat", "mask-repeat-(--repeat)", "mask-repeat-[no-repeat,repeat]"]
+        {
+            assert!(resolve(&parse(candidate).unwrap(), &theme, &registry).is_ok(), "{candidate}");
+        }
+        assert!(resolve(&parse("mask-circle").unwrap(), &theme, &registry).is_err());
+        let image = resolve(
+            &parse("mask-[image-set(url(mask.png)_1x,url(mask@2x.png)_2x)]").unwrap(),
+            &theme,
+            &registry,
+        )
+        .unwrap();
+        assert!(image.declarations()[0].value().contains("url(mask.png) 1x"));
     }
 
     #[test]

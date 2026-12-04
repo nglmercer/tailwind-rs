@@ -2261,6 +2261,8 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
         // Bare dynamic families can be author-owned classes rather than mistyped utilities.
         Err(error)
             if error.kind() == UtilityErrorKind::MissingValue
+                && candidate.variants().is_empty()
+                && !candidate.is_important()
                 && candidate.utility().value().is_none()
                 && candidate.utility().modifier().is_none()
                 && !candidate.utility().is_negative() =>
@@ -3856,6 +3858,24 @@ mod tests {
 
         assert_eq!(output.diagnostics().len(), 0);
         assert!(!output.css().contains("tab-size"));
+    }
+
+    #[test]
+    fn incomplete_dynamic_families_with_variants_or_importance_still_fail_builds() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="hover:tab tab!"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let output = compiler.build();
+
+        assert_eq!(output.diagnostics().len(), 2);
+        assert!(output
+            .diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code().as_str() == "utility.missing-value"));
     }
 
     #[test]

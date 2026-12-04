@@ -4378,38 +4378,95 @@ pub fn resolve(
                     modifier: resolved_modifier,
                 });
             }
-            ensure_no_modifier(utility.modifier(), family)?;
             if family == "text-shadow" && property == "text-shadow" {
-                if let Some(ValueAst::Named(key)) = effective_value {
-                    let color_key = format!("shadow-{key}");
-                    if theme.token("text-shadow", key).is_none() {
-                        if let Some(color) = theme.color(&color_key) {
-                            let mut color = validated_theme_value(color, family)?;
-                            resolved_value = Some(ResolvedValue::Color(color.clone()));
-                            if let Some(modifier) = utility.modifier() {
-                                let (css_modifier, typed_modifier) =
-                                    color_modifier(modifier, family)?;
-                                resolved_modifier = Some(typed_modifier);
-                                color = format!(
-                                    "color-mix(in srgb, {color} {css_modifier}, transparent)"
-                                );
-                            }
-                            return Ok(ResolvedUtility {
-                                selector: escape_class_selector(candidate.raw()),
-                                declarations: vec![
-                                    CssDeclaration::new("color", color).with_important(important)
-                                ],
-                                order: registry
-                                    .get("text")
-                                    .map(UtilityDefinition::order)
-                                    .unwrap_or(41),
-                                value: resolved_value,
-                                modifier: resolved_modifier,
-                            });
+                if let Some(value) = effective_value {
+                    let color = match value {
+                        ValueAst::Named(key) if theme.token("text-shadow", key).is_none() => theme
+                            .color(key)
+                            .or_else(|| theme.color(&format!("shadow-{key}")))
+                            .map(|color| validated_theme_value(color, family))
+                            .transpose()?,
+                        ValueAst::TypedArbitrary { hint: "color", content, .. } => {
+                            Some(safe_arbitrary(content, family)?)
                         }
+                        ValueAst::CustomProperty { hint: Some("color"), name, .. } => {
+                            Some(custom_property_reference(name))
+                        }
+                        _ => None,
+                    };
+                    if let Some(color) = color {
+                        let mut color = color;
+                        resolved_value = Some(ResolvedValue::Color(color.clone()));
+                        if let Some(modifier) = utility.modifier() {
+                            let (css_modifier, typed_modifier) = color_modifier(modifier, family)?;
+                            resolved_modifier = Some(typed_modifier);
+                            color =
+                                format!("color-mix(in srgb, {color} {css_modifier}, transparent)");
+                        }
+                        return Ok(ResolvedUtility {
+                            selector: escape_class_selector(candidate.raw()),
+                            declarations: vec![
+                                CssDeclaration::new("--tw-text-shadow-color", color)
+                                    .with_important(important),
+                                CssDeclaration::new(
+                                    "--tw-text-shadow",
+                                    "var(--tw-text-shadow-colored)",
+                                )
+                                .with_important(important),
+                            ],
+                            order: 189,
+                            value: resolved_value,
+                            modifier: resolved_modifier,
+                        });
                     }
                 }
+                let mut rendered_value = match effective_value {
+                    Some(value) => shadow_value_in_namespace(value, theme, family, "text-shadow")?,
+                    None => validated_theme_value(
+                        theme.token("text-shadow", "DEFAULT").ok_or_else(|| {
+                            UtilityError::new(UtilityErrorKind::MissingValue, family, None)
+                        })?,
+                        family,
+                    )?,
+                };
+                if unsafe_css_fragment(&rendered_value) {
+                    return Err(UtilityError::new(
+                        UtilityErrorKind::InvalidDeclaration,
+                        family,
+                        Some(&rendered_value),
+                    ));
+                }
+                if let Some(modifier) = utility.modifier() {
+                    let (shadow, typed_modifier) =
+                        shadow_modifier(&rendered_value, modifier, family)?;
+                    rendered_value = shadow;
+                    resolved_modifier = Some(typed_modifier);
+                }
+                resolved_value = Some(ResolvedValue::RawCss(rendered_value.clone()));
+                let shadow = if is_none_shadow(&rendered_value) {
+                    "0 0 #0000".to_owned()
+                } else {
+                    rendered_value
+                };
+                let (fallback_shadow, colored_shadow) =
+                    shadow_color_custom_properties(&shadow, "--tw-text-shadow-color")
+                        .unwrap_or_else(|| (shadow.clone(), shadow.clone()));
+                let shadow = if candidate.variants().is_empty() { shadow } else { fallback_shadow };
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations: vec![
+                        CssDeclaration::new("--tw-text-shadow", shadow).with_important(important),
+                        CssDeclaration::new("--tw-text-shadow-colored", colored_shadow)
+                            .with_important(important),
+                        CssDeclaration::new("text-shadow", "var(--tw-text-shadow,0 0 #0000)")
+                            .with_important(important),
+                    ],
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: resolved_modifier,
+                });
             }
+            ensure_no_modifier(utility.modifier(), family)?;
             let has_explicit_value = effective_value.is_some();
             let value = if *required {
                 required_value(effective_value, family)?
@@ -5001,30 +5058,55 @@ fn box_shadow_color_value(
 }
 
 fn shadow_color_custom_properties(shadow: &str, color_variable: &str) -> Option<(String, String)> {
-    let mut fallback = String::with_capacity(shadow.len() + 32);
-    let mut colored = String::with_capacity(shadow.len() + 24);
-    let mut cursor = 0;
+    let layers = top_level_comma_parts(shadow);
+    let mut fallback_layers = Vec::with_capacity(layers.len());
+    let mut colored_layers = Vec::with_capacity(layers.len());
     let mut replaced = false;
-    while let Some((start, end)) = next_shadow_color(shadow, cursor) {
-        fallback.push_str(&shadow[cursor..start]);
-        fallback.push_str("var(");
-        fallback.push_str(color_variable);
-        fallback.push_str(", ");
-        fallback.push_str(&shadow[start..end]);
-        fallback.push(')');
-        colored.push_str(&shadow[cursor..start]);
-        colored.push_str("var(");
-        colored.push_str(color_variable);
-        colored.push(')');
-        cursor = end;
-        replaced = true;
+    for layer in layers {
+        let trimmed = layer.trim();
+        let mut fallback = String::with_capacity(trimmed.len() + 32);
+        let mut colored = String::with_capacity(trimmed.len() + 24);
+        let mut cursor = 0;
+        let mut layer_replaced = false;
+        while let Some((start, end)) = next_shadow_color(trimmed, cursor) {
+            fallback.push_str(&trimmed[cursor..start]);
+            fallback.push_str("var(");
+            fallback.push_str(color_variable);
+            fallback.push_str(", ");
+            fallback.push_str(&trimmed[start..end]);
+            fallback.push(')');
+            colored.push_str(&trimmed[cursor..start]);
+            colored.push_str("var(");
+            colored.push_str(color_variable);
+            colored.push(')');
+            cursor = end;
+            layer_replaced = true;
+            replaced = true;
+        }
+        fallback.push_str(&trimmed[cursor..]);
+        colored.push_str(&trimmed[cursor..]);
+        let whole_custom_property = trimmed.starts_with("var(")
+            && matching_parenthesis(trimmed, 4).is_some_and(|close| close + 1 == trimmed.len());
+        if !layer_replaced
+            && !trimmed.is_empty()
+            && !is_none_shadow(trimmed)
+            && !whole_custom_property
+        {
+            fallback.push_str(" var(");
+            fallback.push_str(color_variable);
+            fallback.push_str(", currentColor)");
+            colored.push_str(" var(");
+            colored.push_str(color_variable);
+            colored.push(')');
+            replaced = true;
+        }
+        fallback_layers.push(fallback);
+        colored_layers.push(colored);
     }
     if !replaced {
         return None;
     }
-    fallback.push_str(&shadow[cursor..]);
-    colored.push_str(&shadow[cursor..]);
-    Some((fallback, colored))
+    Some((fallback_layers.join(","), colored_layers.join(",")))
 }
 
 fn next_shadow_color(shadow: &str, cursor: usize) -> Option<(usize, usize)> {
@@ -5064,6 +5146,20 @@ fn next_shadow_color(shadow: &str, cursor: usize) -> Option<(usize, usize)> {
             _ if parentheses == 0 => {
                 if let Some(end) = rgb_shadow_color_end(shadow, index) {
                     return Some((index, end));
+                }
+                if bytes[index].is_ascii_alphabetic() && shadow_color_boundary(shadow, index) {
+                    let mut end = index + 1;
+                    while end < bytes.len()
+                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-')
+                    {
+                        end += 1;
+                    }
+                    let ident = &shadow[index..end];
+                    if cssparser::color::parse_named_color(ident).is_ok()
+                        || ident.eq_ignore_ascii_case("currentcolor")
+                    {
+                        return Some((index, end));
+                    }
                 }
             }
             _ => {}
@@ -5555,11 +5651,12 @@ fn typed_namespace_accepts(namespace: &ValueNamespace, hint: &str) -> bool {
         | ValueNamespace::Radius => matches!(hint, "length" | "percentage" | "number"),
         ValueNamespace::Color => hint == "color",
         ValueNamespace::FontFamily
-        | ValueNamespace::TextShadow
         | ValueNamespace::Duration
         | ValueNamespace::Ease
         | ValueNamespace::ZIndex => false,
-        ValueNamespace::Shadow | ValueNamespace::InsetShadow => hint == "color",
+        ValueNamespace::Shadow | ValueNamespace::InsetShadow | ValueNamespace::TextShadow => {
+            hint == "color"
+        }
         ValueNamespace::FontSize | ValueNamespace::LineHeight => {
             matches!(hint, "length" | "number")
         }
@@ -6152,38 +6249,38 @@ fn shadow_modifier(
     family: &str,
 ) -> Result<(String, ResolvedValue), UtilityError> {
     let (alpha, typed_modifier) = color_modifier(modifier, family)?;
-    let mut output = String::with_capacity(shadow.len() + alpha.len() + 3);
-    let mut cursor = 0;
+    let layers = top_level_comma_parts(shadow);
+    let mut output_layers = Vec::with_capacity(layers.len());
     let mut replaced = false;
-    while cursor < shadow.len() {
-        let Some((relative, open_end)) = shadow[cursor..].char_indices().find_map(|(offset, _)| {
-            let tail = shadow.get(cursor + offset..)?;
-            if tail.starts_with("rgb(") || tail.starts_with("rgba(") {
-                Some((offset, cursor + offset + tail.find('(')? + 1))
-            } else {
-                None
-            }
-        }) else {
-            output.push_str(&shadow[cursor..]);
-            break;
-        };
-        let function_start = cursor + relative;
-        let Some(close) = matching_parenthesis(shadow, open_end) else {
-            return Err(UtilityError::new(UtilityErrorKind::InvalidModifier, family, Some(shadow)));
-        };
-        output.push_str(&shadow[cursor..function_start]);
-        let function_name_end = open_end;
-        output.push_str(&shadow[function_start..function_name_end]);
-        let inner = &shadow[open_end..close];
-        output.push_str(&shadow_color_with_alpha(inner, &alpha));
-        output.push(')');
-        cursor = close + 1;
-        replaced = true;
+    for layer in layers {
+        let trimmed = layer.trim();
+        let mut output = String::with_capacity(trimmed.len() + alpha.len() + 32);
+        let mut cursor = 0;
+        let mut layer_replaced = false;
+        while let Some((start, end)) = next_shadow_color(trimmed, cursor) {
+            output.push_str(&trimmed[cursor..start]);
+            output.push_str("color-mix(in srgb, ");
+            output.push_str(&trimmed[start..end]);
+            output.push(' ');
+            output.push_str(&alpha);
+            output.push_str(", transparent)");
+            cursor = end;
+            layer_replaced = true;
+            replaced = true;
+        }
+        output.push_str(&trimmed[cursor..]);
+        if !layer_replaced && !trimmed.is_empty() && !is_none_shadow(trimmed) {
+            output.push_str(" color-mix(in srgb, currentColor ");
+            output.push_str(&alpha);
+            output.push_str(", transparent)");
+            replaced = true;
+        }
+        output_layers.push(output);
     }
     if !replaced {
         return Err(UtilityError::new(UtilityErrorKind::InvalidModifier, family, Some(shadow)));
     }
-    Ok((output, typed_modifier))
+    Ok((output_layers.join(","), typed_modifier))
 }
 
 fn matching_parenthesis(input: &str, open_end: usize) -> Option<usize> {
@@ -6201,16 +6298,6 @@ fn matching_parenthesis(input: &str, open_end: usize) -> Option<usize> {
         }
     }
     None
-}
-
-fn shadow_color_with_alpha(color: &str, alpha: &str) -> String {
-    if let Some(index) = color.rfind('/') {
-        return format!("{} / {}", color[..index].trim_end(), alpha);
-    }
-    if let Some(index) = color.rfind(',') {
-        return format!("{},{}", color[..index].trim_end(), alpha);
-    }
-    format!("{} / {alpha}", color.trim_end())
 }
 
 fn resolved_value_for_namespace(value: String, namespace: &ValueNamespace) -> ResolvedValue {
@@ -7480,7 +7567,7 @@ mod tests {
             resolve(&parse("inset-shadow/50").expect("candidate is valid"), &theme, &registry)
                 .expect("bare inset shadow accepts opacity modifiers");
         assert_eq!(modified.declarations()[0].property(), "--tw-inset-shadow");
-        assert!(modified.declarations()[0].value().contains("/ 50%"));
+        assert!(modified.declarations()[0].value().contains("color-mix"));
 
         let arbitrary = resolve(
             &parse("inset-shadow-[0_2px_4px_#000]").expect("candidate is valid"),
@@ -7497,6 +7584,7 @@ mod tests {
         )
         .expect("custom-property inset shadow resolves");
         assert_eq!(custom.declarations()[0].value(), "var(--depth)");
+        assert_eq!(custom.declarations()[1].value(), "var(--depth)");
 
         let variable_offset = resolve(
             &parse("inset-shadow-[var(--x)_2px_4px_#000]").expect("candidate is valid"),
@@ -7528,25 +7616,59 @@ mod tests {
             let resolved =
                 resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)
                     .expect("text-shadow utility is registered");
+            assert_eq!(resolved.declarations()[0].property(), "--tw-text-shadow");
+            let expected_variable = if expected == "none" { "0 0 #0000" } else { expected };
+            assert_eq!(resolved.declarations()[0].value(), expected_variable);
             assert!(resolved
                 .declarations()
                 .iter()
                 .any(|declaration| declaration.property() == "text-shadow"
-                    && declaration.value() == expected));
+                    && declaration.value() == "var(--tw-text-shadow,0 0 #0000)"));
         }
     }
 
     #[test]
-    fn text_shadow_numeric_colors_fall_back_to_text_color() {
+    fn text_shadow_colors_compose_through_custom_properties() {
         let theme = Theme::builder().color("shadow-500", "#123456").build();
         let registry = UtilityRegistry::default();
         let resolved =
             resolve(&parse("text-shadow-500").expect("candidate is valid"), &theme, &registry)
-                .expect("shadow color token remains a text color");
+                .expect("legacy shadow color token remains a text-shadow color");
+        assert_eq!(resolved.declarations()[0].property(), "--tw-text-shadow-color");
+        assert_eq!(resolved.declarations()[0].value(), "#123456");
+        assert_eq!(resolved.declarations()[1].value(), "var(--tw-text-shadow-colored)");
 
-        assert!(resolved.declarations().iter().any(|declaration| declaration.property()
-            == "color"
-            && declaration.value() == "#123456"));
+        let resolved = resolve(
+            &parse("text-shadow-red-500").expect("candidate is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect("theme color composes with text shadows");
+        assert_eq!(resolved.declarations()[0].value(), "#ef4444");
+
+        let typed = resolve(
+            &parse("text-shadow-[color:red]").expect("candidate is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect("typed text-shadow color resolves");
+        assert_eq!(typed.declarations()[0].property(), "--tw-text-shadow-color");
+
+        let arbitrary = resolve(
+            &parse("text-shadow-[0_1px_2px_red]").expect("candidate is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect("arbitrary named-color shadow resolves");
+        assert!(arbitrary.declarations()[1].value().contains("var(--tw-text-shadow-color)"));
+
+        let modified = resolve(
+            &parse("text-shadow-[0_1px_2px_#000]/50").expect("candidate is valid"),
+            &Theme::default(),
+            &registry,
+        )
+        .expect("hex shadow accepts alpha modifiers");
+        assert!(modified.declarations()[0].value().contains("color-mix"));
     }
 
     #[test]
@@ -8336,7 +8458,9 @@ mod tests {
         )
         .expect("shadow alpha modifier is supported");
 
-        assert!(resolved.declarations()[0].value().contains("rgb(0 0 0 / 30%)"));
+        assert!(resolved.declarations()[0]
+            .value()
+            .contains("color-mix(in srgb, rgb(0 0 0 / 0.1) 30%, transparent)"));
         assert_eq!(
             registry
                 .descriptor("shadow-xl")

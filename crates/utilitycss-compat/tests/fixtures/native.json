@@ -172,7 +172,7 @@
   {
     "profile": "native",
     "candidate": "text-shadow-sm",
-    "expected_css": ".text-shadow-sm{text-shadow:0 1px 2px rgb(0 0 0 / 0.2);}"
+    "expected_css": ".text-shadow-sm{--tw-text-shadow:0 1px 2px rgb(0 0 0 / 0.2);--tw-text-shadow-colored:0 1px 2px var(--tw-text-shadow-color);text-shadow:var(--tw-text-shadow,0 0 #0000);}"
   },
   {
     "profile": "native",
@@ -912,11 +912,41 @@
   {
     "profile": "native",
     "candidate": "inset-shadow/50",
-    "expected_css": ".inset-shadow\\/50{--tw-inset-shadow:inset 0 2px 4px rgb(0 0 0 / 50%);--tw-inset-shadow-colored:inset 0 2px 4px var(--tw-inset-shadow-color);box-shadow:var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), inset 0 0 0 var(--tw-inset-ring-width,0px) var(--tw-inset-ring-color,currentColor), var(--tw-inset-shadow,0 0 #0000), var(--tw-shadow,0 0 #0000);}"
+    "expected_css": ".inset-shadow\\/50{--tw-inset-shadow:inset 0 2px 4px color-mix(in srgb, rgb(0 0 0 / 0.1) 50%, transparent);--tw-inset-shadow-colored:inset 0 2px 4px color-mix(in srgb, rgb(0 0 0 / 0.1) 50%, transparent) var(--tw-inset-shadow-color);box-shadow:var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), inset 0 0 0 var(--tw-inset-ring-width,0px) var(--tw-inset-ring-color,currentColor), var(--tw-inset-shadow,0 0 #0000), var(--tw-shadow,0 0 #0000);}"
   },
   {
     "profile": "native",
     "candidate": "inset-shadow-[0_2px_4px_#000]",
     "expected_css": ".inset-shadow-\\[0_2px_4px_\\#000\\]{--tw-inset-shadow:inset 0 2px 4px #000;--tw-inset-shadow-colored:inset 0 2px 4px var(--tw-inset-shadow-color);box-shadow:var(--tw-ring-inset,) 0 0 0 var(--tw-ring-offset-width,0px) var(--tw-ring-offset-color,#fff), var(--tw-ring-inset,) 0 0 0 calc(var(--tw-ring-offset-width,0px) + var(--tw-ring-width,0px)) var(--tw-ring-color,rgb(59 130 246 / 0.5)), inset 0 0 0 var(--tw-inset-ring-width,0px) var(--tw-inset-ring-color,currentColor), var(--tw-inset-shadow,0 0 #0000), var(--tw-shadow,0 0 #0000);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "text-shadow",
+    "expected_css": ".text-shadow{--tw-text-shadow:0 2px 4px rgb(0 0 0 / 0.2);--tw-text-shadow-colored:0 2px 4px var(--tw-text-shadow-color);text-shadow:var(--tw-text-shadow,0 0 #0000);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "text-shadow-red-500",
+    "expected_css": ".text-shadow-red-500{--tw-text-shadow-color:#ef4444;--tw-text-shadow:var(--tw-text-shadow-colored);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "text-shadow-red-500/50",
+    "expected_css": ".text-shadow-red-500\\/50{--tw-text-shadow-color:color-mix(in srgb, #ef4444 50%, transparent);--tw-text-shadow:var(--tw-text-shadow-colored);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "text-shadow-[color:red]",
+    "expected_css": ".text-shadow-\\[color\\:red\\]{--tw-text-shadow-color:red;--tw-text-shadow:var(--tw-text-shadow-colored);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "text-shadow-[0_1px_2px_red]",
+    "expected_css": ".text-shadow-\\[0_1px_2px_red\\]{--tw-text-shadow:0 1px 2px red;--tw-text-shadow-colored:0 1px 2px var(--tw-text-shadow-color);text-shadow:var(--tw-text-shadow,0 0 #0000);}"
+  },
+  {
+    "profile": "native",
+    "candidate": "text-shadow-[0_1px_2px_#000]/50",
+    "expected_css": ".text-shadow-\\[0_1px_2px_\\#000\\]\\/50{--tw-text-shadow:0 1px 2px color-mix(in srgb, #000 50%, transparent);--tw-text-shadow-colored:0 1px 2px color-mix(in srgb, #000 50%, transparent) var(--tw-text-shadow-color);text-shadow:var(--tw-text-shadow,0 0 #0000);}"
   }
 ]

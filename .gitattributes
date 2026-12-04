@@ -1,0 +1,4 @@
+# napi build generates these loader files with LF on every platform. Keep them
+# LF in Windows checkouts too so native builds do not produce line-ending-only diffs.
+packages/utilitycss-napi/index.js text eol=lf
+packages/utilitycss-napi/index.d.ts text eol=lf

@@ -21,6 +21,13 @@ test("MANIFEST.json matches git-tracked files", () => {
   assert.equal(manifest.file_count, tracked.length);
 });
 
+test("N-API generated loader files are pinned to LF line endings", () => {
+  for (const path of ["packages/utilitycss-napi/index.js", "packages/utilitycss-napi/index.d.ts"]) {
+    const attrs = execFileSync("git", ["check-attr", "eol", "--", path], { cwd: root, encoding: "utf8" });
+    assert.match(attrs, /eol: lf/, `${path} must keep LF endings so native builds do not dirty Windows checkouts`);
+  }
+});
+
 test("adapter packages declare runtime engines matching the README", () => {
   const readme = readFileSync(join(root, "README.md"), "utf8");
   for (const name of ["node", "vite", "wasm", "napi"]) {

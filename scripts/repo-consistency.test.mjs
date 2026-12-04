@@ -50,3 +50,11 @@ test("release check runs malformed-input property tests", () => {
   );
 });
 
+test("release check builds the native artifact before the Vite smoke", () => {
+  const source = readFileSync(join(root, "scripts", "release-check.mjs"), "utf8");
+  const nativeBuild = source.indexOf('runJsTask("Current-platform native build", "build:native")');
+  const viteSmoke = source.indexOf('runReleaseNpm("Vite production smoke", ["run", "smoke:vite"])');
+  assert.notEqual(nativeBuild, -1, "release check includes the native build");
+  assert.notEqual(viteSmoke, -1, "release check includes the Vite smoke");
+  assert.ok(nativeBuild < viteSmoke, "Vite smoke must run after the native artifact is built");
+});

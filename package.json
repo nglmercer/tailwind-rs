@@ -20,6 +20,6 @@
     "typecheck": "node scripts/js-tasks.mjs typecheck"
   },
   "devDependencies": {
-    "vite": "8.2.2"
+    "vite": "8.4.1"
   }
 }

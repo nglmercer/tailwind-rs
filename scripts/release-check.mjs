@@ -189,7 +189,6 @@ runJsTask("JavaScript tests", "test");
 runWorkspaceScript("Node @apply smoke", "test", "@utilitycss/node");
 runReleaseNpm("JavaScript dependency audit", ["audit", "--audit-level=high"]);
 runReleaseNpm("Package-content validation", ["run", "validate:packages"]);
-runReleaseNpm("Vite production smoke", ["run", "smoke:vite"]);
 
 const currentPlatform = currentPlatformLabel();
 let currentPlatformEvidence = false;
@@ -200,6 +199,7 @@ if (currentPlatform) {
     runWorkspaceScript("Current-platform Bun adapter build", "build", "@utilitycss/bun");
     const nodeSmoke = runWorkspaceScript("Current-platform native Node smoke", "test", "@utilitycss/node");
     currentPlatformEvidence = nodeBuild && nodeSmoke;
+    runReleaseNpm("Vite production smoke", ["run", "smoke:vite"]);
     runReleaseNpm("Packed Node clean-project smoke", ["run", "smoke:packed-node"]);
     runReleaseNpm("Packed Bun clean-project smoke", ["run", "smoke:packed-bun"], {
       when: () => commandAvailable("bun", ["--version"]),

@@ -503,9 +503,9 @@
 .join-vertical > * + * { margin-left: 0; margin-top: -1px; }
 
 /* Layout: mask */
-.mask-row { @apply flex flex-wrap gap-8; }
-.mask-figure { @apply flex flex-col items-center gap-3; margin: 0; }
-.mask-figure figcaption { @apply text-sm font-medium text-gray-600; }
+.maskdemo-row { @apply flex flex-wrap gap-8; }
+.maskdemo-figure { @apply flex flex-col items-center gap-3; margin: 0; }
+.maskdemo-figure figcaption { @apply text-sm font-medium text-gray-600; }
 .mask-shape { @apply block h-24 w-24 bg-brand-600; }
 .mask-circle { border-radius: 9999px; }
 .mask-blob { border-radius: 58% 42% 55% 45% / 45% 55% 45% 55%; }

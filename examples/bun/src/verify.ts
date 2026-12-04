@@ -144,7 +144,7 @@ assert(missing.length === 0, `utilitycss output is missing: ${missing.join(", ")
 assert(css.includes("border:0 solid"), "border preflight reset is missing from the output");
 assert(css.includes(".timeline{list-style:none"), "timeline list-style reset was not emitted");
 assert(css.includes(".carousel-slide{display:flex"), "carousel slide layout did not move into the recipe");
-assert(css.includes(".pricing-card-featured{border-color:#4f46e5"), "featured pricing border was not emitted");
+assert(/\.pricing-card-featured\{[^}]*border-color:#4f46e5/.test(css), "featured pricing border was not emitted");
 assert(css.includes(".list-none{list-style-type:none}"), "list-none utility was not emitted");
 // Motion proofs: keyframe entrances ship with their keyframes, and every
 // animation is disabled under prefers-reduced-motion.

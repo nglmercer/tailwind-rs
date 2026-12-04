@@ -8,9 +8,9 @@ const masks = [
 /** Images cropped into decorative shapes with pure CSS. */
 export function MaskDemo() {
   return (
-    <div className="mask-row">
+    <div className="maskdemo-row">
       {masks.map(mask => (
-        <figure key={mask.label} className="mask-figure">
+        <figure key={mask.label} className="maskdemo-figure">
           <span className={`mask-shape ${mask.shape}`} aria-hidden="true" />
           <figcaption>{mask.label}</figcaption>
         </figure>

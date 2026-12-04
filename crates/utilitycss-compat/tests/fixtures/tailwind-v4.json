@@ -4208,5 +4208,195 @@
     "profile": "tailwind-v4-subset",
     "candidate": "max-w-none",
     "expected_css": ".max-w-none{max-width:none;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "accent-auto",
+    "expected_css": ".accent-auto{accent-color:auto;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "bg-bottom-left",
+    "expected_css": ".bg-bottom-left{background-position:left bottom;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "bg-bottom-right",
+    "expected_css": ".bg-bottom-right{background-position:right bottom;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "bg-top-left",
+    "expected_css": ".bg-top-left{background-position:left top;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "bg-top-right",
+    "expected_css": ".bg-top-right{background-position:right top;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "items-center-safe",
+    "expected_css": ".items-center-safe{align-items:safe center;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "items-end-safe",
+    "expected_css": ".items-end-safe{align-items:safe flex-end;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "justify-baseline",
+    "expected_css": ".justify-baseline{justify-content:baseline;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "justify-center-safe",
+    "expected_css": ".justify-center-safe{justify-content:safe center;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "justify-end-safe",
+    "expected_css": ".justify-end-safe{justify-content:safe flex-end;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "rotate-none",
+    "expected_css": ".rotate-none{rotate:none;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scale-none",
+    "expected_css": ".scale-none{scale:none;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scheme-dark",
+    "expected_css": ".scheme-dark{color-scheme:dark;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scheme-light",
+    "expected_css": ".scheme-light{color-scheme:light;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scheme-light-dark",
+    "expected_css": ".scheme-light-dark{color-scheme:light dark;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scheme-normal",
+    "expected_css": ".scheme-normal{color-scheme:normal;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scheme-only-dark",
+    "expected_css": ".scheme-only-dark{color-scheme:only dark;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scheme-only-light",
+    "expected_css": ".scheme-only-light{color-scheme:only light;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scrollbar-auto",
+    "expected_css": ".scrollbar-auto{scrollbar-width:auto;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scrollbar-gutter-auto",
+    "expected_css": ".scrollbar-gutter-auto{scrollbar-gutter:auto;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scrollbar-gutter-both",
+    "expected_css": ".scrollbar-gutter-both{scrollbar-gutter:stable both-edges;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scrollbar-gutter-stable",
+    "expected_css": ".scrollbar-gutter-stable{scrollbar-gutter:stable;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scrollbar-none",
+    "expected_css": ".scrollbar-none{scrollbar-width:none;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "scrollbar-thin",
+    "expected_css": ".scrollbar-thin{scrollbar-width:thin;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "self-center-safe",
+    "expected_css": ".self-center-safe{align-self:safe center;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "self-end-safe",
+    "expected_css": ".self-end-safe{align-self:safe flex-end;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "snap-always",
+    "expected_css": ".snap-always{scroll-snap-stop:always;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "snap-normal",
+    "expected_css": ".snap-normal{scroll-snap-stop:normal;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "text-end",
+    "expected_css": ".text-end{text-align:end;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "text-start",
+    "expected_css": ".text-start{text-align:start;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "transform-border",
+    "expected_css": ".transform-border{transform-box:border-box;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "transform-content",
+    "expected_css": ".transform-content{transform-box:content-box;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "transform-fill",
+    "expected_css": ".transform-fill{transform-box:fill-box;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "transform-stroke",
+    "expected_css": ".transform-stroke{transform-box:stroke-box;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "transform-view",
+    "expected_css": ".transform-view{transform-box:view-box;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "translate-none",
+    "expected_css": ".translate-none{translate:none;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "wrap-anywhere",
+    "expected_css": ".wrap-anywhere{overflow-wrap:anywhere;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "wrap-normal",
+    "expected_css": ".wrap-normal{overflow-wrap:normal;}"
   }
 ]

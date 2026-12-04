@@ -25,7 +25,10 @@ use utilitycss_diagnostics::Severity;
 use utilitycss_extractor::{extract_for_framework, Framework};
 use utilitycss_scanner::ExtractionMode;
 use utilitycss_span::{validate_source_len, SourceId};
-use utilitycss_stylesheet::{transform_stylesheet, StylesheetInput};
+use utilitycss_stylesheet::{
+    extract_build_directives, transform_stylesheet, BuildDirectives, SourceDirective,
+    StylesheetInput,
+};
 use utilitycss_swc::{extract as extract_swc, SourceKind as SwcSourceKind};
 use walkdir::WalkDir;
 
@@ -403,12 +406,14 @@ fn parse_options(arguments: Vec<String>, watch: bool) -> Result<Options, CliErro
 
 fn run_build(options: &Options) -> Result<(), CliError> {
     let mut compiler = make_compiler(options)?;
-    let files = collect_files(&options.inputs, options.output.as_deref())?;
+    let inputs = effective_inputs(options)?;
+    let files = collect_files(&inputs, options.output.as_deref())?;
     for path in files {
         if !is_stylesheet(&path) {
             update_file(&mut compiler, &path)?;
         }
     }
+    update_inline_sources(&mut compiler, options)?;
     emit(&mut compiler, options)
 }
 
@@ -435,8 +440,17 @@ fn handle_watch_batch(
     options: &Options,
     known: &mut BTreeMap<PathBuf, ()>,
 ) -> Result<bool, CliError> {
+    if events.iter().any(|event| event.paths.iter().any(|path| is_stylesheet(path))) {
+        compiler.reset();
+        known.clear();
+        let inputs = effective_inputs(options)?;
+        refresh_sources(compiler, &inputs, options.output.as_deref(), known)?;
+        update_inline_sources(compiler, options)?;
+    }
     for event in events {
-        if config_changed(event, options.config.as_deref()) {
+        if config_changed(event, options.config.as_deref())
+            || plugin_changed(event, options).unwrap_or(false)
+        {
             match reload_config(compiler, options) {
                 Ok(()) => {}
                 Err(error) => {
@@ -458,7 +472,9 @@ fn handle_watch_batch(
 fn run_watch(options: Options) -> Result<(), CliError> {
     let mut compiler = make_compiler(&options)?;
     let mut known = BTreeMap::<PathBuf, ()>::new();
-    refresh_sources(&mut compiler, &options.inputs, options.output.as_deref(), &mut known)?;
+    let inputs = effective_inputs(&options)?;
+    refresh_sources(&mut compiler, &inputs, options.output.as_deref(), &mut known)?;
+    update_inline_sources(&mut compiler, &options)?;
     if options.once {
         return emit(&mut compiler, &options);
     }
@@ -473,7 +489,12 @@ fn run_watch(options: Options) -> Result<(), CliError> {
     )
     .map_err(|error| CliError::Usage(format!("could not start file watcher: {error}")))?;
     let mut watch_paths =
-        options.inputs.iter().chain(options.stylesheet_inputs.iter()).cloned().collect::<Vec<_>>();
+        inputs.iter().chain(options.stylesheet_inputs.iter()).cloned().collect::<Vec<_>>();
+    for (stylesheet, directives) in stylesheet_build_directives(&options)? {
+        for plugin in directives.plugins {
+            watch_paths.push(resolve_stylesheet_path(&stylesheet, &plugin));
+        }
+    }
     if let Some(config) = options.config.as_ref() {
         let config_key = stable_path(config);
         let already_watched = watch_paths.iter().any(|input| {
@@ -589,16 +610,92 @@ fn apply_watch_event(
     Ok(())
 }
 
+fn authored_stylesheet_contents(options: &Options) -> Result<Vec<(PathBuf, String)>, CliError> {
+    let mut paths = collect_files(&options.inputs, options.output.as_deref())?;
+    paths.extend(collect_files(&options.stylesheet_inputs, options.output.as_deref())?);
+    paths.sort();
+    paths.dedup();
+    let mut stylesheets = Vec::new();
+    for path in paths.into_iter().filter(|path| is_stylesheet(path)) {
+        let content = fs::read_to_string(&path)
+            .map_err(|source| CliError::Io { path: path.clone(), source })?;
+        stylesheets.push((path, content));
+    }
+    Ok(stylesheets)
+}
+
+fn stylesheet_build_directives(
+    options: &Options,
+) -> Result<Vec<(PathBuf, BuildDirectives)>, CliError> {
+    authored_stylesheet_contents(options)?
+        .into_iter()
+        .map(|(path, content)| {
+            extract_build_directives(&content)
+                .map(|directives| (path, directives))
+                .map_err(|error| CliError::Extraction(error.to_string()))
+        })
+        .collect()
+}
+
+fn resolve_stylesheet_path(stylesheet: &Path, value: &str) -> PathBuf {
+    let path = PathBuf::from(value);
+    if path.is_absolute() {
+        path
+    } else {
+        stylesheet.parent().unwrap_or_else(|| Path::new(".")).join(path)
+    }
+}
+
+fn effective_inputs(options: &Options) -> Result<Vec<PathBuf>, CliError> {
+    let mut inputs = options.inputs.clone();
+    for (stylesheet, directives) in stylesheet_build_directives(options)? {
+        for source in directives.sources {
+            if let SourceDirective::Path(path) = source {
+                inputs.push(resolve_stylesheet_path(&stylesheet, &path));
+            }
+        }
+    }
+    inputs.sort();
+    inputs.dedup();
+    Ok(inputs)
+}
+
+fn update_inline_sources(compiler: &mut Compiler, options: &Options) -> Result<(), CliError> {
+    for (stylesheet, directives) in stylesheet_build_directives(options)? {
+        let mut index = 0_usize;
+        for source in directives.sources {
+            if let SourceDirective::Inline(content) = source {
+                index += 1;
+                let source_id = format!("{}#utilitycss-inline-{index}", source_id(&stylesheet));
+                compiler
+                    .update_source(
+                        SourceInput::new(SourceId::new(source_id.clone()), content)
+                            .with_path(source_id),
+                    )
+                    .map_err(CliError::Compiler)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn make_compiler(options: &Options) -> Result<Compiler, CliError> {
     Ok(Compiler::new(load_compiler_config(options)?))
 }
 
 fn load_compiler_config(options: &Options) -> Result<CompilerConfig, CliError> {
-    let file = options
+    let mut file = options
         .config
         .as_ref()
         .map_or_else(|| Ok(ConfigFile::default()), utilitycss_config::load)
         .map_err(CliError::Config)?;
+    for (stylesheet, directives) in stylesheet_build_directives(options)? {
+        for plugin in directives.plugins {
+            let path = resolve_stylesheet_path(&stylesheet, &plugin);
+            let plugin = utilitycss_config::load(&path).map_err(CliError::Config)?;
+            file.extend_with_plugin(&plugin);
+        }
+    }
     let mode = options.mode.unwrap_or(file.serialization_mode());
     Ok(CompilerConfig::new()
         .with_theme(file.theme().clone())
@@ -612,6 +709,18 @@ fn load_compiler_config(options: &Options) -> Result<CompilerConfig, CliError> {
 fn reload_config(compiler: &mut Compiler, options: &Options) -> Result<(), CliError> {
     compiler.replace_config(load_compiler_config(options)?);
     Ok(())
+}
+
+fn plugin_changed(event: &Event, options: &Options) -> Result<bool, CliError> {
+    for (stylesheet, directives) in stylesheet_build_directives(options)? {
+        for plugin in directives.plugins {
+            let plugin = stable_path(&resolve_stylesheet_path(&stylesheet, &plugin));
+            if event.paths.iter().any(|path| stable_path(path) == plugin) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn config_changed(event: &Event, config: Option<&Path>) -> bool {
@@ -975,6 +1084,51 @@ mod tests {
     use utilitycss_compiler::{CompilerError, SourceInput};
     use utilitycss_config::ConfigError;
     use utilitycss_span::SourceId;
+
+    #[test]
+    fn build_applies_stylesheet_plugins_and_source_directives() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("utilitycss-cli-directives-{suffix}"));
+        fs::create_dir_all(root.join("src")).expect("source directory is created");
+        fs::write(
+            root.join("plugin.json"),
+            r#"{"theme":{"colors":{"plugin":"rebeccapurple"}},"utilities":{"plugin-card":{"type":"static","property":"display","value":"grid","order":10},"plugin-inline":{"type":"static","property":"display","value":"inline-grid","order":10}}}"#,
+        )
+        .expect("plugin is written");
+        fs::write(
+            root.join("app.css"),
+            "@plugin \"./plugin.json\";
+@source \"./src\";
+@source inline(\"plugin-inline\");
+",
+        )
+        .expect("stylesheet is written");
+        fs::write(root.join("src/index.html"), "<div class=\"plugin-card bg-plugin\"></div>")
+            .expect("source is written");
+        fs::write(root.join("empty.html"), "").expect("empty input is written");
+        let output = root.join("out.css");
+
+        run([
+            "build".to_owned(),
+            root.join("empty.html").to_string_lossy().into_owned(),
+            "--stylesheet".to_owned(),
+            root.join("app.css").to_string_lossy().into_owned(),
+            "--output".to_owned(),
+            output.to_string_lossy().into_owned(),
+        ])
+        .expect("build succeeds");
+
+        let css = fs::read_to_string(output).expect("output is readable");
+        assert!(css.contains(".plugin-card{display:grid;}"));
+        assert!(css.contains(".bg-plugin{background-color:rebeccapurple;}"));
+        assert!(css.contains(".plugin-inline{display:inline-grid;}"));
+        assert!(!css.contains("@plugin"));
+        assert!(!css.contains("@source"));
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn parses_build_options_and_positional_inputs() {

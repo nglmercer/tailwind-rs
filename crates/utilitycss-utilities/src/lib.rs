@@ -403,6 +403,37 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         UtilityDefinition::composite(vec![("width".to_owned(), "100%".to_owned())], 9),
     );
 
+    for (name, variable, value) in [
+        ("contain-size", "--tw-contain-size", "size"),
+        ("contain-inline-size", "--tw-contain-size", "inline-size"),
+        ("contain-layout", "--tw-contain-layout", "layout"),
+        ("contain-paint", "--tw-contain-paint", "paint"),
+        ("contain-style", "--tw-contain-style", "style"),
+    ] {
+        registry.register(
+            name,
+            UtilityDefinition::composite(
+                vec![
+                    (variable.to_owned(), value.to_owned()),
+                    ("contain".to_owned(), contain_composition().to_owned()),
+                ],
+                242,
+            ),
+        );
+    }
+
+    for (name, value, order) in [
+        ("transform-cpu", transform_composition().to_owned(), 190),
+        ("transform-gpu", format!("translateZ(0) {}", transform_composition()), 190),
+        ("translate-3d", transform_composition().to_owned(), 192),
+        ("scale-3d", transform_composition().to_owned(), 194),
+    ] {
+        registry.register(
+            name,
+            UtilityDefinition::composite(vec![("transform".to_owned(), value)], order),
+        );
+    }
+
     for (family, kind) in [
         ("blur", FilterKind::Blur),
         ("brightness", FilterKind::Brightness),
@@ -508,6 +539,10 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("align-self", "align-self", ValueNamespace::Raw, false, 85),
         ("list-image", "list-style-image", ValueNamespace::Raw, false, 137),
         ("content", "content", ValueNamespace::Raw, false, 240),
+        ("contain", "contain", ValueNamespace::Raw, true, 242),
+        ("filter", "filter", ValueNamespace::Raw, false, 181),
+        ("backdrop-filter", "backdrop-filter", ValueNamespace::Raw, false, 182),
+        ("zoom", "zoom", ValueNamespace::Number, false, 196),
         ("place-content", "place-content", ValueNamespace::Raw, false, 86),
         ("place-items", "place-items", ValueNamespace::Raw, false, 87),
         ("place-self", "place-self", ValueNamespace::Raw, false, 88),
@@ -3483,13 +3518,6 @@ pub fn resolve(
         }
         UtilityDefinition::Transform { operation, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
-            if utility.is_negative() && operation.is_scale() {
-                return Err(UtilityError::new(
-                    UtilityErrorKind::UnsupportedNegative,
-                    family,
-                    value_text,
-                ));
-            }
             let value = required_value(effective_value, family)?;
             let value = transform_operation_value(*operation, value, theme, family)?;
             let values = transform_component_values(*operation, &value, family)?;
@@ -4282,6 +4310,38 @@ pub fn resolve(
                     modifier: resolved_modifier,
                 });
             }
+            if matches!(family, "filter" | "backdrop-filter") {
+                ensure_no_modifier(utility.modifier(), family)?;
+                if utility.is_negative() {
+                    return Err(UtilityError::new(
+                        UtilityErrorKind::UnsupportedNegative,
+                        family,
+                        value_text,
+                    ));
+                }
+                let backdrop = family == "backdrop-filter";
+                let (value, declarations) = if let Some(value) = effective_value {
+                    let value = raw_value(value, family)?;
+                    (
+                        value.clone(),
+                        vec![CssDeclaration::new(property.clone(), value).with_important(important)],
+                    )
+                } else {
+                    let value = filter_composition(backdrop);
+                    (
+                        value.to_owned(),
+                        vec![declaration_with_dependencies(property.clone(), value, important)],
+                    )
+                };
+                resolved_value = Some(ResolvedValue::RawCss(value));
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations,
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: resolved_modifier,
+                });
+            }
             if matches!(family, "from" | "via" | "to") {
                 let value = required_value(effective_value, family)?;
                 if let Some(position) = gradient_stop_position(value, family)? {
@@ -4542,6 +4602,8 @@ pub fn resolve(
                     }
                 }
             }
+            let zoom_bare_numeric = family == "zoom"
+                && matches!(value, ValueAst::Named(key) if key.parse::<f64>().is_ok());
             let mut value = match resolve_namespace_value(value, theme, namespace, family) {
                 Ok(value) => value,
                 Err(_) if !has_explicit_value => {
@@ -4549,6 +4611,21 @@ pub fn resolve(
                 }
                 Err(error) => return Err(error),
             };
+            if zoom_bare_numeric {
+                value = format!("{value}%");
+            }
+            if family == "zoom"
+                && !zoom_bare_numeric
+                && !value.ends_with('%')
+                && value.parse::<f64>().is_err()
+                && !is_css_function_value(&value)
+            {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::InvalidValue,
+                    family,
+                    Some(&value),
+                ));
+            }
             if utility.is_negative() {
                 value = negate(value);
             }
@@ -4940,6 +5017,10 @@ fn ring_width_value(value: ValueAst<'_>, family: &str) -> Result<String, Utility
     }
 }
 
+fn contain_composition() -> &'static str {
+    "var(--tw-contain-size, ) var(--tw-contain-layout, ) var(--tw-contain-paint, ) var(--tw-contain-style, )"
+}
+
 fn transform_composition() -> &'static str {
     "translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1))"
 }
@@ -4962,6 +5043,15 @@ fn transform_operation_value(
                 family,
                 value_text(value),
             ));
+        }
+        if matches!(
+            operation,
+            TransformOperation::Translate
+                | TransformOperation::TranslateX
+                | TransformOperation::TranslateY
+        ) && matches!(value, ValueAst::Named("full"))
+        {
+            return Ok("100%".to_owned());
         }
         let resolved = spacing_value(value, theme, family)?;
         if operation == TransformOperation::TranslateZ && contains_percentage_outside_var(&resolved)
@@ -7870,6 +7960,9 @@ mod tests {
             ("rotate-x-45", "--tw-rotate-x", "45deg"),
             ("rotate-z-[0.25turn]", "--tw-rotate-z", "0.25turn"),
             ("scale-50", "--tw-scale-x", "0.5"),
+            ("-scale-50", "--tw-scale-x", "-0.5"),
+            ("translate-full", "--tw-translate-x", "100%"),
+            ("-translate-full", "--tw-translate-x", "-100%"),
             ("scale-x-[150%]", "--tw-scale-x", "1.5"),
             ("scale-z-110", "--tw-scale-z", "1.1"),
             ("translate-[10px_20px]", "--tw-translate-x", "10px"),
@@ -7969,7 +8062,6 @@ mod tests {
         for candidate in [
             "rotate-[10px]",
             "skew-x-1/2",
-            "-scale-50",
             "translate-z-1/2",
             "translate-z-[50%]",
             "translate-z-[calc(50%_-_1rem)]",

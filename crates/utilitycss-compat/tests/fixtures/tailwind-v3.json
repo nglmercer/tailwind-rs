@@ -4403,5 +4403,100 @@
     "profile": "tailwind-v3-subset",
     "candidate": "font-features-normal",
     "expected_css": ".font-features-normal{font-feature-settings:normal;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "contain-size",
+    "expected_css": ".contain-size{--tw-contain-size:size;contain:var(--tw-contain-size, ) var(--tw-contain-layout, ) var(--tw-contain-paint, ) var(--tw-contain-style, );}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "contain-inline-size",
+    "expected_css": ".contain-inline-size{--tw-contain-size:inline-size;contain:var(--tw-contain-size, ) var(--tw-contain-layout, ) var(--tw-contain-paint, ) var(--tw-contain-style, );}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "contain-layout",
+    "expected_css": ".contain-layout{--tw-contain-layout:layout;contain:var(--tw-contain-size, ) var(--tw-contain-layout, ) var(--tw-contain-paint, ) var(--tw-contain-style, );}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "contain-paint",
+    "expected_css": ".contain-paint{--tw-contain-paint:paint;contain:var(--tw-contain-size, ) var(--tw-contain-layout, ) var(--tw-contain-paint, ) var(--tw-contain-style, );}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "contain-style",
+    "expected_css": ".contain-style{--tw-contain-style:style;contain:var(--tw-contain-size, ) var(--tw-contain-layout, ) var(--tw-contain-paint, ) var(--tw-contain-style, );}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "contain-[size_layout]",
+    "expected_css": ".contain-\\[size_layout\\]{contain:size layout;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "transform-cpu",
+    "expected_css": ".transform-cpu{transform:translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1));}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "transform-gpu",
+    "expected_css": ".transform-gpu{transform:translateZ(0) translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1));}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "translate-3d",
+    "expected_css": ".translate-3d{transform:translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1));}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "scale-3d",
+    "expected_css": ".scale-3d{transform:translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1));}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "translate-full",
+    "expected_css": ".translate-full{--tw-translate-x:100%;--tw-translate-y:100%;transform:translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1));}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "-translate-full",
+    "expected_css": ".-translate-full{--tw-translate-x:-100%;--tw-translate-y:-100%;transform:translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1));}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "-scale-50",
+    "expected_css": ".-scale-50{--tw-scale-x:-0.5;--tw-scale-y:-0.5;transform:translate3d(var(--tw-translate-x,0), var(--tw-translate-y,0), var(--tw-translate-z,0)) rotateX(var(--tw-rotate-x,0deg)) rotateY(var(--tw-rotate-y,0deg)) rotateZ(var(--tw-rotate-z,0deg)) skewX(var(--tw-skew-x,0deg)) skewY(var(--tw-skew-y,0deg)) scale3d(var(--tw-scale-x,1), var(--tw-scale-y,1), var(--tw-scale-z,1));}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "zoom-105",
+    "expected_css": ".zoom-105{zoom:105%;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "zoom-[1.5]",
+    "expected_css": ".zoom-\\[1\\.5\\]{zoom:1.5;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "filter",
+    "expected_css": ".filter{filter:var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-drop-shadow,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,);}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "filter-[blur(2px)]",
+    "expected_css": ".filter-\\[blur\\(2px\\)\\]{filter:blur(2px);}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "backdrop-filter",
+    "expected_css": ".backdrop-filter{backdrop-filter:var(--tw-backdrop-blur,) var(--tw-backdrop-brightness,) var(--tw-backdrop-contrast,) var(--tw-backdrop-grayscale,) var(--tw-backdrop-hue-rotate,) var(--tw-backdrop-invert,) var(--tw-backdrop-opacity,) var(--tw-backdrop-saturate,) var(--tw-backdrop-sepia,);}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "backdrop-filter-[blur(2px)]",
+    "expected_css": ".backdrop-filter-\\[blur\\(2px\\)\\]{backdrop-filter:blur(2px);}"
   }
 ]

@@ -517,6 +517,8 @@ pub struct CompositionOutput {
     pub uses_ring_custom_properties: bool,
     /// Whether the composed rules use composable mask custom properties.
     pub uses_mask_custom_properties: bool,
+    /// Whether the composed rules use composable containment custom properties.
+    pub uses_contain_custom_properties: bool,
 }
 
 impl CandidateInput {
@@ -842,6 +844,7 @@ impl Compiler {
         let mut uses_transform_custom_properties = false;
         let mut uses_ring_custom_properties = false;
         let mut uses_mask_custom_properties = false;
+        let mut uses_contain_custom_properties = false;
         let mut uses_reverse_custom_properties = false;
         let mut animation_names = BTreeSet::new();
         let mut diagnostics = DiagnosticBag::new();
@@ -871,6 +874,8 @@ impl Compiler {
                     uses_ring_custom_properties || rule_uses_ring_custom_properties(&rule);
                 uses_mask_custom_properties =
                     uses_mask_custom_properties || rule_uses_mask_custom_properties(&rule);
+                uses_contain_custom_properties =
+                    uses_contain_custom_properties || rule_uses_contain_custom_properties(&rule);
                 uses_reverse_custom_properties =
                     uses_reverse_custom_properties || rule_uses_reverse_custom_properties(&rule);
                 collect_animation_names(&rule, &mut animation_names);
@@ -897,14 +902,16 @@ impl Compiler {
             || uses_transform_custom_properties
             || uses_ring_custom_properties
             || uses_mask_custom_properties
+            || uses_contain_custom_properties
             || uses_reverse_custom_properties
         {
-            let reset = composable_custom_property_reset_rule_with_layout(
+            let reset = composable_custom_property_reset_rule_with_contain(
                 uses_filter_custom_properties,
                 uses_transform_custom_properties,
                 uses_ring_custom_properties,
                 uses_mask_custom_properties,
                 uses_reverse_custom_properties,
+                uses_contain_custom_properties,
             );
             for diagnostic in
                 browser_diagnostics(&reset.browser_support(self.config.browser_target()))
@@ -1013,6 +1020,7 @@ impl Compiler {
             rules.iter().any(rule_uses_transform_custom_properties);
         let uses_ring_custom_properties = rules.iter().any(rule_uses_ring_custom_properties);
         let uses_mask_custom_properties = rules.iter().any(rule_uses_mask_custom_properties);
+        let uses_contain_custom_properties = rules.iter().any(rule_uses_contain_custom_properties);
         let mut animation_names = BTreeSet::new();
         for rule in &rules {
             collect_animation_names(rule, &mut animation_names);
@@ -1026,6 +1034,7 @@ impl Compiler {
             uses_transform_custom_properties,
             uses_ring_custom_properties,
             uses_mask_custom_properties,
+            uses_contain_custom_properties,
         }
     }
 
@@ -1800,6 +1809,20 @@ fn is_reverse_custom_property(name: &str) -> bool {
     )
 }
 
+fn rule_uses_contain_custom_properties(rule: &CssRule) -> bool {
+    rule.declarations().is_some_and(|declarations| {
+        declarations.iter().any(|declaration| {
+            declaration.property().starts_with("--tw-contain")
+                || declaration
+                    .dependencies()
+                    .iter()
+                    .any(|dependency| dependency.name.starts_with("--tw-contain"))
+        })
+    }) || rule
+        .children()
+        .is_some_and(|children| children.iter().any(rule_uses_contain_custom_properties))
+}
+
 fn rule_uses_mask_custom_properties(rule: &CssRule) -> bool {
     rule.declarations().is_some_and(|declarations| {
         declarations.iter().any(|declaration| {
@@ -1903,7 +1926,39 @@ pub fn composable_custom_property_reset_rule_with_layout(
     masks: bool,
     layout_reverse: bool,
 ) -> CssRule {
+    composable_custom_property_reset_rule_with_contain(
+        filters,
+        transforms,
+        rings,
+        masks,
+        layout_reverse,
+        false,
+    )
+}
+
+/// Builds the low-precedence reset rule for composable custom properties, including containment.
+#[must_use]
+pub fn composable_custom_property_reset_rule_with_contain(
+    filters: bool,
+    transforms: bool,
+    rings: bool,
+    masks: bool,
+    layout_reverse: bool,
+    contain: bool,
+) -> CssRule {
     let mut declarations = Vec::new();
+    if contain {
+        declarations.extend(
+            [
+                "--tw-contain-size",
+                "--tw-contain-layout",
+                "--tw-contain-paint",
+                "--tw-contain-style",
+            ]
+            .into_iter()
+            .map(|property| CssDeclaration::new(property, " ")),
+        );
+    }
     if filters {
         declarations.extend(
             [
@@ -2858,6 +2913,25 @@ mod tests {
         let css = compiler.build().css().to_owned();
         assert!(css.contains("@container (min-width: 640px)"));
         assert!(!css.contains("@media (min-width: 100px)"));
+    }
+
+    #[test]
+    fn contain_custom_properties_are_reset_before_containment_rules() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="contain-size contain-layout"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        let reset = css.find("@layer utilitycss-reset{").expect("reset is emitted");
+        let utility = css.find(".contain-size").expect("contain utility is emitted");
+        assert!(reset < utility);
+        assert!(css[reset..utility].contains("--tw-contain-size: "));
+        assert!(css[reset..utility].contains("--tw-contain-layout: "));
     }
 
     #[test]

@@ -2258,6 +2258,15 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
         Err(error) if error.kind() == UtilityErrorKind::UnknownUtility => {
             return CandidateCacheEntry { rules: Vec::new(), diagnostics: Vec::new() };
         }
+        // Bare dynamic families can be author-owned classes rather than mistyped utilities.
+        Err(error)
+            if error.kind() == UtilityErrorKind::MissingValue
+                && candidate.utility().value().is_none()
+                && candidate.utility().modifier().is_none()
+                && !candidate.utility().is_negative() =>
+        {
+            return CandidateCacheEntry { rules: Vec::new(), diagnostics: Vec::new() };
+        }
         Err(error) => {
             return CandidateCacheEntry {
                 rules: Vec::new(),
@@ -3832,6 +3841,21 @@ mod tests {
         assert_eq!(output.diagnostics().len(), 0);
         assert!(output.css().contains(".object-left{object-position:left;}"));
         assert!(!output.css().contains("object-position:thumbnail"));
+    }
+
+    #[test]
+    fn custom_classes_matching_bare_dynamic_families_do_not_fail_builds() {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="tab object content"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let output = compiler.build();
+
+        assert_eq!(output.diagnostics().len(), 0);
+        assert!(!output.css().contains("tab-size"));
     }
 
     #[test]

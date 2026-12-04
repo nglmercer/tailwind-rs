@@ -4518,5 +4518,20 @@
     "profile": "tailwind-v3-subset",
     "candidate": "text-shadow-initial",
     "expected_css": ".text-shadow-initial{--tw-text-shadow-color:initial;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "container-name-none",
+    "expected_css": ".container-name-none{container-name:none;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "container-name-main",
+    "expected_css": ".container-name-main{container-name:main;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "container-name-[sidebar_main]",
+    "expected_css": ".container-name-\\[sidebar_main\\]{container-name:sidebar main;}"
   }
 ]

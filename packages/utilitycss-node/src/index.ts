@@ -36,6 +36,16 @@ export interface BuildResult {
 export interface StylesheetResult {
   readonly css: string;
   readonly diagnostics: readonly Diagnostic[];
+  /** Declarative plugin configuration paths declared by the stylesheet. */
+  readonly plugins: readonly string[];
+  /** Explicit source-discovery directives declared by the stylesheet. */
+  readonly sources: readonly SourceDirective[];
+}
+
+/** A source-discovery directive parsed by the native stylesheet layer. */
+export interface SourceDirective {
+  readonly kind: "path" | "inline";
+  readonly value: string;
 }
 
 /** Machine-readable result returned by candidate introspection methods. */
@@ -222,8 +232,34 @@ function normalizeStylesheetResult(value: unknown): StylesheetResult {
   }
   return {
     css: value.css,
-    diagnostics: value.diagnostics.map(normalizeDiagnostic)
+    diagnostics: value.diagnostics.map(normalizeDiagnostic),
+    plugins: normalizeStringArray(value.plugins),
+    sources: normalizeSourceDirectives(value.sources)
   };
+}
+
+function normalizeStringArray(value: unknown): readonly string[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.some(item => typeof item !== "string")) {
+    throw new Error("native compiler returned invalid stylesheet build directives");
+  }
+  return value;
+}
+
+function normalizeSourceDirectives(value: unknown): readonly SourceDirective[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.some(item => {
+    return !isRecord(item)
+      || (item.kind !== "path" && item.kind !== "inline")
+      || typeof item.value !== "string";
+  })) {
+    throw new Error("native compiler returned invalid stylesheet source directives");
+  }
+  return value as SourceDirective[];
 }
 
 function normalizeIntrospectionResult(value: unknown): IntrospectionResult {

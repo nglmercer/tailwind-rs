@@ -30,6 +30,9 @@ This release keeps the initial utilitycss behavior while making the candidate la
   deterministic output, not byte-for-byte Tailwind compatibility.
 - The composite `container` utility emits `width: 100%` plus deterministic ascending breakpoint
   `max-width` media rules from the active theme. Centering and padding remain explicit utilities.
+- Authored stylesheets support declarative `@plugin "path"` configuration imports plus
+  `@source "path"` and `@source inline("...")` discovery directives. These directives are
+  deterministic, host-resolved, and removed from emitted CSS.
 - Container-query variants use the native `cq-*` grammar: `cq-md` and `cq-[30rem]` emit minimum-width
   `@container` rules, while `cq-max-md` and `cq-max-[30rem]` emit modern maximum-width range rules.
   Appending `/name` emits a named container query, with `@md/name`, `@max-md/name`, `@[30rem]/name`,

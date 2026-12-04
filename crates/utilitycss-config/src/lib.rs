@@ -106,6 +106,7 @@ impl Preset {
 pub struct ConfigFile {
     preset: CompatibilityPreset,
     theme: Theme,
+    theme_overlay: Theme,
     utilities: UtilityRegistry,
     variants: VariantRegistry,
     serialization_mode: CssSerializationMode,
@@ -124,6 +125,7 @@ impl ConfigFile {
         Self {
             preset,
             theme: preset_data.theme,
+            theme_overlay: ThemeBuilder::empty().build(),
             utilities: preset_data.utilities,
             variants: preset_data.variants,
             serialization_mode: CssSerializationMode::Minified,
@@ -165,6 +167,21 @@ impl ConfigFile {
     #[must_use]
     pub const fn browser_target(&self) -> BrowserTarget {
         self.browser_target
+    }
+
+    /// Merges a declarative plugin configuration into this configuration.
+    ///
+    /// Plugin utilities and variants replace same-named entries. Only theme tokens explicitly
+    /// authored in the plugin are overlaid; the plugin's preset, output mode, and browser target
+    /// are intentionally ignored so a plugin cannot silently change project-wide policy.
+    pub fn extend_with_plugin(&mut self, plugin: &Self) {
+        self.theme = merge_theme(&self.theme, &plugin.theme_overlay);
+        for (name, definition) in plugin.utilities.definitions() {
+            self.utilities.register(name, definition.clone());
+        }
+        for (name, definition) in plugin.variants.definitions() {
+            self.variants.register(name, definition.clone());
+        }
     }
 
     /// Returns a deterministic configuration fingerprint.
@@ -317,51 +334,33 @@ pub fn parse_json(input: &str) -> Result<ConfigFile, ConfigError> {
         CompatibilityPreset::TailwindV4Subset => tailwind_v4_theme_builder(),
         CompatibilityPreset::TailwindV3Subset => tailwind_v3_theme_builder(),
     };
-    for (key, value) in raw.theme.colors {
-        builder = builder.color(key, value);
+    let mut overlay = ThemeBuilder::empty();
+    macro_rules! theme_tokens {
+        ($field:ident, $method:ident) => {
+            for (key, value) in raw.theme.$field {
+                builder = builder.$method(key.clone(), value.clone());
+                overlay = overlay.$method(key, value);
+            }
+        };
     }
-    for (key, value) in raw.theme.spacing {
-        builder = builder.spacing(key, value);
-    }
-    for (key, value) in raw.theme.breakpoints {
-        builder = builder.breakpoint(key, value);
-    }
-    for (key, value) in raw.theme.radii {
-        builder = builder.radius(key, value);
-    }
-    for (key, value) in raw.theme.widths {
-        builder = builder.width(key, value);
-    }
-    for (key, value) in raw.theme.heights {
-        builder = builder.height(key, value);
-    }
-    for (key, value) in raw.theme.font_families {
-        builder = builder.font_family(key, value);
-    }
-    for (key, value) in raw.theme.font_sizes {
-        builder = builder.font_size(key, value);
-    }
-    for (key, value) in raw.theme.line_heights {
-        builder = builder.line_height(key, value);
-    }
-    for (key, value) in raw.theme.letter_spacings {
-        builder = builder.letter_spacing(key, value);
-    }
-    for (key, value) in raw.theme.shadows {
-        builder = builder.shadow(key, value);
-    }
-    for (key, value) in raw.theme.durations {
-        builder = builder.duration(key, value);
-    }
-    for (key, value) in raw.theme.easings {
-        builder = builder.ease(key, value);
-    }
-    for (key, value) in raw.theme.z_indices {
-        builder = builder.z_index(key, value);
-    }
+    theme_tokens!(colors, color);
+    theme_tokens!(spacing, spacing);
+    theme_tokens!(breakpoints, breakpoint);
+    theme_tokens!(radii, radius);
+    theme_tokens!(widths, width);
+    theme_tokens!(heights, height);
+    theme_tokens!(font_families, font_family);
+    theme_tokens!(font_sizes, font_size);
+    theme_tokens!(line_heights, line_height);
+    theme_tokens!(letter_spacings, letter_spacing);
+    theme_tokens!(shadows, shadow);
+    theme_tokens!(durations, duration);
+    theme_tokens!(easings, ease);
+    theme_tokens!(z_indices, z_index);
     for (namespace, values) in raw.theme.custom {
         for (key, value) in values {
-            builder = builder.token(namespace.clone(), key, value);
+            builder = builder.token(namespace.clone(), key.clone(), value.clone());
+            overlay = overlay.token(namespace.clone(), key, value);
         }
     }
     let mut utilities = UtilityRegistry::default();
@@ -375,6 +374,7 @@ pub fn parse_json(input: &str) -> Result<ConfigFile, ConfigError> {
     let config = ConfigFile {
         preset,
         theme: builder.build(),
+        theme_overlay: overlay.build(),
         utilities,
         variants,
         serialization_mode: mode,
@@ -392,6 +392,7 @@ pub fn parse_css(input: &str) -> Result<ConfigFile, ConfigError> {
     let input = strip_css_comments(input)?;
     validate_css_surface(&input)?;
     let mut builder = Theme::builder();
+    let mut overlay = ThemeBuilder::empty();
     for block in named_blocks(&input, "theme")? {
         for (property, value) in css_declarations(block)? {
             let Some(property) = property.strip_prefix("--") else {
@@ -401,6 +402,7 @@ pub fn parse_css(input: &str) -> Result<ConfigFile, ConfigError> {
             };
             let (namespace, key) = theme_variable(property);
             builder = set_theme_token(builder, &namespace, &key, &value);
+            overlay = set_theme_token(overlay, &namespace, &key, &value);
         }
     }
 
@@ -452,6 +454,7 @@ pub fn parse_css(input: &str) -> Result<ConfigFile, ConfigError> {
     let config = ConfigFile {
         preset: CompatibilityPreset::UtilityCss,
         theme: builder.build(),
+        theme_overlay: overlay.build(),
         utilities,
         variants,
         serialization_mode: CssSerializationMode::Minified,
@@ -507,6 +510,14 @@ pub fn load(path: impl AsRef<Path>) -> Result<ConfigFile, ConfigError> {
     } else {
         parse_json(&input)
     }
+}
+
+fn merge_theme(base: &Theme, overlay: &Theme) -> Theme {
+    let mut builder = ThemeBuilder::empty();
+    for token in base.tokens().into_iter().chain(overlay.tokens()) {
+        builder = set_theme_token(builder, &token.namespace, &token.key, &token.value);
+    }
+    builder.build()
 }
 
 fn set_theme_token(builder: ThemeBuilder, namespace: &str, key: &str, value: &str) -> ThemeBuilder {
@@ -1275,6 +1286,38 @@ mod tests {
         assert_eq!(config.preset(), CompatibilityPreset::TailwindV4Subset);
         assert!(config.utilities().contains("content-center"));
         assert!(config.variants().get("motion-safe").is_some());
+    }
+
+    #[test]
+    fn plugin_extension_overlays_only_authored_plugin_theme_tokens() {
+        let mut base = parse_json(
+            r##"{
+                "preset": "tailwind-v4-subset",
+                "theme": { "colors": { "brand": "blue" } }
+            }"##,
+        )
+        .expect("base config is valid");
+        let plugin = parse_json(
+            r##"{
+                "theme": { "colors": { "plugin": "rebeccapurple" } },
+                "utilities": {
+                    "plugin-card": {
+                        "type": "static",
+                        "property": "display",
+                        "value": "grid",
+                        "order": 10
+                    }
+                }
+            }"##,
+        )
+        .expect("plugin config is valid");
+
+        base.extend_with_plugin(&plugin);
+
+        assert_eq!(base.theme().color("plugin"), Some("rebeccapurple"));
+        assert_eq!(base.theme().color("brand"), Some("blue"));
+        assert_eq!(base.theme().color("red-500"), Some("oklch(63.7% 0.237 25.331)"));
+        assert!(base.utilities().contains("plugin-card"));
     }
 
     #[test]

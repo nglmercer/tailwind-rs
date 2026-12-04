@@ -59,6 +59,24 @@ composite utility bundle. Neither form evaluates host code.
 The same parser validates custom-property names, balanced blocks, comments, and UTF-8 without
 executing host code.
 
+Authored stylesheets also support deterministic build-time discovery directives:
+
+```css
+@plugin "./utilitycss.plugin.json";
+@source "../src";
+@source inline("flex items-center");
+```
+
+`@plugin` references another declarative JSON or CSS configuration file. Plugin utilities and
+variants are merged in stylesheet then directive order, with later entries replacing same-named
+entries. Only theme tokens explicitly authored by the plugin are overlaid; a plugin MUST NOT change
+the project's preset, browser target, output mode, or execute host code. `@source` paths are resolved
+relative to the stylesheet by the CLI and scanned recursively for candidates. `inline(...)` content
+is scanned as an additional in-memory source. Negated `@source` forms are intentionally rejected by
+the deterministic extractor. Build directives are compile-time input and are removed from emitted
+authored CSS. N-API and WASM stylesheet results expose the parsed plugin/source metadata so host
+adapters can apply the same runtime-independent policy without reimplementing directive parsing.
+
 ## Structured configuration
 
 A serializable JSON/TOML configuration MAY also exist.

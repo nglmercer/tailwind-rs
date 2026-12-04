@@ -68,6 +68,14 @@ export interface JsDiagnostic {
   suggestions: Array<string>
 }
 
+/** A source-discovery directive returned across the N-API boundary. */
+export interface JsSourceDirective {
+  /** Directive kind: `path` or `inline`. */
+  kind: string
+  /** Path or inline source text. */
+  value: string
+}
+
 /** Build counters returned across the N-API boundary. */
 export interface JsStats {
   /** Number of source units scanned on updates. */
@@ -94,4 +102,8 @@ export interface JsStylesheetResult {
   css: string
   /** Structured stylesheet and composition diagnostics. */
   diagnostics: Array<JsDiagnostic>
+  /** Declarative plugin configuration paths declared by the stylesheet. */
+  plugins: Array<string>
+  /** Explicit source-discovery directives declared by the stylesheet. */
+  sources: Array<JsSourceDirective>
 }

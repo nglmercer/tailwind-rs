@@ -15,7 +15,7 @@ use utilitycss_css_ir::{BrowserTarget, CssSerializationMode};
 use utilitycss_extractor::{extract_for_framework, Framework};
 use utilitycss_scanner::ExtractionMode;
 use utilitycss_span::{validate_source_len, SourceId, Span};
-use utilitycss_stylesheet::{transform_stylesheet, StylesheetInput};
+use utilitycss_stylesheet::{transform_stylesheet, SourceDirective, StylesheetInput};
 use utilitycss_swc::{extract as extract_swc, SourceKind as SwcSourceKind};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::UtilityRegistry;
@@ -43,9 +43,17 @@ struct WasmDiagnostic {
 }
 
 #[derive(Serialize)]
+struct WasmSourceDirective {
+    kind: &'static str,
+    value: String,
+}
+
+#[derive(Serialize)]
 struct WasmStylesheetResult {
     css: String,
     diagnostics: Vec<WasmDiagnostic>,
+    plugins: Vec<String>,
+    sources: Vec<WasmSourceDirective>,
 }
 
 /// Build work counters serialized with the same camel-case keys as the N-API adapter.
@@ -293,6 +301,20 @@ impl WasmCompiler {
         serde_wasm_bindgen::to_value(&WasmStylesheetResult {
             css: output.css().to_owned(),
             diagnostics,
+            plugins: output.build_directives().plugins.clone(),
+            sources: output
+                .build_directives()
+                .sources
+                .iter()
+                .map(|source| match source {
+                    SourceDirective::Path(value) => {
+                        WasmSourceDirective { kind: "path", value: value.clone() }
+                    }
+                    SourceDirective::Inline(value) => {
+                        WasmSourceDirective { kind: "inline", value: value.clone() }
+                    }
+                })
+                .collect(),
         })
         .map_err(|error| JsValue::from_str(&error.to_string()))
     }

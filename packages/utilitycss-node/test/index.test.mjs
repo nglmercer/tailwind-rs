@@ -79,7 +79,9 @@ test("normalizes the native stylesheet transformation result", () => {
           start: 10,
           end: 16,
           help: "fixture help"
-        }]
+        }],
+        plugins: ["./plugin.json"],
+        sources: [{ kind: "path", value: "../src" }, { kind: "inline", value: "flex" }]
       };
     }
   }
@@ -96,6 +98,8 @@ test("normalizes the native stylesheet transformation result", () => {
     end: 16,
     help: "fixture help"
   }]);
+  assert.deepEqual(result.plugins, ["./plugin.json"]);
+  assert.deepEqual(result.sources, [{ kind: "path", value: "../src" }, { kind: "inline", value: "flex" }]);
 });
 
 test("forwards semantic class merging", () => {

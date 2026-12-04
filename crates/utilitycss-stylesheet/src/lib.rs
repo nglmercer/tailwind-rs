@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use std::fmt;
+use std::{error::Error, fmt};
 
 use cssparser::{Parser, ParserInput};
 use utilitycss_compiler::{
@@ -58,19 +58,210 @@ impl StylesheetInput {
     }
 }
 
+/// A source-discovery directive declared by an authored stylesheet.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SourceDirective {
+    /// Scan a file or directory path relative to the stylesheet.
+    Path(String),
+    /// Scan inline text supplied by the directive.
+    Inline(String),
+}
+
+/// Build-time directives declared at stylesheet top level.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BuildDirectives {
+    /// Declarative plugin configuration paths relative to the stylesheet.
+    pub plugins: Vec<String>,
+    /// Explicit source-discovery directives.
+    pub sources: Vec<SourceDirective>,
+}
+
+/// An invalid `@plugin` or `@source` directive.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BuildDirectiveError {
+    message: String,
+    offset: usize,
+}
+
+impl BuildDirectiveError {
+    fn new(message: impl Into<String>, offset: usize) -> Self {
+        Self { message: message.into(), offset }
+    }
+
+    /// Returns the byte offset of the invalid directive.
+    #[must_use]
+    pub const fn offset(&self) -> usize {
+        self.offset
+    }
+}
+
+impl fmt::Display for BuildDirectiveError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.message)
+    }
+}
+
+impl Error for BuildDirectiveError {}
+
+/// Extracts top-level `@plugin` and `@source` build directives without evaluating them.
+///
+/// Supported forms are `@plugin "path";`, `@source "path";`, and
+/// `@source inline("text");`. Paths are resolved by the host adapter; this parser never reads the
+/// filesystem or executes plugin code.
+pub fn extract_build_directives(input: &str) -> Result<BuildDirectives, BuildDirectiveError> {
+    let mut directives = BuildDirectives::default();
+    for (offset, statement) in root_statements(input) {
+        let trimmed_start = leading_css_trivia_end(statement);
+        let trimmed = statement[trimmed_start..].trim();
+        let directive_offset = offset.saturating_add(trimmed_start);
+        if let Some(body) = directive_body(trimmed, "@plugin") {
+            directives.plugins.push(parse_string_argument(body, directive_offset, "@plugin")?);
+        } else if let Some(body) = directive_body(trimmed, "@source") {
+            if body.starts_with("inline(") && body.ends_with(')') {
+                let inner = body["inline(".len()..body.len().saturating_sub(1)].trim();
+                directives.sources.push(SourceDirective::Inline(parse_string_argument(
+                    inner,
+                    directive_offset,
+                    "@source inline()",
+                )?));
+            } else if body.starts_with("not ") || body.starts_with("not(") {
+                return Err(BuildDirectiveError::new(
+                    "@source negation is not supported by the deterministic extractor",
+                    directive_offset,
+                ));
+            } else {
+                directives.sources.push(SourceDirective::Path(parse_string_argument(
+                    body,
+                    directive_offset,
+                    "@source",
+                )?));
+            }
+        }
+    }
+    Ok(directives)
+}
+
+fn directive_body<'a>(statement: &'a str, keyword: &str) -> Option<&'a str> {
+    let body = statement.strip_prefix(keyword)?;
+    (body.chars().next().is_none_or(char::is_whitespace)).then(|| body.trim())
+}
+
+fn parse_string_argument(
+    body: &str,
+    offset: usize,
+    directive: &str,
+) -> Result<String, BuildDirectiveError> {
+    let mut input = ParserInput::new(body);
+    let mut parser = Parser::new(&mut input);
+    let value = parser
+        .expect_string_cloned()
+        .ok()
+        .filter(|_| parser.expect_exhausted().is_ok())
+        .ok_or_else(|| {
+            BuildDirectiveError::new(
+                format!("{directive} requires exactly one quoted string"),
+                offset,
+            )
+        })?;
+    if value.is_empty() {
+        return Err(BuildDirectiveError::new(
+            format!("{directive} requires a non-empty value"),
+            offset,
+        ));
+    }
+    Ok(value.to_string())
+}
+
+fn root_statements(input: &str) -> Vec<(usize, &str)> {
+    let mut result = Vec::new();
+    let mut start = 0;
+    let mut braces = 0_u32;
+    let mut parentheses = 0_u32;
+    let mut brackets = 0_u32;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut comment = false;
+    let mut cursor = 0;
+    while cursor < input.len() {
+        let character = input[cursor..].chars().next().expect("cursor is a UTF-8 boundary");
+        let width = character.len_utf8();
+        if comment {
+            if input[cursor..].starts_with("*/") {
+                comment = false;
+                cursor += 2;
+            } else {
+                cursor += width;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            cursor += width;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            cursor += width;
+            continue;
+        }
+        if input[cursor..].starts_with("/*") {
+            comment = true;
+            cursor += 2;
+            continue;
+        }
+        if let Some(active) = quote {
+            if character == active {
+                quote = None;
+            }
+            cursor += width;
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '(' => parentheses = parentheses.saturating_add(1),
+            ')' => parentheses = parentheses.saturating_sub(1),
+            '[' => brackets = brackets.saturating_add(1),
+            ']' => brackets = brackets.saturating_sub(1),
+            '{' => braces = braces.saturating_add(1),
+            '}' => {
+                braces = braces.saturating_sub(1);
+                if braces == 0 {
+                    start = cursor + width;
+                }
+            }
+            ';' if braces == 0 && parentheses == 0 && brackets == 0 => {
+                result.push((start, &input[start..cursor]));
+                start = cursor + width;
+            }
+            _ => {}
+        }
+        cursor += width;
+    }
+    if start < input.len() {
+        result.push((start, &input[start..]));
+    }
+    result
+}
+
 /// Result of transforming one stylesheet.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StylesheetOutput {
     css: String,
     diagnostics: Vec<Diagnostic>,
     uses_composable_reset: bool,
+    build_directives: BuildDirectives,
 }
 
 impl StylesheetOutput {
     /// Creates a stylesheet result.
     #[must_use]
     pub fn new(css: String, diagnostics: Vec<Diagnostic>) -> Self {
-        Self { css, diagnostics, uses_composable_reset: false }
+        Self {
+            css,
+            diagnostics,
+            uses_composable_reset: false,
+            build_directives: BuildDirectives::default(),
+        }
     }
 
     /// Records whether the output includes a composable custom-property reset.
@@ -96,6 +287,19 @@ impl StylesheetOutput {
     #[must_use]
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// Returns build-time plugin and source directives declared by the stylesheet.
+    #[must_use]
+    pub const fn build_directives(&self) -> &BuildDirectives {
+        &self.build_directives
+    }
+
+    /// Records extracted build-time directives.
+    #[must_use]
+    pub fn with_build_directives(mut self, build_directives: BuildDirectives) -> Self {
+        self.build_directives = build_directives;
+        self
     }
 
     /// Consumes the result and returns its CSS and diagnostics.
@@ -128,9 +332,34 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         return StylesheetOutput::new(content, diagnostics);
     }
 
+    let may_have_build_directives =
+        content.as_bytes().windows("@plugin".len()).any(|window| window == b"@plugin")
+            || content.as_bytes().windows("@source".len()).any(|window| window == b"@source");
+    let build_directives = if may_have_build_directives {
+        match extract_build_directives(&content) {
+            Ok(directives) => directives,
+            Err(error) => {
+                diagnostics.push(stylesheet_diagnostic(
+                    "stylesheet.invalid-build-directive",
+                    error.to_string(),
+                    source.clone(),
+                    span_for_offset(&content, error.offset()),
+                    Some("use @plugin or @source with exactly one quoted string"),
+                ));
+                return StylesheetOutput::new(content, diagnostics);
+            }
+        }
+    } else {
+        BuildDirectives::default()
+    };
+    let has_build_directives =
+        !build_directives.plugins.is_empty() || !build_directives.sources.is_empty();
+
     // Keep the common no-apply path allocation-free and preserve authored formatting exactly.
-    if !content.as_bytes().windows("@apply".len()).any(|window| window == b"@apply") {
-        return StylesheetOutput::new(content, diagnostics);
+    if !content.as_bytes().windows("@apply".len()).any(|window| window == b"@apply")
+        && !has_build_directives
+    {
+        return StylesheetOutput::new(content, diagnostics).with_build_directives(build_directives);
     }
 
     if let Err(error) = validate_css_tokens(&content) {
@@ -198,13 +427,15 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             reset_document.to_css(mode)
         );
     }
-    StylesheetOutput::new(css, transformer.diagnostics).with_composable_reset(
-        transformer.uses_filter_custom_properties
-            || transformer.uses_transform_custom_properties
-            || transformer.uses_ring_custom_properties
-            || transformer.uses_mask_custom_properties
-            || transformer.uses_contain_custom_properties,
-    )
+    StylesheetOutput::new(css, transformer.diagnostics)
+        .with_composable_reset(
+            transformer.uses_filter_custom_properties
+                || transformer.uses_transform_custom_properties
+                || transformer.uses_ring_custom_properties
+                || transformer.uses_mask_custom_properties
+                || transformer.uses_contain_custom_properties,
+        )
+        .with_build_directives(build_directives)
 }
 
 fn leading_charset_prefix_len(css: &str) -> usize {
@@ -301,6 +532,11 @@ fn parse_nodes(
                         Some("move @apply into a non-nested style rule"),
                     ));
                 }
+                let raw = if matches!(scope, ScopeKind::Root) && is_build_directive_statement(raw) {
+                    &raw[..leading_css_trivia_end(raw)]
+                } else {
+                    raw
+                };
                 nodes.push(Node::Statement(raw.to_owned()));
                 cursor = item_end;
             }
@@ -437,12 +673,20 @@ fn parse_items(
     Ok(items)
 }
 
+fn is_build_directive_statement(raw: &str) -> bool {
+    let trimmed = trim_leading_css_trivia(raw);
+    directive_body(trimmed, "@plugin").is_some() || directive_body(trimmed, "@source").is_some()
+}
+
 fn transform_statement(
     transformer: &mut Transformer<'_>,
     raw: &str,
     offset: usize,
     scope: ScopeKind,
 ) -> BodyItem {
+    if matches!(scope, ScopeKind::Root) && is_build_directive_statement(raw) {
+        return BodyItem::Statement(raw[..leading_css_trivia_end(raw)].to_owned());
+    }
     if !is_apply_statement(raw) {
         return BodyItem::Statement(raw.to_owned());
     }
@@ -1237,11 +1481,36 @@ mod tests {
     use utilitycss_compiler::{BrowserTarget, Compiler, CompilerConfig};
     use utilitycss_span::{SourceId, Span};
 
-    use super::{transform_stylesheet, StylesheetInput};
+    use super::{extract_build_directives, transform_stylesheet, SourceDirective, StylesheetInput};
 
     fn transform(css: &str) -> super::StylesheetOutput {
         let mut compiler = Compiler::new(CompilerConfig::new());
         transform_stylesheet(&mut compiler, StylesheetInput::new(SourceId::new("styles.css"), css))
+    }
+
+    #[test]
+    fn extracts_and_removes_build_directives_without_apply() {
+        let output = transform(
+            "@plugin \"./plugin.json\";\n@source \"../src\";\n@source inline(\"flex p-4\");\n.rule { color: red; }",
+        );
+
+        assert_eq!(output.build_directives().plugins, vec!["./plugin.json"]);
+        assert_eq!(
+            output.build_directives().sources,
+            vec![
+                SourceDirective::Path("../src".to_owned()),
+                SourceDirective::Inline("flex p-4".to_owned()),
+            ]
+        );
+        assert!(!output.css().contains("@plugin"));
+        assert!(!output.css().contains("@source"));
+        assert!(output.css().contains(".rule"));
+    }
+
+    #[test]
+    fn rejects_malformed_build_directives() {
+        assert!(extract_build_directives("@plugin ./plugin.json;").is_err());
+        assert!(extract_build_directives("@source not \"../src\";").is_err());
     }
 
     #[test]

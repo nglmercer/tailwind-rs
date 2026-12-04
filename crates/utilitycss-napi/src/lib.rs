@@ -14,7 +14,7 @@ use utilitycss_diagnostics::Severity;
 use utilitycss_extractor::{extract_for_framework, Framework};
 use utilitycss_scanner::ExtractionMode;
 use utilitycss_span::{validate_source_len, SourceId, Span};
-use utilitycss_stylesheet::{transform_stylesheet, StylesheetInput};
+use utilitycss_stylesheet::{transform_stylesheet, SourceDirective, StylesheetInput};
 use utilitycss_swc::{extract as extract_swc, SourceKind as SwcSourceKind};
 use utilitycss_theme::Theme;
 use utilitycss_utilities::UtilityRegistry;
@@ -87,6 +87,15 @@ pub struct JsBuildResult {
     pub stats: JsStats,
 }
 
+/// A source-discovery directive returned across the N-API boundary.
+#[napi(object)]
+pub struct JsSourceDirective {
+    /// Directive kind: `path` or `inline`.
+    pub kind: String,
+    /// Path or inline source text.
+    pub value: String,
+}
+
 /// A stylesheet transformation result returned across the N-API boundary.
 #[napi(object)]
 pub struct JsStylesheetResult {
@@ -94,6 +103,10 @@ pub struct JsStylesheetResult {
     pub css: String,
     /// Structured stylesheet and composition diagnostics.
     pub diagnostics: Vec<JsDiagnostic>,
+    /// Declarative plugin configuration paths declared by the stylesheet.
+    pub plugins: Vec<String>,
+    /// Explicit source-discovery directives declared by the stylesheet.
+    pub sources: Vec<JsSourceDirective>,
 }
 
 /// A reusable JavaScript-facing compiler instance.
@@ -302,6 +315,20 @@ impl Compiler {
         JsStylesheetResult {
             css: output.css().to_owned(),
             diagnostics: output.diagnostics().iter().map(js_diagnostic).collect(),
+            plugins: output.build_directives().plugins.clone(),
+            sources: output
+                .build_directives()
+                .sources
+                .iter()
+                .map(|source| match source {
+                    SourceDirective::Path(value) => {
+                        JsSourceDirective { kind: "path".to_owned(), value: value.clone() }
+                    }
+                    SourceDirective::Inline(value) => {
+                        JsSourceDirective { kind: "inline".to_owned(), value: value.clone() }
+                    }
+                })
+                .collect(),
         }
     }
 }

@@ -407,14 +407,19 @@ pub fn parse_css(input: &str) -> Result<ConfigFile, ConfigError> {
     let mut utilities = UtilityRegistry::default();
     for (index, (name, block)) in named_named_blocks(&input, "utility")?.into_iter().enumerate() {
         let declarations = css_declarations(block)?;
-        if declarations.len() != 1 {
+        if declarations.is_empty() {
             return Err(ConfigError::InvalidCss(format!(
-                "@utility `{name}` must contain exactly one declaration"
+                "@utility `{name}` must contain at least one declaration"
             )));
         }
-        let (property, value) = declarations.into_iter().next().unwrap_or_default();
         let order = u16::try_from(500_usize.saturating_add(index)).unwrap_or(u16::MAX);
-        utilities.register(name, UtilityDefinition::static_declaration(property, value, order));
+        let definition = if declarations.len() == 1 {
+            let (property, value) = declarations.into_iter().next().unwrap_or_default();
+            UtilityDefinition::static_declaration(property, value, order)
+        } else {
+            UtilityDefinition::composite(declarations, order)
+        };
+        utilities.register(name, definition);
     }
 
     let mut variants = VariantRegistry::default();
@@ -1313,6 +1318,11 @@ mod tests {
                     --text-shadow-lg: 0 6px 12px rgb(0 0 0 / 0.3);
                 }
                 @utility content-auto { content-visibility: auto; }
+                @utility card-composite {
+                    overflow: hidden;
+                    border-radius: 0.5rem;
+                    box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
+                }
                 @variant theme-midnight (&:where([data-theme="midnight"] *));
             "#,
         )
@@ -1324,6 +1334,18 @@ mod tests {
         assert_eq!(config.theme().token("drop-shadow", "md"), Some("0 8px 8px rgb(0 0 0 / 0.2)"));
         assert_eq!(config.theme().token("text-shadow", "lg"), Some("0 6px 12px rgb(0 0 0 / 0.3)"));
         assert!(config.utilities().contains("content-auto"));
+        let composite = config
+            .utilities()
+            .descriptor("card-composite")
+            .expect("composite utility descriptor exists");
+        assert_eq!(
+            composite
+                .emitted_properties
+                .iter()
+                .map(|property| property.as_str())
+                .collect::<Vec<_>>(),
+            ["overflow", "border-radius", "box-shadow"]
+        );
         assert!(config.variants().get("theme-midnight").is_some());
     }
 

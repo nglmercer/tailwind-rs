@@ -41,13 +41,20 @@ The parser should lower this into a typed compiled theme. Numeric spacing values
 explicit scale use `var(--spacing, fallback)`, so a project-defined `--spacing` still wins while the
 compiled fallback (`0.25rem` or the configured base token) keeps the declaration effective.
 
-The implemented CSS-first subset also accepts one-declaration `@utility` blocks and selector or
-at-rule `@variant` statements:
+The implemented CSS-first subset also accepts `@utility` blocks with one or more deterministic
+declarations, plus selector or at-rule `@variant` statements:
 
 ```css
 @utility content-auto { content-visibility: auto; }
+@utility card-composite {
+  overflow: hidden;
+  border-radius: 0.5rem;
+}
 @variant theme-midnight (&:where([data-theme="midnight"] *));
 ```
+
+A single-declaration utility compiles as a static utility; multiple declarations compile as a
+composite utility bundle. Neither form evaluates host code.
 
 The same parser validates custom-property names, balanced blocks, comments, and UTF-8 without
 executing host code.

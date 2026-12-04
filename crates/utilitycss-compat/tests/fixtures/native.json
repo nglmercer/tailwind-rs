@@ -4583,5 +4583,20 @@
     "profile": "native",
     "candidate": "text-shadow-initial",
     "expected_css": ".text-shadow-initial{--tw-text-shadow-color:initial;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "container-name-none",
+    "expected_css": ".container-name-none{container-name:none;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "container-name-main",
+    "expected_css": ".container-name-main{container-name:main;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "container-name-[sidebar_main]",
+    "expected_css": ".container-name-\\[sidebar_main\\]{container-name:sidebar main;}"
   }
 ]

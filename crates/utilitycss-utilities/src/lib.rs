@@ -508,6 +508,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
 
     for (name, property, namespace, negative, order) in [
         ("aspect", "aspect-ratio", ValueNamespace::Raw, false, 26),
+        ("container-name", "container-name", ValueNamespace::Raw, true, 31),
         ("columns", "columns", ValueNamespace::Number, false, 27),
         ("break-after", "break-after", ValueNamespace::Raw, false, 28),
         ("break-before", "break-before", ValueNamespace::Raw, false, 28),
@@ -4640,6 +4641,13 @@ pub fn resolve(
                     Some(&value),
                 ));
             }
+            if property == "container-name" && !valid_container_name(&value) {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::InvalidValue,
+                    family,
+                    Some(&value),
+                ));
+            }
             resolved_value = Some(resolved_value_for_namespace(value.clone(), namespace));
             let mask_image_css_wide_value =
                 (property == "mask-image" && is_css_wide_keyword(&value)).then(|| value.clone());
@@ -5630,6 +5638,16 @@ fn valid_number_or_percentage_value(value: &str) -> bool {
         .ok()
         .filter(|numeric| numeric.is_finite() && *numeric >= 0.0);
     numeric.is_some() || is_css_function_value(value)
+}
+
+fn valid_container_name(value: &str) -> bool {
+    value == "none"
+        || value.split_whitespace().all(|name| {
+            !name.is_empty()
+                && !matches!(name, "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default")
+                && !name.bytes().next().is_some_and(|byte| byte.is_ascii_digit())
+                && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
 }
 
 fn valid_perspective_value(value: &str) -> bool {

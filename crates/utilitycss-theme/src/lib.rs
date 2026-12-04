@@ -398,6 +398,25 @@ impl ThemeBuilder {
             builder = builder.width(key, value);
         }
         for (key, value) in [
+            ("3xs", "16rem"),
+            ("2xs", "18rem"),
+            ("xs", "20rem"),
+            ("sm", "24rem"),
+            ("md", "28rem"),
+            ("lg", "32rem"),
+            ("xl", "36rem"),
+            ("2xl", "42rem"),
+            ("3xl", "48rem"),
+            ("4xl", "56rem"),
+            ("5xl", "64rem"),
+            ("6xl", "72rem"),
+            ("7xl", "80rem"),
+            ("prose", "65ch"),
+            ("none", "none"),
+        ] {
+            builder = builder.token("max-width", key, value);
+        }
+        for (key, value) in [
             ("auto", "auto"),
             ("full", "100%"),
             ("screen", "100vh"),

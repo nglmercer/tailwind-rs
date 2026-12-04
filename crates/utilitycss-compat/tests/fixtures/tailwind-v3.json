@@ -421,6 +421,11 @@
   },
   {
     "profile": "tailwind-v3-subset",
+    "candidate": "max-w-prose",
+    "expected_css": ".max-w-prose{max-width:65ch;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
     "candidate": "align-sub",
     "expected_css": ".align-sub{vertical-align:sub;}"
   },
@@ -4158,5 +4163,15 @@
     "profile": "tailwind-v3-subset",
     "candidate": "xl:flex",
     "expected_css": "@media (min-width: 1280px){.xl\\:flex{display:flex;}}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "max-w-xs",
+    "expected_css": ".max-w-xs{max-width:20rem;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "max-w-none",
+    "expected_css": ".max-w-none{max-width:none;}"
   }
 ]

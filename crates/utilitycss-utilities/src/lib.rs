@@ -5721,15 +5721,19 @@ fn size_value(
         }
         ValueAst::Named(key) => {
             let token = match dimension {
-                Dimension::Width | Dimension::MinWidth | Dimension::MaxWidth => {
-                    theme.spacing(key).or_else(|| theme.width(key)).or_else(|| {
+                Dimension::Width | Dimension::MinWidth | Dimension::MaxWidth => theme
+                    .spacing(key)
+                    .or_else(|| {
+                        (family == "max-w").then(|| theme.token("max-width", key)).flatten()
+                    })
+                    .or_else(|| theme.width(key))
+                    .or_else(|| {
                         (family == "max-w")
                             .then(|| {
                                 key.strip_prefix("screen-").and_then(|key| theme.breakpoint(key))
                             })
                             .flatten()
-                    })
-                }
+                    }),
                 Dimension::Height | Dimension::MinHeight | Dimension::MaxHeight => {
                     theme.spacing(key).or_else(|| theme.height(key))
                 }
@@ -7058,6 +7062,20 @@ mod tests {
             .emitted_properties
             .iter()
             .any(|property| property.0 == "border-radius"));
+    }
+
+    #[test]
+    fn max_width_tokens_do_not_leak_into_width() {
+        let registry = UtilityRegistry::default();
+        let theme =
+            Theme::builder().width("prose", "10rem").token("max-width", "prose", "65ch").build();
+
+        let max_width = resolve(&parse("max-w-prose").expect("valid candidate"), &theme, &registry)
+            .expect("max-width token resolves");
+        assert_eq!(max_width.declarations()[0].value(), "65ch");
+        let width = resolve(&parse("w-prose").expect("valid candidate"), &theme, &registry)
+            .expect("width token resolves");
+        assert_eq!(width.declarations()[0].value(), "10rem");
     }
 
     #[test]

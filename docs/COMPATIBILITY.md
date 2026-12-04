@@ -25,7 +25,8 @@ base-driven v4 numeric spacing), breakpoints, sizing keywords, radii, font famil
 line heights, tracking, version-appropriate max-width scales, box/inset/text shadows,
 durations, easings, and z-index tokens.
 They do not change the native candidate grammar, utility resolver semantics, cascade ordering,
-or compositional CSS output. User theme configuration is layered over the selected preset and
+or compositional CSS output. Named container queries are covered in both the native `cq-*`
+spellings and the compact `@*` alias spellings exercised by the fixtures. User theme configuration is layered over the selected preset and
 overrides individual tokens.
 
 These presets are scoped compatibility profiles, not drop-in Tailwind compatibility. Their

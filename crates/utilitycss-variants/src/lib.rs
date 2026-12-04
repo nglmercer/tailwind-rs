@@ -418,11 +418,13 @@ impl VariantRegistry {
             .variants()
             .iter()
             .map(|variant| match variant.kind() {
-                VariantKind::Named { name, value } => self
-                    .get(labeled_relational_variant(name).map_or(name, |(base, _)| base))
+                VariantKind::Named { name, value, modifier } => self
+                    .get(labeled_relational_variant(name, modifier).map_or(name, |(base, _)| base))
                     .map_or_else(
                         || {
-                            if let Some(order) = container_variant_order(name, value, theme) {
+                            if let Some(order) =
+                                container_variant_order(name, value, modifier, theme)
+                            {
                                 order
                             } else if theme.breakpoint(name).is_some() {
                                 breakpoint_order(name, theme)
@@ -629,14 +631,17 @@ fn apply_one(
             let prelude = safe_selector(&prelude, name)?;
             Ok(CssRule::at_rule(rule.order(), name, prelude, vec![rule]))
         }
-        VariantKind::Named { name, value } => {
-            if let Some((base, label)) = labeled_relational_variant(name) {
+        VariantKind::Named { name, value, modifier } => {
+            if let Some((base, label)) = labeled_relational_variant(name, modifier) {
                 let Some(definition) = registry.get(base) else {
                     return Err(VariantError::new(VariantErrorKind::UnknownVariant, name, None));
                 };
                 return apply_labeled_relational(name, base, label, definition, rule);
             }
             if let Some(definition) = registry.get(name) {
+                if modifier.is_some() {
+                    return Err(VariantError::new(VariantErrorKind::InvalidValue, name, modifier));
+                }
                 return apply_definition(name, definition, rule);
             }
             if let Some(value) = value {
@@ -660,8 +665,8 @@ fn apply_one(
                 if matches!(name, "min" | "max") {
                     return apply_width_variant(name, value, rule, theme);
                 }
-                if matches!(name, "cq" | "cq-max") {
-                    return apply_container_width_variant(name, value, rule, theme);
+                if matches!(name, "cq" | "cq-max" | "@" | "@max") {
+                    return apply_container_width_variant(name, value, modifier, rule, theme);
                 }
                 return Err(VariantError::new(
                     VariantErrorKind::InvalidValue,
@@ -669,11 +674,26 @@ fn apply_one(
                     Some(value.content()),
                 ));
             }
+            if let Some((container_name, width_name, key)) = named_container_variant(name, modifier)
+            {
+                return apply_named_container_width_variant(
+                    width_name,
+                    key,
+                    Some(container_name),
+                    rule,
+                    theme,
+                );
+            }
+            if modifier.is_some() {
+                return Err(VariantError::new(VariantErrorKind::UnknownVariant, name, modifier));
+            }
             if let Some(breakpoint) = name.strip_prefix("cq-max-") {
-                return apply_named_container_width_variant("cq-max", breakpoint, rule, theme);
+                return apply_named_container_width_variant(
+                    "cq-max", breakpoint, None, rule, theme,
+                );
             }
             if let Some(breakpoint) = name.strip_prefix("cq-") {
-                return apply_named_container_width_variant("cq", breakpoint, rule, theme);
+                return apply_named_container_width_variant("cq", breakpoint, None, rule, theme);
             }
             if let Some(breakpoint) = theme.breakpoint(name) {
                 let breakpoint = safe_selector(breakpoint, name)?;
@@ -794,10 +814,13 @@ fn append_subject_suffix(selector: &str, suffix: &str) -> String {
         .join(",")
 }
 
-fn labeled_relational_variant(name: &str) -> Option<(&str, &str)> {
-    let (base, label) = name.split_once('/')?;
-    ((base.starts_with("group-") || base.starts_with("peer-")) && !label.is_empty())
-        .then_some((base, label))
+fn labeled_relational_variant<'a>(
+    name: &'a str,
+    modifier: Option<&'a str>,
+) -> Option<(&'a str, &'a str)> {
+    let label = modifier?;
+    ((name.starts_with("group-") || name.starts_with("peer-")) && !label.is_empty())
+        .then_some((name, label))
 }
 
 fn escape_labeled_class(marker: &str, label: &str, name: &str) -> Result<String, VariantError> {
@@ -1002,6 +1025,7 @@ fn apply_width_variant(
 fn apply_container_width_variant(
     name: &str,
     value: ValueAst<'_>,
+    modifier: Option<&str>,
     rule: CssRule,
     theme: &Theme,
 ) -> Result<CssRule, VariantError> {
@@ -1024,31 +1048,81 @@ fn apply_container_width_variant(
             return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(numerator)))
         }
     };
-    apply_container_width_fragment(name, &width, rule)
+    let name = match name {
+        "@" => "cq",
+        "@max" => "cq-max",
+        name => name,
+    };
+    let container_name = if let Some(container_name) = modifier {
+        if !valid_container_name(container_name) {
+            return Err(VariantError::new(
+                VariantErrorKind::InvalidValue,
+                name,
+                Some(container_name),
+            ));
+        }
+        Some(container_name)
+    } else {
+        None
+    };
+    apply_container_width_fragment(name, &width, container_name, rule)
 }
 
 fn apply_named_container_width_variant(
     name: &str,
     key: &str,
+    container_name: Option<&str>,
     rule: CssRule,
     theme: &Theme,
 ) -> Result<CssRule, VariantError> {
     let width = resolve_width_value(name, key, theme)?;
-    apply_container_width_fragment(name, &width, rule)
+    apply_container_width_fragment(name, &width, container_name, rule)
 }
 
 fn apply_container_width_fragment(
     name: &str,
     width: &str,
+    container_name: Option<&str>,
     rule: CssRule,
 ) -> Result<CssRule, VariantError> {
     let width = safe_selector(width, name)?;
     if width.is_empty() {
         return Err(VariantError::new(VariantErrorKind::InvalidValue, name, Some(width)));
     }
-    let prelude =
+    let query =
         if name == "cq" { format!("(min-width: {width})") } else { format!("(width < {width})") };
+    let prelude = if let Some(container_name) = container_name {
+        format!("{container_name} {query}")
+    } else {
+        query
+    };
     Ok(CssRule::at_rule(rule.order(), "container", prelude, vec![rule]))
+}
+
+fn named_container_variant<'a>(
+    name: &'a str,
+    modifier: Option<&'a str>,
+) -> Option<(&'a str, &'static str, &'a str)> {
+    let container_name = modifier.filter(|name| valid_container_name(name))?;
+    if let Some(key) = name.strip_prefix("cq-max-") {
+        return (!key.is_empty()).then_some((container_name, "cq-max", key));
+    }
+    if let Some(key) = name.strip_prefix("cq-") {
+        return (!key.is_empty()).then_some((container_name, "cq", key));
+    }
+    if let Some(key) = name.strip_prefix("@max-") {
+        return (!key.is_empty()).then_some((container_name, "cq-max", key));
+    }
+    let key = name.strip_prefix('@')?;
+    (!key.is_empty() && !key.starts_with("max-")).then_some((container_name, "cq", key))
+}
+
+fn valid_container_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "none"
+        && !matches!(name, "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default")
+        && !name.bytes().next().is_some_and(|byte| byte.is_ascii_digit())
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn apply_named_width_variant(
@@ -1527,13 +1601,21 @@ fn rank_width_variant(width_variant: WidthVariant<'_>, theme: &Theme) -> u16 {
     responsive_width_order(width_variant.width, width_variant.is_max, theme)
 }
 
-fn container_variant_order(name: &str, value: Option<ValueAst<'_>>, theme: &Theme) -> Option<u16> {
+fn container_variant_order(
+    name: &str,
+    value: Option<ValueAst<'_>>,
+    modifier: Option<&str>,
+    theme: &Theme,
+) -> Option<u16> {
+    let normalized = named_container_variant(name, modifier)
+        .map_or_else(|| name.to_owned(), |(_, width_name, key)| format!("{width_name}-{key}"));
+    let name = normalized.as_str();
     let (is_max, key) = if let Some(value) = value {
-        if !matches!(name, "cq" | "cq-max") {
+        if !matches!(name, "cq" | "cq-max" | "@" | "@max") {
             return None;
         }
         match value {
-            ValueAst::Named(key) => (name == "cq-max", key),
+            ValueAst::Named(key) => (matches!(name, "cq-max" | "@max"), key),
             ValueAst::Arbitrary { .. }
             | ValueAst::TypedArbitrary { .. }
             | ValueAst::CustomProperty { .. } => return Some(500),
@@ -1577,10 +1659,11 @@ pub fn container_width_constraint_ordering(
 ) -> ContainerWidthOrder {
     let mut ordering = CONTAINER_WIDTH_ORDER_ZERO;
     for variant in candidate.variants() {
-        let VariantKind::Named { name, value } = variant.kind() else {
+        let VariantKind::Named { name, value, modifier } = variant.kind() else {
             continue;
         };
-        let Some((is_max, unit, magnitude)) = container_width_key(name, value, theme) else {
+        let Some((is_max, unit, magnitude)) = container_width_key(name, value, modifier, theme)
+        else {
             continue;
         };
         if is_max {
@@ -1596,10 +1679,14 @@ pub fn container_width_constraint_ordering(
 fn container_width_key(
     name: &str,
     value: Option<ValueAst<'_>>,
+    modifier: Option<&str>,
     theme: &Theme,
 ) -> Option<(bool, usize, u32)> {
+    let normalized = named_container_variant(name, modifier)
+        .map_or_else(|| name.to_owned(), |(_, width_name, key)| format!("{width_name}-{key}"));
+    let name = normalized.as_str();
     let (is_max, width, theme_key) = if let Some(value) = value {
-        if !matches!(name, "cq" | "cq-max") {
+        if !matches!(name, "cq" | "cq-max" | "@" | "@max") {
             return None;
         }
         let width = match value {
@@ -1610,7 +1697,7 @@ fn container_width_key(
                 decode_arbitrary(content).ok()?
             }
         };
-        (name == "cq-max", width, false)
+        (matches!(name, "cq-max" | "@max"), width, false)
     } else if let Some(key) = name.strip_prefix("cq-max-") {
         (true, key.to_owned(), true)
     } else {
@@ -1666,7 +1753,7 @@ pub fn width_variant_ordering(
     let mut lower = None;
     let mut upper = None;
     for variant in candidate.variants() {
-        let VariantKind::Named { name, value } = variant.kind() else {
+        let VariantKind::Named { name, value, .. } = variant.kind() else {
             continue;
         };
         if registry.get(name).is_some() {
@@ -1750,6 +1837,23 @@ mod tests {
             ("cq-md:p-4", "@container (min-width: 768px){.hover\\:bg-red-500{color:red;}}"),
             ("cq-max-md:p-4", "@container (width < 768px){.hover\\:bg-red-500{color:red;}}"),
             ("cq-[30rem]:p-4", "@container (min-width: 30rem){.hover\\:bg-red-500{color:red;}}"),
+            (
+                "cq-md/main:p-4",
+                "@container main (min-width: 768px){.hover\\:bg-red-500{color:red;}}",
+            ),
+            (
+                "cq-max-md/sidebar:p-4",
+                "@container sidebar (width < 768px){.hover\\:bg-red-500{color:red;}}",
+            ),
+            (
+                "cq-[30rem]/main:p-4",
+                "@container main (min-width: 30rem){.hover\\:bg-red-500{color:red;}}",
+            ),
+            ("@md/main:p-4", "@container main (min-width: 768px){.hover\\:bg-red-500{color:red;}}"),
+            (
+                "@max-[30rem]/main:p-4",
+                "@container main (width < 30rem){.hover\\:bg-red-500{color:red;}}",
+            ),
         ] {
             let parsed = parse(candidate).expect("container variant is valid");
             let rule = apply(&parsed, base_rule(), &Theme::default(), &VariantRegistry::new())
@@ -1757,6 +1861,16 @@ mod tests {
             let mut document = utilitycss_css_ir::CssDocument::new();
             document.push(rule);
             assert_eq!(document.to_css(CssSerializationMode::Minified), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_container_names_and_unsupported_variant_modifiers() {
+        for candidate in ["cq-md/none:p-4", "cq-md/1bad:p-4", "hover/item:p-4"] {
+            let parsed = parse(candidate).expect("candidate syntax is valid");
+            assert!(
+                apply(&parsed, base_rule(), &Theme::default(), &VariantRegistry::new()).is_err()
+            );
         }
     }
 

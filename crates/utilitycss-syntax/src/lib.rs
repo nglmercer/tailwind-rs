@@ -13,7 +13,7 @@ use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{SourceId, Span};
 
 /// Version of the native candidate grammar implemented by this crate.
-pub const GRAMMAR_VERSION: u16 = 1;
+pub const GRAMMAR_VERSION: u16 = 2;
 
 /// Returns the byte index where the first compound selector subject ends.
 ///
@@ -251,6 +251,8 @@ pub enum VariantKind<'source> {
         name: &'source str,
         /// The optional variant value.
         value: Option<ValueAst<'source>>,
+        /// An optional slash-separated variant modifier, such as a container or group label.
+        modifier: Option<&'source str>,
     },
     /// An arbitrary selector variant such as `[&>*]`.
     Arbitrary {
@@ -269,9 +271,10 @@ pub enum VariantKind<'source> {
 impl<'source> VariantKind<'source> {
     fn to_owned(self) -> VariantKindOwned {
         match self {
-            Self::Named { name, value } => VariantKindOwned::Named {
+            Self::Named { name, value, modifier } => VariantKindOwned::Named {
                 name: name.to_owned(),
                 value: value.map(ValueAst::to_owned),
+                modifier: modifier.map(str::to_owned),
             },
             Self::Arbitrary { selector } => {
                 VariantKindOwned::ArbitrarySelector { selector: selector.to_owned() }
@@ -293,6 +296,8 @@ pub enum VariantKindOwned {
         name: String,
         /// Optional value.
         value: Option<ValueAstOwned>,
+        /// Optional slash-separated variant modifier.
+        modifier: Option<String>,
     },
     /// An arbitrary selector variant.
     ArbitrarySelector {
@@ -734,7 +739,11 @@ pub fn parse_bytes(candidate: &[u8]) -> Result<CandidateAst<'_>, ParseError> {
 }
 
 fn parse_variant(segment: &str) -> Result<VariantAst<'_>, ParseError> {
-    if segment.starts_with('[') {
+    let (base_segment, modifier) = split_modifier(segment);
+    if modifier == Some("") {
+        return Err(ParseError::new(ParseErrorKind::MissingValue, segment.len()));
+    }
+    if base_segment.starts_with('[') {
         let closing = matching_bracket(segment, 0)?;
         if closing + 1 != segment.len() {
             return Err(ParseError::new(ParseErrorKind::UnexpectedTrailingCharacters, closing + 1));
@@ -742,7 +751,7 @@ fn parse_variant(segment: &str) -> Result<VariantAst<'_>, ParseError> {
         if closing == 1 {
             return Err(ParseError::new(ParseErrorKind::EmptyArbitraryValue, 1));
         }
-        let content = &segment[1..closing];
+        let content = &base_segment[1..closing];
         if content.starts_with('@') {
             let (name, prelude) = split_at_rule(content)
                 .ok_or_else(|| ParseError::new(ParseErrorKind::MissingName, 1))?;
@@ -754,24 +763,35 @@ fn parse_variant(segment: &str) -> Result<VariantAst<'_>, ParseError> {
         return Ok(VariantAst { raw: segment, kind: VariantKind::Arbitrary { selector: content } });
     }
 
-    if let Some(value_start) =
-        find_top_level_sequence(segment, "-[").or_else(|| find_top_level_sequence(segment, "-("))
-    {
-        let name = &segment[..value_start];
-        if name.is_empty() {
-            return Err(ParseError::new(ParseErrorKind::MissingName, 0));
-        }
-        let value = parse_value_exact(segment, value_start + 1)?;
+    if base_segment.starts_with("@[") {
+        let value = parse_value_exact(base_segment, 1)?;
         return Ok(VariantAst {
             raw: segment,
-            kind: VariantKind::Named { name, value: Some(value) },
+            kind: VariantKind::Named { name: "@", value: Some(value), modifier },
         });
     }
 
-    if segment.is_empty() {
+    if let Some(value_start) = find_top_level_sequence(base_segment, "-[")
+        .or_else(|| find_top_level_sequence(base_segment, "-("))
+    {
+        let name = &base_segment[..value_start];
+        if name.is_empty() {
+            return Err(ParseError::new(ParseErrorKind::MissingName, 0));
+        }
+        let value = parse_value_exact(base_segment, value_start + 1)?;
+        return Ok(VariantAst {
+            raw: segment,
+            kind: VariantKind::Named { name, value: Some(value), modifier },
+        });
+    }
+
+    if base_segment.is_empty() {
         return Err(ParseError::new(ParseErrorKind::MissingName, 0));
     }
-    Ok(VariantAst { raw: segment, kind: VariantKind::Named { name: segment, value: None } })
+    Ok(VariantAst {
+        raw: segment,
+        kind: VariantKind::Named { name: base_segment, value: None, modifier },
+    })
 }
 
 fn parse_utility(segment: &str) -> Result<UtilityAst<'_>, ParseError> {
@@ -1563,12 +1583,38 @@ mod tests {
             VariantKind::Named {
                 name: "min",
                 value: Some(ValueAst::CustomProperty { name: "--width", .. }),
+                modifier: None,
             }
         ));
 
         for invalid in ["bg-(brand)", "bg-(--brand", "bg-()", "bg-(length:brand)"] {
             assert!(parse(invalid).is_err(), "{invalid} must be rejected");
         }
+    }
+
+    #[test]
+    fn parses_variant_modifiers_outside_arbitrary_values() {
+        let named = parse("cq-md/main:p-4").expect("named container variant is valid");
+        assert!(matches!(
+            named.variants()[0].kind(),
+            VariantKind::Named { name: "cq-md", value: None, modifier: Some("main") }
+        ));
+
+        let arbitrary = parse("cq-[30rem]/main:p-4").expect("arbitrary container variant is valid");
+        assert!(matches!(
+            arbitrary.variants()[0].kind(),
+            VariantKind::Named {
+                name: "cq",
+                value: Some(ValueAst::Arbitrary { content: "30rem", .. }),
+                modifier: Some("main"),
+            }
+        ));
+
+        let labeled = parse("group-hover/sidebar:p-4").expect("labeled group variant is valid");
+        assert!(matches!(
+            labeled.variants()[0].kind(),
+            VariantKind::Named { name: "group-hover", value: None, modifier: Some("sidebar") }
+        ));
     }
 
     #[test]
@@ -1581,7 +1627,8 @@ mod tests {
             data.variants()[0].kind(),
             VariantKind::Named {
                 name: "data",
-                value: Some(ValueAst::Arbitrary { raw: "[state=open]", content: "state=open" })
+                value: Some(ValueAst::Arbitrary { raw: "[state=open]", content: "state=open" }),
+                modifier: None,
             }
         );
     }

@@ -478,7 +478,7 @@ mod tests {
             panic!("expected explanation response");
         };
         assert_eq!(result["status"], "Valid");
-        assert_eq!(result["grammar_version"], 1);
+        assert_eq!(result["grammar_version"], 2);
 
         let ProtocolResponse::Capabilities { result } =
             session.handle(ProtocolRequest::Capabilities).expect("capabilities succeed")

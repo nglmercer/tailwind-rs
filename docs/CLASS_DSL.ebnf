@@ -1,9 +1,11 @@
 (* utilitycss native candidate grammar, version 1 *)
 
 candidate             = [ "!" ] , { variant , ":" } , utility , [ "!" ] ;
-variant               = identifier , [ "-" , value ]
+variant               = variant-name , [ "-" , value ] , [ variant-modifier ]
+                      | "@" , value , [ variant-modifier ]
                       | "[" , arbitrary-selector , "]"
                       | "[" , "@" , at-rule-name , at-rule-prelude , "]" ;
+variant-modifier      = "/" , identifier ;
 utility               = arbitrary-property
                       | [ "-" ] , utility-family , [ "-" , value ] , [ "/" , value ] ;
 arbitrary-property    = "[" , css-property , ":" , css-value , "]" ;
@@ -21,6 +23,7 @@ typed-custom-property-value = "(" , type-hint , ":" , custom-property , ")" ;
 modifier              = "/" , value ;
 important             = "!" ;
 identifier            = identifier-character , { identifier-character } ;
+variant-name          = [ "@" ] , identifier ;
 utility-family        = identifier , { "-" , identifier } ;
 css-property          = custom-property | identifier , { "-" , identifier } ;
 custom-property       = "--" , identifier , { "-" , identifier } ;

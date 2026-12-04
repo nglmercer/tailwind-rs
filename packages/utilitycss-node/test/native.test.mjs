@@ -73,7 +73,7 @@ test("native adapter carries CSS-first config, extraction metadata, and browser 
   assert.ok(validation.alternatives.some(alternative => alternative.candidate === "bg-red-500"));
 
   const capabilities = compiler.capabilities();
-  assert.equal(capabilities.grammar_version, 1);
+  assert.equal(capabilities.grammar_version, 2);
   assert.ok(capabilities.utilities.length >= 400);
   assert.equal(capabilities.browser_target, "safari-15");
 });

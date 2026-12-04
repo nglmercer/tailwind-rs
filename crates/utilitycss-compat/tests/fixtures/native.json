@@ -4428,5 +4428,45 @@
     "profile": "native",
     "candidate": "wrap-normal",
     "expected_css": ".wrap-normal{overflow-wrap:normal;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "origin-center",
+    "expected_css": ".origin-center{transform-origin:center;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "perspective-origin-center",
+    "expected_css": ".perspective-origin-center{perspective-origin:center;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "col-2",
+    "expected_css": ".col-2{grid-column:2;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "row-2",
+    "expected_css": ".row-2{grid-row:2;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-position-center",
+    "expected_css": ".bg-position-center{background-position:center;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "bg-size-cover",
+    "expected_css": ".bg-size-cover{background-size:cover;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "tab-4",
+    "expected_css": ".tab-4{tab-size:4;}"
+  },
+  {
+    "profile": "native",
+    "candidate": "font-features-normal",
+    "expected_css": ".font-features-normal{font-feature-settings:normal;}"
   }
 ]

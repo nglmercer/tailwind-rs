@@ -599,6 +599,40 @@ const WIDTHS: &[(&str, &str)] = &[
     ("fit", "fit-content"),
 ];
 
+const V4_MAX_WIDTHS: &[(&str, &str)] = &[
+    ("3xs", "16rem"),
+    ("2xs", "18rem"),
+    ("xs", "20rem"),
+    ("sm", "24rem"),
+    ("md", "28rem"),
+    ("lg", "32rem"),
+    ("xl", "36rem"),
+    ("2xl", "42rem"),
+    ("3xl", "48rem"),
+    ("4xl", "56rem"),
+    ("5xl", "64rem"),
+    ("6xl", "72rem"),
+    ("7xl", "80rem"),
+    ("prose", "65ch"),
+    ("none", "none"),
+];
+
+const V3_MAX_WIDTHS: &[(&str, &str)] = &[
+    ("xs", "20rem"),
+    ("sm", "24rem"),
+    ("md", "28rem"),
+    ("lg", "32rem"),
+    ("xl", "36rem"),
+    ("2xl", "42rem"),
+    ("3xl", "48rem"),
+    ("4xl", "56rem"),
+    ("5xl", "64rem"),
+    ("6xl", "72rem"),
+    ("7xl", "80rem"),
+    ("prose", "65ch"),
+    ("none", "none"),
+];
+
 const HEIGHTS: &[(&str, &str)] = &[
     ("auto", "auto"),
     ("full", "100%"),
@@ -776,6 +810,13 @@ const V4_DROP_SHADOWS: &[(&str, &str)] = &[
     ("none", ""),
 ];
 
+const V4_INSET_SHADOWS: &[(&str, &str)] = &[
+    ("2xs", "inset 0 1px rgb(0 0 0 / 0.05)"),
+    ("xs", "inset 0 1px 1px rgb(0 0 0 / 0.05)"),
+    ("sm", "inset 0 2px 4px rgb(0 0 0 / 0.05)"),
+    ("none", "none"),
+];
+
 const V4_TEXT_SHADOWS: &[(&str, &str)] = &[
     ("2xs", "0px 1px 0px rgb(0 0 0 / 0.15)"),
     ("xs", "0px 1px 1px rgb(0 0 0 / 0.2)"),
@@ -836,6 +877,12 @@ pub(crate) fn tailwind_v4_theme_builder() -> ThemeBuilder {
     for &(key, value) in V4_SHADOWS {
         builder = builder.shadow(key, value);
     }
+    for &(key, value) in V4_MAX_WIDTHS {
+        builder = builder.token("max-width", key, value);
+    }
+    for &(key, value) in V4_INSET_SHADOWS {
+        builder = builder.token("inset-shadow", key, value);
+    }
     for &(key, value) in V4_DROP_SHADOWS {
         builder = builder.token("drop-shadow", key, value);
     }
@@ -873,6 +920,9 @@ pub(crate) fn tailwind_v3_theme_builder() -> ThemeBuilder {
     }
     for &(key, value) in V3_SHADOWS {
         builder = builder.shadow(key, value);
+    }
+    for &(key, value) in V3_MAX_WIDTHS {
+        builder = builder.token("max-width", key, value);
     }
     for &(key, value) in V3_DROP_SHADOWS {
         builder = builder.token("drop-shadow", key, value);

@@ -536,6 +536,7 @@ fn theme_variable(variable: &str) -> (String, String) {
         ("spacing-", "spacing"),
         ("radius-", "radius"),
         ("color-", "color"),
+        ("max-width-", "max-width"),
         ("width-", "width"),
         ("height-", "height"),
         ("drop-shadow-", "drop-shadow"),
@@ -1228,6 +1229,13 @@ mod tests {
         assert_eq!(v4.theme().spacing("px"), Some("1px"));
         assert_eq!(v4.theme().color("brand-600"), None);
         assert_eq!(v4.theme().token("text-shadow", "DEFAULT"), None);
+        assert_eq!(
+            v4.theme().token("inset-shadow", "sm"),
+            Some("inset 0 2px 4px rgb(0 0 0 / 0.05)")
+        );
+        assert_eq!(v4.theme().token("inset-shadow", "DEFAULT"), None);
+        assert_eq!(v4.theme().token("max-width", "3xs"), Some("16rem"));
+        assert_eq!(v4.theme().token("max-width", "prose"), Some("65ch"));
         assert_eq!(v4.theme().radius("full"), Some("calc(infinity * 1px)"));
         assert_eq!(v4.theme().line_height("5"), None);
 
@@ -1236,6 +1244,9 @@ mod tests {
         assert_eq!(v3.theme().breakpoint("sm"), Some("640px"));
         assert_eq!(v3.theme().radius("sm"), Some("0.125rem"));
         assert_eq!(v3.theme().token("text-shadow", "sm"), None);
+        assert_eq!(v3.theme().token("inset-shadow", "sm"), None);
+        assert_eq!(v3.theme().token("max-width", "3xs"), None);
+        assert_eq!(v3.theme().token("max-width", "prose"), Some("65ch"));
         assert_eq!(v3.theme().color("light-blue-500"), None);
         assert_eq!(v3.theme().line_height("5"), Some("1.25rem"));
         assert_eq!(v3.theme().spacing("5"), Some("1.25rem"));

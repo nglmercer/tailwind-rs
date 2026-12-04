@@ -22,7 +22,8 @@ A compatibility preset may define:
 The `tailwind-v4-subset` and `tailwind-v3-subset` configuration presets supply explicit versioned
 baseline themes: color palettes, version-appropriate spacing behavior (static v3 scale tokens and
 base-driven v4 numeric spacing), breakpoints, sizing keywords, radii, font families/sizes,
-line heights, tracking, shadows, durations, easings, and z-index tokens.
+line heights, tracking, version-appropriate max-width scales, box/inset/text shadows,
+durations, easings, and z-index tokens.
 They do not change the native candidate grammar, utility resolver semantics, cascade ordering,
 or compositional CSS output. User theme configuration is layered over the selected preset and
 overrides individual tokens.

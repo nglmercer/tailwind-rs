@@ -3,7 +3,7 @@
 ## Purpose and versioning
 
 Utility class names are a versioned language, not opaque strings. The native implementation is
-grammar version `1`; its normative production list is in [`CLASS_DSL.ebnf`](./CLASS_DSL.ebnf), and
+grammar version `2`; its normative production list is in [`CLASS_DSL.ebnf`](./CLASS_DSL.ebnf), and
 the exported `utilitycss-syntax::GRAMMAR_VERSION` constant is the machine-readable value.
 Compatibility profiles MAY accept additional spellings, but native semantics MUST remain explicit.
 
@@ -12,9 +12,11 @@ Compatibility profiles MAY accept additional spellings, but native semantics MUS
 ```ebnf
 candidate       = [important], variant_chain, utility, [important] ;
 variant_chain   = { variant, ":" } ;
-variant         = identifier, ["-", value]
+variant         = variant_name, ["-", value], [variant_modifier]
+                | "@", value, [variant_modifier]
                 | "[", arbitrary_selector, "]"
                 | "[", "@", at_rule_name, at_rule_prelude, "]" ;
+variant_modifier = "/", identifier ;
 utility         = arbitrary_property | [negative], utility_name, [value_part], [modifier] ;
 value_part      = "-", value ;
 modifier        = "/", value ;
@@ -52,6 +54,8 @@ not-disabled:opacity-50
 in-focus:bg-red-500
 min-md:grid
 max-lg:flex
+cq-md/main:grid
+cq-max-[30rem]/sidebar:flex
 starting:opacity-0
 [content-visibility:auto]
 [&>*]:p-4
@@ -124,7 +128,10 @@ Named relational `<state>` values resolve through the registered pseudo-variant 
 example `not-disabled` or `in-focus`); arbitrary forms use bracketed selectors. Width variants use
 `min-<breakpoint>`, `max-<breakpoint>`, `min-[<length>]`, and `max-[<length>]`. Maximum-width
 variants use modern CSS range syntax (`width < ...`) so fractional breakpoint subtraction is not
-hard-coded. Responsive ordering combines the width constraints in a variant chain into an effective
+hard-coded. Container-query variants use `cq-<breakpoint>`, `cq-max-<breakpoint>`, `cq-[<length>]`,
+and `cq-max-[<length>]`; appending `/<container-name>` emits a named `@container` query. The compact
+`@<breakpoint>/<name>`, `@max-<breakpoint>/<name>`, `@[<length>]/<name>`, and
+`@max-[<length>]/<name>` spellings are accepted aliases. Responsive ordering combines the width constraints in a variant chain into an effective
 interval: broader intervals sort before narrower intervals, with ascending lower bounds and
 descending upper bounds. Statically evaluable `calc()` length expressions using `px`, `rem`, or
 `em` participate in that ordering. The `starting` variant wraps rules in `@starting-style`.

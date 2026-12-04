@@ -4533,5 +4533,35 @@
     "profile": "tailwind-v3-subset",
     "candidate": "container-name-[sidebar_main]",
     "expected_css": ".container-name-\\[sidebar_main\\]{container-name:sidebar main;}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "cq-md/main:flex",
+    "expected_css": "@container main (min-width: 768px){.cq-md\\/main\\:flex{display:flex;}}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "cq-max-md/sidebar:flex",
+    "expected_css": "@container sidebar (width < 768px){.cq-max-md\\/sidebar\\:flex{display:flex;}}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "cq-[30rem]/main:flex",
+    "expected_css": "@container main (min-width: 30rem){.cq-\\[30rem\\]\\/main\\:flex{display:flex;}}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "@md/main:flex",
+    "expected_css": "@container main (min-width: 768px){.\\@md\\/main\\:flex{display:flex;}}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "@max-md/main:flex",
+    "expected_css": "@container main (width < 768px){.\\@max-md\\/main\\:flex{display:flex;}}"
+  },
+  {
+    "profile": "tailwind-v3-subset",
+    "candidate": "@max-[30rem]/main:flex",
+    "expected_css": "@container main (width < 30rem){.\\@max-\\[30rem\\]\\/main\\:flex{display:flex;}}"
   }
 ]

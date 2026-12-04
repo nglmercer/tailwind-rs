@@ -173,7 +173,7 @@ fn scan_candidate_end(source: &str, start: usize) -> usize {
 }
 
 fn is_candidate_start(character: char) -> bool {
-    character.is_alphanumeric() || matches!(character, '!' | '-' | '_' | '[')
+    character.is_alphanumeric() || matches!(character, '!' | '-' | '_' | '[' | '@')
 }
 
 fn is_candidate_continue(character: char) -> bool {
@@ -213,6 +213,12 @@ mod tests {
         assert!(contains(source, "p-4"));
         assert!(contains(source, "md:grid"));
         assert!(contains(source, "hover:bg-red-500/50"));
+    }
+
+    #[test]
+    fn finds_compact_container_variants_at_candidate_start() {
+        assert!(contains(r#"class="@md/main:flex cq-md/main:flex"#, "@md/main:flex"));
+        assert!(contains(r#"class="@md/main:flex cq-md/main:flex"#, "cq-md/main:flex"));
     }
 
     #[test]

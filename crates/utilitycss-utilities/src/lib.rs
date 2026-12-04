@@ -5644,9 +5644,14 @@ fn valid_container_name(value: &str) -> bool {
     value == "none"
         || value.split_whitespace().all(|name| {
             !name.is_empty()
-                && !matches!(name, "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default")
+                && !matches!(
+                    name,
+                    "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default"
+                )
                 && !name.bytes().next().is_some_and(|byte| byte.is_ascii_digit())
-                && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         })
 }
 

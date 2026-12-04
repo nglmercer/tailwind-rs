@@ -965,17 +965,58 @@ struct RawConfig {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum RawUtilityDefinition {
-    Static { property: String, value: String, order: u16 },
-    Composite { declarations: BTreeMap<String, String>, order: u16 },
-    Spacing { margin: bool, edge: String, order: u16 },
-    Gap { edge: String, order: u16 },
-    Size { dimension: String, order: u16 },
-    Color { kind: String, order: u16 },
-    Radius { order: u16 },
-    AlignItems { order: u16 },
-    JustifyContent { order: u16 },
-    GridColumns { order: u16 },
-    Functional { property: String, namespace: String, required: bool, negative: bool, order: u16 },
+    Static {
+        property: String,
+        value: String,
+        order: u16,
+    },
+    Composite {
+        declarations: BTreeMap<String, String>,
+        order: u16,
+    },
+    Spacing {
+        margin: bool,
+        edge: String,
+        order: u16,
+    },
+    Gap {
+        edge: String,
+        order: u16,
+    },
+    Size {
+        dimension: String,
+        order: u16,
+    },
+    Color {
+        kind: String,
+        order: u16,
+    },
+    Radius {
+        order: u16,
+    },
+    AlignItems {
+        order: u16,
+    },
+    JustifyContent {
+        order: u16,
+    },
+    GridColumns {
+        order: u16,
+    },
+    Functional {
+        property: String,
+        namespace: String,
+        required: bool,
+        negative: bool,
+        order: u16,
+    },
+    Match {
+        declarations: BTreeMap<String, String>,
+        namespace: String,
+        required: bool,
+        negative: bool,
+        order: u16,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -1030,6 +1071,17 @@ fn utility_definition(
             let namespace =
                 parse_namespace(&namespace).ok_or_else(|| invalid("unknown value namespace"))?;
             Ok(UtilityDefinition::functional(property, namespace, required, negative, order))
+        }
+        RawUtilityDefinition::Match { declarations, namespace, required, negative, order } => {
+            let namespace =
+                parse_namespace(&namespace).ok_or_else(|| invalid("unknown value namespace"))?;
+            Ok(UtilityDefinition::match_utility(
+                declarations.into_iter().collect(),
+                namespace,
+                required,
+                negative,
+                order,
+            ))
         }
     }
 }
@@ -1223,6 +1275,45 @@ mod tests {
         assert_eq!(config.preset(), CompatibilityPreset::TailwindV4Subset);
         assert!(config.utilities().contains("content-center"));
         assert!(config.variants().get("motion-safe").is_some());
+    }
+
+    #[test]
+    fn parses_match_utility_templates() {
+        let config = parse_json(
+            r##"{
+                "utilities": {
+                    "scroll-m": {
+                        "type": "match",
+                        "declarations": {
+                            "scroll-margin-top": "{{value}}",
+                            "scroll-margin-bottom": "{{value}}"
+                        },
+                        "namespace": "length",
+                        "required": true,
+                        "negative": false,
+                        "order": 240
+                    }
+                }
+            }"##,
+        )
+        .expect("match utility is valid");
+
+        assert!(config.utilities().contains("scroll-m"));
+        assert!(parse_json(
+            r##"{
+                "utilities": {
+                    "broken": {
+                        "type": "match",
+                        "declarations": { "margin": "1px" },
+                        "namespace": "length",
+                        "required": true,
+                        "negative": false,
+                        "order": 240
+                    }
+                }
+            }"##,
+        )
+        .is_err());
     }
 
     #[test]

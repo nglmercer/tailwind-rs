@@ -1800,6 +1800,19 @@ pub enum UtilityDefinition {
         /// Stable utility ordering rank.
         order: u16,
     },
+    /// A declarative multi-declaration value utility using `{{value}}` substitution.
+    Match {
+        /// CSS declaration templates emitted by the family.
+        declarations: Vec<(String, String)>,
+        /// Namespace used to resolve the primary value.
+        namespace: ValueNamespace,
+        /// Whether a value must be present.
+        required: bool,
+        /// Whether negative values are accepted.
+        negative: bool,
+        /// Stable utility ordering rank.
+        order: u16,
+    },
 }
 
 impl UtilityDefinition {
@@ -1883,6 +1896,21 @@ impl UtilityDefinition {
         order: u16,
     ) -> Self {
         Self::Functional { property: property.into(), namespace, required, negative, order }
+    }
+
+    /// Creates a declarative multi-declaration utility backed by a typed value namespace.
+    ///
+    /// Each declaration template uses `{{value}}` as the substitution marker for the resolved
+    /// candidate value.
+    #[must_use]
+    pub fn match_utility(
+        declarations: Vec<(String, String)>,
+        namespace: ValueNamespace,
+        required: bool,
+        negative: bool,
+        order: u16,
+    ) -> Self {
+        Self::Match { declarations, namespace, required, negative, order }
     }
 
     /// Returns a canonical semantic fingerprint for this definition.
@@ -2022,6 +2050,18 @@ impl UtilityDefinition {
                 hash = hash_bool(hash, *negative);
                 hash_u16(hash, *order)
             }
+            Self::Match { declarations, namespace, required, negative, order } => {
+                hash = hash_tag(hash, 26);
+                hash = hash_usize(hash, declarations.len());
+                for (property, value) in declarations {
+                    hash = hash_text(hash, property);
+                    hash = hash_text(hash, value);
+                }
+                hash = hash_text(hash, namespace.as_str());
+                hash = hash_bool(hash, *required);
+                hash = hash_bool(hash, *negative);
+                hash_u16(hash, *order)
+            }
         }
     }
 
@@ -2053,7 +2093,8 @@ impl UtilityDefinition {
             | Self::GridLine { order, .. }
             | Self::Mask { order, .. }
             | Self::ObjectPosition { order }
-            | Self::Functional { order, .. } => *order,
+            | Self::Functional { order, .. }
+            | Self::Match { order, .. } => *order,
         }
     }
 }
@@ -2367,6 +2408,34 @@ impl UtilityRegistry {
                         name: name.clone(),
                         message: format!("invalid CSS property `{property}`"),
                     });
+                }
+                UtilityDefinition::Match { declarations, .. } => {
+                    if declarations.is_empty()
+                        || !declarations.iter().any(|(_, value)| value.contains("{{value}}"))
+                    {
+                        return Err(RegistryError::InvalidDefinition {
+                            name: name.clone(),
+                            message: "match utility templates require `{{value}}`".to_owned(),
+                        });
+                    }
+                    for (property, template) in declarations {
+                        if !safe_property(property) {
+                            return Err(RegistryError::InvalidDefinition {
+                                name: name.clone(),
+                                message: format!("invalid CSS property `{property}`"),
+                            });
+                        }
+                        let static_template = template.replace("{{value}}", "");
+                        if static_template.contains("{{")
+                            || static_template.contains("}}")
+                            || unsafe_css_fragment(&static_template)
+                        {
+                            return Err(RegistryError::InvalidDefinition {
+                                name: name.clone(),
+                                message: format!("unsafe declaration template `{template}`"),
+                            });
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -2739,6 +2808,18 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
                 category_for(name),
                 format!("Sets {property}"),
             ),
+            UtilityDefinition::Match { declarations, namespace, required, negative, .. } => (
+                ValueSchema::new(
+                    namespace.clone(),
+                    *required || !namespace_has_theme_defaults(namespace),
+                    ArbitraryPolicy::Allowed,
+                ),
+                if *negative { NegativePolicy::Allowed } else { NegativePolicy::Unsupported },
+                ArbitraryPolicy::Allowed,
+                declarations.iter().map(|(property, _)| CssProperty::new(property)).collect(),
+                category_for(name),
+                "Emits typed multi-declaration templates".to_owned(),
+            ),
         };
     let modifier_schema = if matches!(
         definition,
@@ -2795,7 +2876,12 @@ fn descriptor_for(name: &str, definition: &UtilityDefinition) -> UtilityDescript
 
 fn descriptor_dependencies(definition: &UtilityDefinition) -> Vec<String> {
     let mut dependencies = BTreeMap::new();
-    if let UtilityDefinition::Composite { declarations, .. } = definition {
+    let declarations = match definition {
+        UtilityDefinition::Composite { declarations, .. }
+        | UtilityDefinition::Match { declarations, .. } => Some(declarations),
+        _ => None,
+    };
+    if let Some(declarations) = declarations {
         for (_, value) in declarations {
             for name in css_dependencies(value) {
                 dependencies.insert(name, ());
@@ -4258,6 +4344,54 @@ pub fn resolve(
             let value = raw_value(required_value(effective_value, family)?, family)?;
             resolved_value = Some(ResolvedValue::RawCss(value.clone()));
             vec![CssDeclaration::new("object-position", value).with_important(important)]
+        }
+        UtilityDefinition::Match { declarations, namespace, required, negative, .. } => {
+            ensure_no_modifier(utility.modifier(), family)?;
+            if utility.is_negative() && !negative {
+                return Err(UtilityError::new(
+                    UtilityErrorKind::UnsupportedNegative,
+                    family,
+                    value_text,
+                ));
+            }
+            let value = if *required {
+                required_value(effective_value, family)?
+            } else if let Some(value) = effective_value {
+                value
+            } else if namespace_has_theme_defaults(namespace) {
+                ValueAst::Named("DEFAULT")
+            } else {
+                return Err(UtilityError::new(UtilityErrorKind::MissingValue, family, None));
+            };
+            let mut value = resolve_namespace_value(value, theme, namespace, family)?;
+            if utility.is_negative() {
+                value = negate(value);
+            }
+            resolved_value = Some(resolved_value_for_namespace(value.clone(), namespace));
+            declarations
+                .iter()
+                .map(|(property, template)| {
+                    if !safe_property(property) {
+                        return Err(UtilityError::new(
+                            UtilityErrorKind::InvalidDeclaration,
+                            family,
+                            Some(template),
+                        ));
+                    }
+                    let rendered = template.replace("{{value}}", &value);
+                    if rendered.contains("{{")
+                        || rendered.contains("}}")
+                        || unsafe_css_fragment(&rendered)
+                    {
+                        return Err(UtilityError::new(
+                            UtilityErrorKind::InvalidDeclaration,
+                            family,
+                            Some(&rendered),
+                        ));
+                    }
+                    Ok(declaration_with_dependencies(property.clone(), rendered, important))
+                })
+                .collect::<Result<Vec<_>, _>>()?
         }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
             if utility.is_negative() && !negative {
@@ -5786,6 +5920,7 @@ fn validate_typed_value(
                 matches!(hint, "color" | "length" | "percentage" | "number")
             }
         },
+        UtilityDefinition::Match { namespace, .. } => typed_namespace_accepts(namespace, hint),
         UtilityDefinition::Functional { namespace, .. } => {
             (matches!(family, "from" | "via" | "to") && matches!(hint, "length" | "percentage"))
                 || typed_namespace_accepts(namespace, hint)
@@ -6911,6 +7046,41 @@ mod tests {
         escape_class_selector, resolve, top_level_comma_parts, UtilityDefinition, UtilityErrorKind,
         UtilityRegistry, ValueNamespace,
     };
+
+    #[test]
+    fn resolves_match_utility_templates_with_typed_values() {
+        let mut registry = UtilityRegistry::new();
+        registry.register(
+            "scroll-m",
+            UtilityDefinition::match_utility(
+                vec![
+                    ("scroll-margin-top".to_owned(), "calc({{value}} + 1px)".to_owned()),
+                    ("scroll-margin-bottom".to_owned(), "{{value}}".to_owned()),
+                ],
+                ValueNamespace::Length,
+                true,
+                true,
+                240,
+            ),
+        );
+        let theme = Theme::default();
+
+        let resolved =
+            resolve(&parse("-scroll-m-[2rem]").expect("valid candidate"), &theme, &registry)
+                .expect("match utility resolves");
+        assert_eq!(resolved.declarations()[0].value(), "calc(-2rem + 1px)");
+        assert_eq!(resolved.declarations()[1].value(), "-2rem");
+
+        let custom = resolve(
+            &parse("scroll-m-(length:--scroll-offset)").expect("valid candidate"),
+            &theme,
+            &registry,
+        )
+        .expect("typed custom property resolves");
+        assert_eq!(custom.declarations()[1].value(), "var(--scroll-offset)");
+        assert!(resolve(&parse("scroll-m").expect("candidate syntax is valid"), &theme, &registry)
+            .is_err());
+    }
 
     #[test]
     fn custom_object_registrations_can_use_named_values() {

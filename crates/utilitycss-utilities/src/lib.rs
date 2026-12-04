@@ -5085,7 +5085,13 @@ fn shadow_color_custom_properties(shadow: &str, color_variable: &str) -> Option<
         }
         fallback.push_str(&trimmed[cursor..]);
         colored.push_str(&trimmed[cursor..]);
-        if !layer_replaced && !trimmed.is_empty() && !is_none_shadow(trimmed) {
+        let whole_custom_property = trimmed.starts_with("var(")
+            && matching_parenthesis(trimmed, 4).is_some_and(|close| close + 1 == trimmed.len());
+        if !layer_replaced
+            && !trimmed.is_empty()
+            && !is_none_shadow(trimmed)
+            && !whole_custom_property
+        {
             fallback.push_str(" var(");
             fallback.push_str(color_variable);
             fallback.push_str(", currentColor)");
@@ -7578,6 +7584,7 @@ mod tests {
         )
         .expect("custom-property inset shadow resolves");
         assert_eq!(custom.declarations()[0].value(), "var(--depth)");
+        assert_eq!(custom.declarations()[1].value(), "var(--depth)");
 
         let variable_offset = resolve(
             &parse("inset-shadow-[var(--x)_2px_4px_#000]").expect("candidate is valid"),

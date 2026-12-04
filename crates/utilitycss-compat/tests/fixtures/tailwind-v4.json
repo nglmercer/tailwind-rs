@@ -4533,5 +4533,25 @@
     "profile": "tailwind-v4-subset",
     "candidate": "backdrop-filter-[blur(2px)]",
     "expected_css": ".backdrop-filter-\\[blur\\(2px\\)\\]{backdrop-filter:blur(2px);}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "duration-initial",
+    "expected_css": ".duration-initial{transition-duration:initial;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "shadow-initial",
+    "expected_css": ".shadow-initial{--tw-shadow-color:initial;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "inset-shadow-initial",
+    "expected_css": ".inset-shadow-initial{--tw-inset-shadow-color:initial;}"
+  },
+  {
+    "profile": "tailwind-v4-subset",
+    "candidate": "text-shadow-initial",
+    "expected_css": ".text-shadow-initial{--tw-text-shadow-color:initial;}"
   }
 ]

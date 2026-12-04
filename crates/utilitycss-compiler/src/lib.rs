@@ -1847,6 +1847,7 @@ fn is_ring_custom_property(name: &str) -> bool {
             | "--tw-ring-color"
             | "--tw-inset-ring-width"
             | "--tw-inset-ring-color"
+            | "--tw-shadow-color"
             | "--tw-inset-shadow"
             | "--tw-inset-shadow-colored"
             | "--tw-inset-shadow-color"
@@ -2014,6 +2015,9 @@ pub fn composable_custom_property_reset_rule_with_contain(
                 ("--tw-ring-color", "rgb(59 130 246 / 0.5)"),
                 ("--tw-inset-ring-width", "0px"),
                 ("--tw-inset-ring-color", "currentColor"),
+                ("--tw-shadow-color", " "),
+                ("--tw-inset-shadow-color", " "),
+                ("--tw-text-shadow-color", " "),
                 ("--tw-inset-shadow", "0 0 #0000"),
                 ("--tw-inset-shadow-colored", "0 0 #0000"),
                 ("--tw-text-shadow", "0 0 #0000"),
@@ -3035,7 +3039,7 @@ mod tests {
         assert!(css.contains("--tw-ring-width:0px;"));
         assert!(css.contains("--tw-ring-offset-width:0px;"));
         assert!(css.contains("--tw-shadow:0 0 #0000;"));
-        assert!(!css.contains("--tw-inset-shadow-color:"));
+        assert!(css.contains("--tw-inset-shadow-color: ;"));
         assert!(
             css.find("@layer utilitycss-reset{").expect("reset is emitted")
                 < css.find(".ring{").expect("ring rule is emitted")

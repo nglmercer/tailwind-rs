@@ -2225,13 +2225,14 @@ fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UtilityRegistry {
     definitions: BTreeMap<String, UtilityDefinition>,
+    order_aliases: BTreeMap<String, String>,
 }
 
 impl UtilityRegistry {
     /// Creates a registry containing the initial built-in utility set.
     #[must_use]
     pub fn new() -> Self {
-        let mut registry = Self { definitions: BTreeMap::new() };
+        let mut registry = Self { definitions: BTreeMap::new(), order_aliases: BTreeMap::new() };
         registry.register("block", UtilityDefinition::static_declaration("display", "block", 10));
         registry.register("inline", UtilityDefinition::static_declaration("display", "inline", 10));
         registry.register("flex", UtilityDefinition::flex(10));
@@ -2334,6 +2335,7 @@ impl UtilityRegistry {
         registry.register("justify", UtilityDefinition::JustifyContent { order: 61 });
         registry.register("grid-cols", UtilityDefinition::GridColumns { order: 62 });
         register_extended_utilities(&mut registry);
+        registry.register_order_alias("overflow-wrap-anywhere", "wrap-anywhere");
         registry
     }
 
@@ -2379,6 +2381,17 @@ impl UtilityRegistry {
     #[must_use]
     pub fn families(&self) -> Vec<&str> {
         self.definitions.keys().map(String::as_str).collect()
+    }
+
+    /// Registers a candidate whose cascade tie-breaker follows another candidate.
+    pub fn register_order_alias(&mut self, alias: impl Into<String>, canonical: impl Into<String>) {
+        self.order_aliases.insert(alias.into(), canonical.into());
+    }
+
+    /// Returns the candidate whose ordering key this candidate should share.
+    #[must_use]
+    pub fn order_key_candidate<'a>(&'a self, candidate: &'a str) -> &'a str {
+        self.order_aliases.get(candidate).map_or(candidate, String::as_str)
     }
 
     /// Returns every registered definition in deterministic name order.

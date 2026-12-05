@@ -987,6 +987,7 @@ impl Compiler {
             Some(selector),
             self.config.theme(),
             self.config.variants(),
+            self.config.utilities(),
         )
         .map_err(|error| {
             apply_diagnostic(
@@ -1154,6 +1155,7 @@ impl Compiler {
             None,
             config.theme(),
             config.variants(),
+            config.utilities(),
         ) {
             Ok(rules) => rules,
             Err(error) => {
@@ -2192,11 +2194,33 @@ fn lower_candidate_rules(
     selector_override: Option<&str>,
     theme: &Theme,
     variants: &VariantRegistry,
+    utilities: &UtilityRegistry,
 ) -> Result<Vec<CssRule>, utilitycss_variants::VariantError> {
     let utility_order = utility.order();
     let width_order = width_variant_ordering(candidate, theme, variants);
     let container_width_order = container_width_constraint_ordering(candidate, theme);
-    let tie_breaker = stable_hash(candidate.raw().as_bytes());
+    let utility_order_key = utilities.order_key_candidate(candidate.utility().raw());
+    let mut canonical_order_key;
+    let order_key = if utility_order_key == candidate.utility().raw() {
+        candidate.raw()
+    } else {
+        canonical_order_key = String::new();
+        for (index, variant) in candidate.variants().iter().enumerate() {
+            if index > 0 {
+                canonical_order_key.push(':');
+            }
+            canonical_order_key.push_str(variant.raw());
+        }
+        if !candidate.variants().is_empty() {
+            canonical_order_key.push(':');
+        }
+        canonical_order_key.push_str(utility_order_key);
+        if candidate.is_important() {
+            canonical_order_key.push('!');
+        }
+        canonical_order_key.as_str()
+    };
+    let tie_breaker = stable_hash(order_key.as_bytes());
     let builtin_container = candidate.utility().raw() == "container"
         && utility.order() == 9
         && utility.declarations().len() == 1
@@ -2276,16 +2300,22 @@ fn compile_candidate(raw: &str, config: &CompilerConfig) -> CandidateCacheEntry 
             };
         }
     };
-    let rules =
-        match lower_candidate_rules(&candidate, utility, None, config.theme(), config.variants()) {
-            Ok(rules) => rules,
-            Err(error) => {
-                return CandidateCacheEntry {
-                    rules: Vec::new(),
-                    diagnostics: vec![error.to_diagnostic(diagnostic_source, diagnostic_span)],
-                };
-            }
-        };
+    let rules = match lower_candidate_rules(
+        &candidate,
+        utility,
+        None,
+        config.theme(),
+        config.variants(),
+        config.utilities(),
+    ) {
+        Ok(rules) => rules,
+        Err(error) => {
+            return CandidateCacheEntry {
+                rules: Vec::new(),
+                diagnostics: vec![error.to_diagnostic(diagnostic_source, diagnostic_span)],
+            };
+        }
+    };
     let mut diagnostics = Vec::new();
     for rule in &rules {
         diagnostics.extend(browser_diagnostics(&rule.browser_support(config.browser_target())));
@@ -2928,6 +2958,37 @@ mod tests {
         let css = compiler.build().css().to_owned();
         assert!(css.contains("@container (min-width: 640px)"));
         assert!(!css.contains("@media (min-width: 100px)"));
+    }
+
+    #[test]
+    fn order_aliases_share_the_canonical_cascade_position() {
+        let mut compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        compiler
+            .update_source(SourceInput::new(
+                SourceId::new("src/app.html"),
+                r#"<div class="wrap-normal overflow-wrap-anywhere wrap-anywhere hover:wrap-normal hover:overflow-wrap-anywhere hover:wrap-anywhere"></div>"#,
+            ))
+            .expect("source ID is valid");
+        let css = compiler.build().css().to_owned();
+        let canonical = css.find(".wrap-anywhere{").expect("canonical utility is emitted");
+        let alias = css.find(".overflow-wrap-anywhere{").expect("alias utility is emitted");
+        let normal = css.find(".wrap-normal{").expect("conflicting normal utility is emitted");
+        assert!(canonical < normal, "canonical anywhere precedes normal: {css}");
+        assert!(alias < normal, "alias keeps canonical anywhere position: {css}");
+        let hover_canonical =
+            css.find(r".hover\:wrap-anywhere").expect("canonical variant utility is emitted");
+        let hover_alias =
+            css.find(r".hover\:overflow-wrap-anywhere").expect("alias variant utility is emitted");
+        let hover_normal = css
+            .find(r".hover\:wrap-normal")
+            .expect("conflicting normal variant utility is emitted");
+        assert_eq!(
+            hover_canonical < hover_normal,
+            hover_alias < hover_normal,
+            "variant alias keeps the canonical side of the conflicting utility: {css}"
+        );
     }
 
     #[test]

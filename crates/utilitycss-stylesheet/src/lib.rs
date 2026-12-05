@@ -2110,6 +2110,39 @@ mod tests {
     }
 
     #[test]
+    fn selector_lists_receive_variant_per_item() {
+        let output = transform(".x, .y { @apply group-hover:flex; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".group:hover .x,.group:hover .y"), "{css}");
+    }
+
+    #[test]
+    fn not_variant_wraps_selector_lists_atomically() {
+        let output = transform(".x, .y { @apply [.item:not(&)]:flex; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".item:not(:is(.x,.y))"), "{css}");
+        assert!(!css.contains(".item:not(.y)"), "{css}");
+    }
+
+    #[test]
+    fn identity_variant_does_not_hoist_or_reorder() {
+        let output = transform(".x, .y { @apply [&]:flex; display: block; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        // identity composition stays inside the rule body, so the later
+        // `display: block` declaration keeps cascade precedence
+        assert!(css.contains(".x, .y{"), "{css}");
+        let flex = css.find("display:flex").expect(css);
+        let block = css.find("display:block").expect(css);
+        assert!(flex < block, "{css}");
+    }
+
+    #[test]
     fn important_apply_with_custom_classes_is_rejected() {
         let output = transform(".btn { @apply flex; } .x { @apply btn !important; }");
 

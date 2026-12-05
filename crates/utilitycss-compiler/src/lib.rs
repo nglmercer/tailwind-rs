@@ -3635,6 +3635,45 @@ mod tests {
     }
 
     #[test]
+    fn composition_supports_border_margin_and_flex_defaults() {
+        let source = SourceId::new("styles.css");
+        let candidates = [
+            ApplyCandidate::new("border-t", Span::new(0, 8).expect("span is ordered")),
+            ApplyCandidate::new("mx-auto", Span::new(9, 16).expect("span is ordered")),
+            ApplyCandidate::new("flex-[1_1_0%]", Span::new(17, 31).expect("span is ordered")),
+        ];
+        let mut compiler = Compiler::new(CompilerConfig::new());
+
+        let output = compiler.compose(CompositionInput {
+            source: &source,
+            selector: ".recipe",
+            candidates: &candidates,
+        });
+
+        assert!(output.diagnostics.is_empty());
+        let declarations = output
+            .rules
+            .iter()
+            .filter_map(|rule| rule.declarations())
+            .flatten()
+            .collect::<Vec<_>>();
+        assert!(declarations
+            .iter()
+            .any(|declaration| declaration.property() == "border-top-width"
+                && declaration.value() == "1px"));
+        assert!(declarations
+            .iter()
+            .any(|declaration| declaration.property() == "margin-left"
+                && declaration.value() == "auto"));
+        assert!(
+            declarations
+                .iter()
+                .any(|declaration| declaration.property() == "flex"
+                    && declaration.value() == "1 1 0%")
+        );
+    }
+
+    #[test]
     fn explicit_unknown_composition_candidates_are_errors_with_their_span() {
         let source = SourceId::new("styles.css");
         let span = Span::new(10, 27).expect("span is ordered");
@@ -3726,6 +3765,8 @@ mod tests {
     fn completion_and_hover_are_not_hand_maintained_lists() {
         let compiler = Compiler::new(CompilerConfig::new());
         assert!(compiler.completions("grid").iter().any(|item| item.label == "grid"));
+        assert!(compiler.completions("flex").iter().any(|item| item.label == "flex"));
+        assert!(compiler.completions("border-t").iter().any(|item| item.label == "border-t"));
         assert!(compiler.completions("hover").iter().any(|item| item.label == "hover:"));
         let hover = compiler.hover("p-4").expect("valid candidates have hover data");
         assert!(hover.css.as_deref().is_some_and(|css| css.contains("padding")));

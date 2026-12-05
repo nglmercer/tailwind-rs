@@ -1211,7 +1211,9 @@ fn leading_css_trivia_end(input: &str) -> usize {
     loop {
         while cursor < input.len() {
             let character = input[cursor..].chars().next().expect("cursor is a UTF-8 boundary");
-            if !character.is_whitespace() {
+            // A byte order mark is stripped before tokenization per the CSS specification, so it
+            // never blocks directive or statement recognition.
+            if !character.is_whitespace() && character != '\u{feff}' {
                 break;
             }
             cursor += character.len_utf8();
@@ -2471,6 +2473,16 @@ mod tests {
         let output = transform_with_references(".x { color: red; }", &[".btn { @apply flex; }"]);
 
         assert!(!output.css().contains(".btn"), "{}", output.css());
+    }
+
+    #[test]
+    fn byte_order_mark_never_blocks_directive_recognition() {
+        let output = transform("\u{feff}@reference \"./recipes.css\";\n.rule { color: red; }");
+
+        assert!(!output.css().contains("@reference"), "{}", output.css());
+        let directives = super::extract_build_directives("\u{feff}@reference \"./recipes.css\";")
+            .expect("directives parse");
+        assert_eq!(directives.references, vec!["./recipes.css".to_owned()]);
     }
 
     #[test]

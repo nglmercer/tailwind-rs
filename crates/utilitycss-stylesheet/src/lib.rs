@@ -1163,11 +1163,34 @@ fn transform_style_body(
                         } else if has_custom {
                             let mut batch: Vec<ApplyCandidate> = Vec::new();
                             for candidate in &parsed.candidates {
-                                if let Some(custom_items) = transformer
+                                // Resolve before touching the batch: candidates whose variants
+                                // the simple registry cannot resolve stay in the utility batch
+                                // so contiguous utilities keep composing together.
+                                let custom_items = transformer
                                     .custom_classes
                                     .get(custom_class_base(candidate.raw()))
-                                    .cloned()
-                                {
+                                    .cloned();
+                                let definitions = custom_items.as_ref().and_then(|_| {
+                                    variant_prefixes(candidate.raw())
+                                        .iter()
+                                        .map(|name| {
+                                            transformer
+                                                .compiler
+                                                .config()
+                                                .variants()
+                                                .get(name)
+                                                .map(VariantShape::from_definition)
+                                        })
+                                        .collect::<Option<Vec<_>>>()
+                                });
+                                let composes_as_custom = custom_items.is_some()
+                                    && (variant_prefixes(candidate.raw()).is_empty()
+                                        || definitions.is_some());
+                                if !composes_as_custom {
+                                    batch.push(candidate.clone());
+                                    continue;
+                                }
+                                if let Some(custom_items) = custom_items {
                                     if !batch.is_empty() {
                                         let (declarations, rules) = compose_apply_batch(
                                             transformer,
@@ -1204,37 +1227,13 @@ fn transform_style_body(
                                         ));
                                     } else {
                                         transformer.expansion_budget -= cost;
-                                        let variant_names = variant_prefixes(candidate.raw());
-                                        if variant_names.is_empty() {
-                                            items.extend(custom_items);
-                                        } else {
-                                            let definitions = variant_names
-                                                .iter()
-                                                .map(|name| {
-                                                    transformer
-                                                        .compiler
-                                                        .config()
-                                                        .variants()
-                                                        .get(name)
-                                                        .map(VariantShape::from_definition)
-                                                })
-                                                .collect::<Option<Vec<_>>>();
-                                            if let Some(definitions) = definitions {
-                                                items.extend(wrap_items_in_variants(
-                                                    custom_items,
-                                                    &definitions,
-                                                ));
-                                            } else {
-                                                // Variants the registry does not know as simple
-                                                // names (responsive breakpoints, functional or
-                                                // arbitrary variants) belong to the utility
-                                                // compiler: compose the candidate as a utility.
-                                                batch.push(candidate.clone());
-                                            }
+                                        match definitions {
+                                            Some(definitions) => items.extend(
+                                                wrap_items_in_variants(custom_items, &definitions),
+                                            ),
+                                            None => items.extend(custom_items),
                                         }
                                     }
-                                } else {
-                                    batch.push(candidate.clone());
                                 }
                             }
                             if !batch.is_empty() {

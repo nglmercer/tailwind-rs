@@ -3765,6 +3765,8 @@ mod tests {
     fn completion_and_hover_are_not_hand_maintained_lists() {
         let compiler = Compiler::new(CompilerConfig::new());
         assert!(compiler.completions("grid").iter().any(|item| item.label == "grid"));
+        assert!(compiler.completions("flex").iter().any(|item| item.label == "flex"));
+        assert!(compiler.completions("border-t").iter().any(|item| item.label == "border-t"));
         assert!(compiler.completions("hover").iter().any(|item| item.label == "hover:"));
         let hover = compiler.hover("p-4").expect("valid candidates have hover data");
         assert!(hover.css.as_deref().is_some_and(|css| css.contains("padding")));

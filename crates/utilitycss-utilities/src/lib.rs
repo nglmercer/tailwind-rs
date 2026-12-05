@@ -165,6 +165,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("break-words", "overflow-wrap", "break-word", 136),
         ("wrap-break-word", "overflow-wrap", "break-word", 136),
         ("wrap-anywhere", "overflow-wrap", "anywhere", 136),
+        ("overflow-wrap-anywhere", "overflow-wrap", "anywhere", 136),
         ("wrap-normal", "overflow-wrap", "normal", 136),
         ("break-all", "word-break", "break-all", 136),
         ("break-keep", "word-break", "keep-all", 136),
@@ -2224,13 +2225,14 @@ fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UtilityRegistry {
     definitions: BTreeMap<String, UtilityDefinition>,
+    order_aliases: BTreeMap<String, String>,
 }
 
 impl UtilityRegistry {
     /// Creates a registry containing the initial built-in utility set.
     #[must_use]
     pub fn new() -> Self {
-        let mut registry = Self { definitions: BTreeMap::new() };
+        let mut registry = Self { definitions: BTreeMap::new(), order_aliases: BTreeMap::new() };
         registry.register("block", UtilityDefinition::static_declaration("display", "block", 10));
         registry.register("inline", UtilityDefinition::static_declaration("display", "inline", 10));
         registry.register("flex", UtilityDefinition::flex(10));
@@ -2333,6 +2335,7 @@ impl UtilityRegistry {
         registry.register("justify", UtilityDefinition::JustifyContent { order: 61 });
         registry.register("grid-cols", UtilityDefinition::GridColumns { order: 62 });
         register_extended_utilities(&mut registry);
+        registry.register_order_alias("overflow-wrap-anywhere", "wrap-anywhere");
         registry
     }
 
@@ -2378,6 +2381,17 @@ impl UtilityRegistry {
     #[must_use]
     pub fn families(&self) -> Vec<&str> {
         self.definitions.keys().map(String::as_str).collect()
+    }
+
+    /// Registers a candidate whose cascade tie-breaker follows another candidate.
+    pub fn register_order_alias(&mut self, alias: impl Into<String>, canonical: impl Into<String>) {
+        self.order_aliases.insert(alias.into(), canonical.into());
+    }
+
+    /// Returns the candidate whose ordering key this candidate should share.
+    #[must_use]
+    pub fn order_key_candidate<'a>(&'a self, candidate: &'a str) -> &'a str {
+        self.order_aliases.get(candidate).map_or(candidate, String::as_str)
     }
 
     /// Returns every registered definition in deterministic name order.
@@ -7558,6 +7572,7 @@ mod tests {
             ("outline-dashed", "outline-style", "dashed"),
             ("transition-colors", "transition-property", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke"),
             ("wrap-break-word", "overflow-wrap", "break-word"),
+            ("overflow-wrap-anywhere", "overflow-wrap", "anywhere"),
             ("backface-hidden", "backface-visibility", "hidden"),
         ] {
             let resolved = resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)

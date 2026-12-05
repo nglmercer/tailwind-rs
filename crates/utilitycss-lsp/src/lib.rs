@@ -615,17 +615,81 @@ fn has_attribute_boundaries(source: &str, start: usize, end: usize) -> bool {
 
 fn inside_tag_attribute(source: &str, attribute_start: usize) -> bool {
     let bytes = source.as_bytes();
-    let mut index = attribute_start;
-    let mut quotes = [0_u32; 3];
-    while index > 0 {
-        index -= 1;
-        match bytes[index] {
-            b'>' => return false,
-            b'<' => return quotes.iter().all(|count| count % 2 == 0),
-            b'"' => quotes[0] += 1,
-            b'\'' => quotes[1] += 1,
-            b'`' => quotes[2] += 1,
-            _ => {}
+    let mut scan = attribute_start.min(bytes.len());
+    let mut remaining = 8192;
+    let tag_open = loop {
+        if scan == 0 || remaining == 0 {
+            return false;
+        }
+        scan -= 1;
+        remaining -= 1;
+        if bytes[scan] == b'<' {
+            break scan;
+        }
+    };
+    let mut cursor = tag_open + 1;
+    if !bytes.get(cursor).is_some_and(u8::is_ascii_alphabetic) {
+        return false;
+    }
+    while cursor < bytes.len()
+        && (bytes[cursor].is_ascii_alphanumeric() || matches!(bytes[cursor], b'-' | b':' | b'_'))
+    {
+        cursor += 1;
+    }
+    while cursor < bytes.len() {
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] == b'>' || cursor > attribute_start {
+            return false;
+        }
+        if cursor == attribute_start {
+            return true;
+        }
+        if bytes[cursor] == b'/' {
+            cursor += 1;
+            continue;
+        }
+        while cursor < bytes.len()
+            && !bytes[cursor].is_ascii_whitespace()
+            && !matches!(bytes[cursor], b'=' | b'>' | b'/')
+        {
+            cursor += 1;
+        }
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'=') {
+            continue;
+        }
+        cursor += 1;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        match bytes.get(cursor) {
+            Some(b'"' | b'\'' | b'`') => {
+                let quote = bytes[cursor];
+                cursor += 1;
+                while cursor < bytes.len() {
+                    if bytes[cursor] == b'\\' {
+                        cursor += 2;
+                        continue;
+                    }
+                    if bytes[cursor] == quote {
+                        cursor += 1;
+                        break;
+                    }
+                    cursor += 1;
+                }
+            }
+            _ => {
+                while cursor < bytes.len()
+                    && !bytes[cursor].is_ascii_whitespace()
+                    && bytes[cursor] != b'>'
+                {
+                    cursor += 1;
+                }
+            }
         }
     }
     false
@@ -763,6 +827,9 @@ mod tests {
         for (source, expected) in [
             (r#"<div class="flex p-4"></div>"#, "flex p-4"),
             (r#"<p>Don't</p><div class="flex p-4"></div>"#, "flex p-4"),
+            (r#"<div title="Don't do it" class="flex p-4"></div>"#, "flex p-4"),
+            (r#"<div title="a > b" class="flex p-4"></div>"#, "flex p-4"),
+            (r#"<div data-note='he said "hi" > ok' class="flex p-4"></div>"#, "flex p-4"),
             (
                 r#"const x = "<";
 const view = <div className="flex p-4" />;"#,

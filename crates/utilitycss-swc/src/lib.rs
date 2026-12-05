@@ -148,6 +148,38 @@ pub fn extract(
     source_kind: SourceKind,
 ) -> Result<Vec<ExtractedCandidate<'_>>, ExtractionError> {
     validate_source_len(source.len()).map_err(ExtractionError::source_too_large)?;
+    let (program, base) = parse_program(source, source_kind)?;
+
+    let mut bindings = BindingCollector::default();
+    program.visit_with(&mut bindings);
+    let mut visitor =
+        CandidateVisitor::new(source, base, bindings.helper_aliases, bindings.shadowed_helpers);
+    program.visit_with(&mut visitor);
+    visitor.finish()
+}
+
+/// Returns the static class list of the JSX `class`/`className` attribute whose value contains
+/// `offset`, or `None` when the attribute is dynamic, missing, or the offset is elsewhere.
+///
+/// `Ok(None)` is authoritative: the source parsed, so absence means there is no static class list
+/// at that position. `Err` means the source did not parse and callers may fall back to heuristic
+/// detection for transient editor states.
+pub fn static_class_list_at_offset(
+    source: &str,
+    source_kind: SourceKind,
+    offset: u32,
+) -> Result<Option<String>, ExtractionError> {
+    validate_source_len(source.len()).map_err(ExtractionError::source_too_large)?;
+    let (program, base) = parse_program(source, source_kind)?;
+    let mut visitor = ClassListVisitor { base, offset, result: None };
+    program.visit_with(&mut visitor);
+    Ok(visitor.result)
+}
+
+fn parse_program(
+    source: &str,
+    source_kind: SourceKind,
+) -> Result<(swc_ecma_ast::Program, BytePos), ExtractionError> {
     let source_map: Lrc<SourceMap> = Default::default();
     let file = source_map
         .new_source_file(FileName::Custom("utilitycss-input".to_owned()).into(), source.to_owned());
@@ -168,13 +200,7 @@ pub fn extract(
             source_offset(error.span(), base),
         ));
     }
-
-    let mut bindings = BindingCollector::default();
-    program.visit_with(&mut bindings);
-    let mut visitor =
-        CandidateVisitor::new(source, base, bindings.helper_aliases, bindings.shadowed_helpers);
-    program.visit_with(&mut visitor);
-    visitor.finish()
+    Ok((program, base))
 }
 
 fn source_offset(span: SwcSpan, base: BytePos) -> Option<u32> {
@@ -394,6 +420,60 @@ impl Visit for CandidateVisitor<'_> {
     }
 }
 
+struct ClassListVisitor {
+    base: BytePos,
+    offset: u32,
+    result: Option<String>,
+}
+
+impl ClassListVisitor {
+    fn contains(&self, span: SwcSpan) -> bool {
+        let start = span.lo.0.saturating_sub(self.base.0);
+        let end = span.hi.0.saturating_sub(self.base.0);
+        self.offset >= start && self.offset < end
+    }
+}
+
+impl Visit for ClassListVisitor {
+    fn visit_jsx_attr(&mut self, node: &JSXAttr) {
+        if self.result.is_none()
+            && matches!(&node.name, JSXAttrName::Ident(name) if matches!(name.sym.as_ref(), "class" | "className"))
+        {
+            if let Some(value) = &node.value {
+                if self.contains(value.span()) {
+                    self.result = static_attribute_value(value);
+                }
+            }
+        }
+        node.visit_children_with(self);
+    }
+}
+
+fn static_attribute_value(value: &JSXAttrValue) -> Option<String> {
+    match value {
+        JSXAttrValue::Str(value) => value.value.as_str().map(ToOwned::to_owned),
+        JSXAttrValue::JSXExprContainer(container) => {
+            let swc_ecma_ast::JSXExpr::Expr(expression) = &container.expr else {
+                return None;
+            };
+            match expression.as_ref() {
+                Expr::Lit(swc_ecma_ast::Lit::Str(value)) => {
+                    value.value.as_str().map(ToOwned::to_owned)
+                }
+                Expr::Tpl(template) if template.exprs.is_empty() => {
+                    let mut content = String::new();
+                    for quasi in &template.quasis {
+                        content.push_str(quasi.cooked.as_ref()?.as_str()?);
+                    }
+                    Some(content)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 fn strip_literal_delimiters(source: &str, start: usize, end: usize) -> (usize, usize) {
     let Some(bytes) = source.get(start..end).map(str::as_bytes) else {
         return (start, end);
@@ -499,6 +579,55 @@ mod tests {
 
         assert_eq!(error.kind(), &super::ExtractionErrorKind::Parse);
         assert!(error.offset().is_some());
+    }
+
+    #[test]
+    fn finds_static_class_lists_at_offset() {
+        let source = r#"const view = <div className="flex p-4" title="x" />;"#;
+        let offset = u32::try_from(source.find("p-4").expect("token exists")).expect("fits");
+        let list = super::static_class_list_at_offset(source, SourceKind::Jsx, offset)
+            .expect("source parses");
+
+        assert_eq!(list.as_deref(), Some("flex p-4"));
+    }
+
+    #[test]
+    fn finds_static_class_lists_in_braced_strings_and_templates() {
+        for source in [
+            r#"const view = <div className={"flex p-4"} />;"#,
+            "const view = <div className={`flex\np-4`} />;",
+        ] {
+            let offset = u32::try_from(source.find("p-4").expect("token exists")).expect("fits");
+            let list = super::static_class_list_at_offset(source, SourceKind::Tsx, offset)
+                .expect("source parses");
+
+            assert!(list.is_some(), "static class list found in {source}");
+        }
+    }
+
+    #[test]
+    fn rejects_dynamic_class_lists_and_non_attribute_strings() {
+        for source in [
+            r#"const view = <div className={"flex " + kind} />;"#,
+            r#"const view = <div className={`flex ${kind}`} />;"#,
+            r#"const html = 'class="flex p-4"';"#,
+        ] {
+            let offset = u32::try_from(source.find("flex").expect("token exists")).expect("fits");
+            let list = super::static_class_list_at_offset(source, SourceKind::Tsx, offset)
+                .expect("source parses");
+
+            assert_eq!(list, None, "no static class list in {source}");
+        }
+    }
+
+    #[test]
+    fn finds_class_lists_in_jsx_passed_as_prop() {
+        let source = r#"const view = <Layout content={<div className="flex p-4" />} />;"#;
+        let offset = u32::try_from(source.find("p-4").expect("token exists")).expect("fits");
+        let list = super::static_class_list_at_offset(source, SourceKind::Tsx, offset)
+            .expect("source parses");
+
+        assert_eq!(list.as_deref(), Some("flex p-4"));
     }
 
     proptest! {

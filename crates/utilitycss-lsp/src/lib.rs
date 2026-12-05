@@ -287,7 +287,7 @@ impl LanguageServer for Backend {
         let Some((info, class_list_css)) = self.state.lock().ok().and_then(|mut state| {
             let compiler = compiler_for_uri_mut(&mut state, &uri);
             let info = compiler.hover(&word)?;
-            let class_list_css = class_list_at_position(&source, position)
+            let class_list_css = class_list_for_document(&uri, &source, position)
                 .filter(|class_list| class_list.split_whitespace().nth(1).is_some())
                 .and_then(|class_list| compiler.preview_class_list(&class_list).ok())
                 .map(|output| output.css().to_owned())
@@ -554,6 +554,20 @@ fn position_at(source: &str, offset: u32) -> Position {
     let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
     let character = prefix[line_start..].encode_utf16().count() as u32;
     Position { line, character }
+}
+
+fn class_list_for_document(uri: &Url, source: &str, position: Position) -> Option<String> {
+    if let FileKind::JavaScript(kind) = file_kind(uri.path()) {
+        if let Some(offset) =
+            offset_at(source, position).and_then(|offset| u32::try_from(offset).ok())
+        {
+            match utilitycss_swc::static_class_list_at_offset(source, kind, offset) {
+                Ok(result) => return result,
+                Err(_) => return class_list_at_position(source, position),
+            }
+        }
+    }
+    class_list_at_position(source, position)
 }
 
 fn class_list_at_position(source: &str, position: Position) -> Option<String> {
@@ -828,14 +842,49 @@ fn offset_at(source: &str, position: Position) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        class_list_at_position, compile_document, file_kind, load_workspace_config, lsp_range,
-        offset_at, position_at, reload_workspace_config, word_at_position, FileKind, ServerState,
-        WorkspaceState,
+        class_list_at_position, class_list_for_document, compile_document, file_kind,
+        load_workspace_config, lsp_range, offset_at, position_at, reload_workspace_config,
+        word_at_position, FileKind, ServerState, WorkspaceState,
     };
     use tower_lsp::lsp_types::{NumberOrString, Position, Url};
     use utilitycss_compiler::BrowserTarget;
     use utilitycss_compiler::CompilerConfig;
     use utilitycss_span::Span;
+
+    #[test]
+    fn uses_parser_backed_class_list_detection_for_javascript_files() {
+        let uri = Url::parse("file:///src/App.tsx").expect("uri parses");
+
+        let dynamic = r#"const html = 'class="flex p-4"';"#;
+        let offset = dynamic.find("flex").expect("token exists") as u32;
+        assert_eq!(class_list_for_document(&uri, dynamic, position_at(dynamic, offset)), None);
+
+        let static_jsx = r#"const view = <div className="flex p-4" />;"#;
+        let offset = static_jsx.find("p-4").expect("token exists") as u32;
+        assert_eq!(
+            class_list_for_document(&uri, static_jsx, position_at(static_jsx, offset)).as_deref(),
+            Some("flex p-4")
+        );
+
+        let comparison = r#"const view = <div data-x={a < b} className="flex p-4" />;"#;
+        let offset = comparison.find("p-4").expect("token exists") as u32;
+        assert_eq!(
+            class_list_for_document(&uri, comparison, position_at(comparison, offset)).as_deref(),
+            Some("flex p-4")
+        );
+    }
+
+    #[test]
+    fn falls_back_to_heuristic_detection_when_javascript_does_not_parse() {
+        let uri = Url::parse("file:///src/App.jsx").expect("uri parses");
+        let broken = "const = ;\nconst view = <div className=\"flex p-4\" />;";
+        let offset = broken.find("p-4").expect("token exists") as u32;
+
+        assert_eq!(
+            class_list_for_document(&uri, broken, position_at(broken, offset)).as_deref(),
+            Some("flex p-4")
+        );
+    }
 
     #[test]
     fn detects_source_kinds_from_editor_paths() {

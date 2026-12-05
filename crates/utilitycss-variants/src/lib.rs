@@ -805,13 +805,82 @@ fn append_subject_suffix(selector: &str, suffix: &str) -> String {
         .map(|item| {
             if item.ends_with("> :not(:last-child) ~ *") {
                 let subject_end = selector_subject_end(item);
-                format!("{}{}{}", &item[..subject_end], suffix, &item[subject_end..])
+                let insertion = pseudo_suffix_insertion(&item[..subject_end], suffix, subject_end);
+                format!("{}{}{}", &item[..insertion], suffix, &item[insertion..])
             } else {
-                format!("{item}{suffix}")
+                let insertion = pseudo_suffix_insertion(item, suffix, item.len());
+                format!("{}{}{}", &item[..insertion], suffix, &item[insertion..])
             }
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+fn pseudo_suffix_insertion(subject: &str, suffix: &str, fallback: usize) -> usize {
+    if suffix.starts_with("::") {
+        fallback
+    } else {
+        trailing_pseudo_element_start(subject).unwrap_or(fallback)
+    }
+}
+
+fn trailing_pseudo_element_start(selector: &str) -> Option<usize> {
+    let bytes = selector.as_bytes();
+    let mut index = 0;
+    let mut parentheses = 0_u32;
+    let mut brackets = 0_u32;
+    let mut quote = None;
+    let mut start = None;
+    while index < bytes.len() {
+        if let Some(active_quote) = quote {
+            if bytes[index] == b'\\' {
+                index += 2;
+            } else {
+                if bytes[index] == active_quote {
+                    quote = None;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        match bytes[index] {
+            b'\'' | b'"' if parentheses > 0 || brackets > 0 => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
+            b'\\' => index += 2,
+            b'[' => {
+                brackets = brackets.saturating_add(1);
+                index += 1;
+            }
+            b']' if brackets > 0 => {
+                brackets -= 1;
+                index += 1;
+            }
+            b'(' if brackets == 0 => {
+                parentheses = parentheses.saturating_add(1);
+                index += 1;
+            }
+            b')' if parentheses > 0 => {
+                parentheses -= 1;
+                index += 1;
+            }
+            b':' if parentheses == 0 && brackets == 0 && bytes.get(index + 1) == Some(&b':') => {
+                start = Some(index);
+                index += 2;
+            }
+            b'>' | b'+' | b'~' if parentheses == 0 && brackets == 0 => {
+                start = None;
+                index += 1;
+            }
+            byte if byte.is_ascii_whitespace() && parentheses == 0 && brackets == 0 => {
+                start = None;
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    start.filter(|start| selector.len() > start + 2)
 }
 
 fn labeled_relational_variant<'a>(
@@ -1815,6 +1884,41 @@ mod tests {
             document.to_css(CssSerializationMode::Minified),
             "@media (min-width: 768px){.hover\\:bg-red-500:hover{color:red;}}"
         );
+    }
+
+    #[test]
+    fn pseudo_elements_remain_terminal_in_state_chains() {
+        for candidate in ["checked:before:p-4", "before:checked:p-4"] {
+            let candidate = parse(candidate).expect("candidate is valid");
+            let rule = apply(&candidate, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("state and pseudo-element variants compose");
+
+            assert_eq!(rule.selector(), Some(".hover\\:bg-red-500:checked::before"));
+        }
+    }
+
+    #[test]
+    fn functional_pseudo_elements_remain_terminal_in_state_chains() {
+        let mut registry = VariantRegistry::new();
+        registry.register("part", VariantDefinition::pseudo("::part(foo)", 200));
+        for candidate in ["checked:part:p-4", "part:checked:p-4"] {
+            let candidate = parse(candidate).expect("candidate is valid");
+            let rule = apply(&candidate, base_rule(), &Theme::default(), &registry)
+                .expect("state and functional pseudo-element variants compose");
+
+            assert_eq!(rule.selector(), Some(".hover\\:bg-red-500:checked::part(foo)"));
+        }
+    }
+
+    #[test]
+    fn attributes_remain_before_terminal_pseudo_elements() {
+        for candidate in ["data-[state=open]:before:p-4", "before:data-[state=open]:p-4"] {
+            let candidate = parse(candidate).expect("candidate is valid");
+            let rule = apply(&candidate, base_rule(), &Theme::default(), &VariantRegistry::new())
+                .expect("attribute and pseudo-element variants compose");
+
+            assert_eq!(rule.selector(), Some(".hover\\:bg-red-500[data-state=open]::before"));
+        }
     }
 
     #[test]

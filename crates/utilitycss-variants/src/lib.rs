@@ -1260,8 +1260,25 @@ pub fn validate_selector(selector: &str) -> Result<(), VariantError> {
 }
 
 fn apply_selector(selector: &str, base: &str) -> String {
-    selector_list_items(base)
-        .into_iter()
+    // `&` inside a functional pseudo-class (`:not(&)`, `:has(&)`, ...) refers to the whole
+    // selector list atomically: distributing it would change the meaning, so multi-item
+    // bases substitute in `:is(...)` form instead.
+    if ampersand_inside_parentheses(selector) {
+        let items = selector_list_items(base);
+        let replacement = if items.len() > 1 {
+            format!(":is({})", items.join(","))
+        } else {
+            items.first().map_or_else(|| base.trim().to_owned(), |item| item.trim().to_owned())
+        };
+        return if selector.contains('&') {
+            selector.replace('&', &replacement)
+        } else {
+            format!("{selector} {replacement}")
+        };
+    }
+    let items = selector_list_items(base);
+    let transformed = items
+        .iter()
         .map(|item| {
             if selector.contains('&') {
                 selector.replace('&', item)
@@ -1269,8 +1286,29 @@ fn apply_selector(selector: &str, base: &str) -> String {
                 format!("{selector} {item}")
             }
         })
-        .collect::<Vec<_>>()
-        .join(",")
+        .collect::<Vec<_>>();
+    // Identity transformations (e.g. `[&]`) must round-trip byte-exactly so downstream
+    // selector comparison keeps the rule inlined instead of hoisting it after the body.
+    if transformed.iter().zip(&items).all(|(after, before)| after == before) {
+        return base.to_owned();
+    }
+    transformed.join(",")
+}
+
+fn ampersand_inside_parentheses(selector: &str) -> bool {
+    let bytes = selector.as_bytes();
+    let mut depth = 0_u32;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'(' => depth = depth.saturating_add(1),
+            b')' => depth = depth.saturating_sub(1),
+            b'&' if depth > 0 => return true,
+            _ => {}
+        }
+        index += 1;
+    }
+    false
 }
 
 /// Base ordering rank assigned to the narrowest configured breakpoint.

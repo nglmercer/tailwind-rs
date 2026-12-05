@@ -464,7 +464,6 @@ const MAX_CUSTOM_CLASS_EXPANSION_ITEMS: usize = 4096;
 #[derive(Clone)]
 struct CustomClassDefinition {
     items: Vec<BodyItem>,
-    has_generated: bool,
     /// Number of declarations the class's own expansion produced, including generated-rule
     /// declarations: the re-composition cost charged against the expansion budget per reference.
     expansion_size: usize,
@@ -648,7 +647,6 @@ fn parse_nodes(
                                         name,
                                         CustomClassDefinition {
                                             items: items.to_vec(),
-                                            has_generated: !generated.is_empty(),
                                             expansion_size,
                                         },
                                     );
@@ -1491,8 +1489,8 @@ fn expand_candidates_with_customs(
                         selector,
                         candidate.raw(),
                         &definition.items,
-                        definition.has_generated,
                         span,
+                        items,
                         generated,
                     );
                 }
@@ -1554,29 +1552,40 @@ fn expand_variant_custom(
     selector: &str,
     raw: &str,
     custom_items: &[BodyItem],
-    has_generated: bool,
     span: (usize, usize),
+    items: &mut Vec<BodyItem>,
     generated: &mut Vec<CssRule>,
 ) {
     let (cursor, item_end) = span;
-    if has_generated {
-        transformer.diagnostics.push(stylesheet_diagnostic(
-            "apply.unsupported-composite-custom",
-            format!(
-                "variant-prefixed reference `{raw}` targets a custom class that itself uses variants"
-            ),
-            transformer.source.clone(),
-            span_for_range(cursor, item_end),
-            Some("apply the custom class without variant prefixes or inline its utilities"),
-        ));
-        return;
-    }
+    // Apply groups re-compose correctly under variant prefixes: each stored candidate is
+    // prefixed with the outer variants and recompiled against the target selector, so a
+    // composite class (`focus:btn` where `btn` itself uses `hover:`) composes with chained
+    // variant semantics instead of being rejected.
+    let prefixes = variant_prefixes(raw);
+    let prefix = prefixes.join(":");
     let mut declarations = Vec::new();
     let mut skipped_statements = false;
     for item in custom_items {
         match item {
-            BodyItem::Apply { declarations: existing, .. } => {
-                declarations.extend(existing.iter().cloned());
+            BodyItem::Apply { candidates, important, .. } => {
+                let prefixed = candidates
+                    .iter()
+                    .map(|candidate| {
+                        ApplyCandidate::new(
+                            format!("{prefix}:{}", candidate.raw()),
+                            candidate.span(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                expand_candidates_with_customs(
+                    transformer,
+                    selector,
+                    &prefixed,
+                    (*important, true),
+                    span,
+                    items,
+                    generated,
+                );
             }
             BodyItem::Statement(statement) => {
                 if css_without_comments(statement).trim().trim_end_matches(';').trim().is_empty() {
@@ -2196,13 +2205,25 @@ mod tests {
     }
 
     #[test]
-    fn variant_prefixed_reference_to_composite_class_is_diagnostic() {
+    fn variant_prefixed_reference_to_composite_class_composes_with_chained_variants() {
         let output = transform(".btn { @apply flex hover:bg-red-500; } .x { @apply focus:btn; }");
 
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str() == "apply.unsupported-composite-custom"));
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".x:focus{"), "{css}");
+        assert!(css.contains("display:flex"), "{css}");
+        // the inner hover composes chained under the outer focus prefix
+        assert!(css.contains(":hover:focus"), "{css}");
+    }
+
+    #[test]
+    fn multi_variant_reference_to_composite_class_chains_all_prefixes() {
+        let output = transform(".btn { @apply hover:bg-red-500; } .x { @apply dark:focus:btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains("prefers-color-scheme"), "{css}");
+        assert!(css.contains(":hover:focus"), "{css}");
     }
 
     #[test]

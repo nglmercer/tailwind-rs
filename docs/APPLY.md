@@ -107,9 +107,10 @@ A custom class is eligible only when all of the following hold:
   `.x:hover` through the same pipeline as a direct utility — arbitrary variants, selector lists,
   and ancestor references behave exactly as if the utilities had been written in the applying
   rule. Keyframes are not re-emitted at application sites: they are keyed on the animation name
-  and the class definition already emitted them in the same stylesheet. A variant-prefixed
-  reference (`focus:btn`) to such a composite class is still rejected with
-  `apply.unsupported-composite-custom` because nested variant composition semantics are ambiguous.
+  and the class definition already emitted them in the same stylesheet. Variant-prefixed
+  references to composite classes (`focus:btn` where `btn` itself uses `hover:`) compose with
+  chained variant semantics: each stored candidate is prefixed with the outer variants and
+  recompiled, so `focus:btn` behaves as if `focus:flex focus:hover:bg-red-500` had been written.
 
 `!important` cannot be combined with custom classes (`apply.unsupported-important-custom`).
 

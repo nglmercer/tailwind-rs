@@ -378,6 +378,8 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         source,
         content: &content,
         diagnostics,
+        custom_classes: std::collections::BTreeMap::new(),
+        conditional_depth: 0,
         uses_filter_custom_properties: false,
         uses_transform_custom_properties: false,
         uses_ring_custom_properties: false,
@@ -456,6 +458,8 @@ struct Transformer<'a> {
     source: SourceId,
     content: &'a str,
     diagnostics: Vec<Diagnostic>,
+    custom_classes: std::collections::BTreeMap<String, Vec<BodyItem>>,
+    conditional_depth: usize,
     uses_filter_custom_properties: bool,
     uses_transform_custom_properties: bool,
     uses_ring_custom_properties: bool,
@@ -566,8 +570,12 @@ fn parse_nodes(
                             Vec::new(),
                         )
                     } else {
-                        (
-                            Body::Nodes(parse_nodes(
+                        {
+                            let conditional = is_conditional_at_rule(&prelude);
+                            if conditional {
+                                transformer.conditional_depth += 1;
+                            }
+                            let parsed = parse_nodes(
                                 transformer,
                                 open + 1,
                                 close,
@@ -579,18 +587,29 @@ fn parse_nodes(
                                 } else {
                                     ScopeKind::Root
                                 },
-                            )?),
-                            Vec::new(),
-                        )
+                            );
+                            if conditional {
+                                transformer.conditional_depth -= 1;
+                            }
+                            (Body::Nodes(parsed?), Vec::new())
+                        }
                     }
                 } else {
-                    transform_style_body(
+                    let (body, generated) = transform_style_body(
                         transformer,
                         &prelude,
                         open + 1,
                         close,
                         matches!(scope, ScopeKind::Root),
-                    )?
+                    )?;
+                    if transformer.conditional_depth == 0 && generated.is_empty() {
+                        if let Some(name) = simple_class_name(&prelude) {
+                            if let Some(items) = eligible_custom_items(&body) {
+                                transformer.custom_classes.insert(name.to_owned(), items.to_vec());
+                            }
+                        }
+                    }
+                    (body, generated)
                 };
                 nodes.push(Node::Block { prelude, body, generated });
                 cursor = close + 1;
@@ -1106,41 +1125,59 @@ fn transform_style_body(
                         if !leading.trim().is_empty() {
                             items.push(BodyItem::Statement(leading.to_owned()));
                         }
-                        let output = transformer.compiler.compose(CompositionInput {
-                            source: &transformer.source,
-                            selector,
-                            candidates: &parsed.candidates,
+                        let has_custom = parsed.candidates.iter().any(|candidate| {
+                            transformer.custom_classes.contains_key(candidate.raw())
                         });
-                        transformer.uses_filter_custom_properties |=
-                            output.uses_filter_custom_properties;
-                        transformer.uses_transform_custom_properties |=
-                            output.uses_transform_custom_properties;
-                        transformer.uses_ring_custom_properties |=
-                            output.uses_ring_custom_properties;
-                        transformer.uses_mask_custom_properties |=
-                            output.uses_mask_custom_properties;
-                        transformer.uses_contain_custom_properties |=
-                            output.uses_contain_custom_properties;
-                        transformer.diagnostics.extend(output.diagnostics);
-                        let mut declarations = Vec::new();
-                        for rule in output.rules {
-                            let is_keyframes = rule
-                                .at_rule_name()
-                                .is_some_and(|name| name.eq_ignore_ascii_case("keyframes"));
-                            let rule = if parsed.important && !is_keyframes {
-                                rule.with_important(true)
-                            } else {
-                                rule
-                            };
-                            if rule.selector() == Some(selector) {
-                                if let Some(rule_declarations) = rule.declarations() {
-                                    declarations.extend(rule_declarations.iter().cloned());
+                        if has_custom && parsed.important {
+                            transformer.diagnostics.push(stylesheet_diagnostic(
+                                "apply.unsupported-important-custom",
+                                "@apply with `!important` cannot include custom classes",
+                                transformer.source.clone(),
+                                span_for_range(cursor, item_end),
+                                Some("remove `!important` or replace the custom class with utilities"),
+                            ));
+                            items.push(BodyItem::Statement(raw.to_owned()));
+                        } else if has_custom {
+                            let mut batch: Vec<ApplyCandidate> = Vec::new();
+                            for candidate in &parsed.candidates {
+                                if let Some(custom_items) =
+                                    transformer.custom_classes.get(candidate.raw()).cloned()
+                                {
+                                    if !batch.is_empty() {
+                                        let (declarations, rules) = compose_apply_batch(
+                                            transformer,
+                                            selector,
+                                            &batch,
+                                            false,
+                                        );
+                                        generated.extend(rules);
+                                        items.push(BodyItem::Apply {
+                                            declarations,
+                                            generated: Vec::new(),
+                                        });
+                                        batch.clear();
+                                    }
+                                    items.extend(custom_items);
+                                } else {
+                                    batch.push(candidate.clone());
                                 }
-                            } else {
-                                generated.push(rule);
                             }
+                            if !batch.is_empty() {
+                                let (declarations, rules) =
+                                    compose_apply_batch(transformer, selector, &batch, false);
+                                generated.extend(rules);
+                                items.push(BodyItem::Apply { declarations, generated: Vec::new() });
+                            }
+                        } else {
+                            let (declarations, rules) = compose_apply_batch(
+                                transformer,
+                                selector,
+                                &parsed.candidates,
+                                parsed.important,
+                            );
+                            generated.extend(rules);
+                            items.push(BodyItem::Apply { declarations, generated: Vec::new() });
                         }
-                        items.push(BodyItem::Apply { declarations, generated: Vec::new() });
                     }
                 } else if is_apply_statement(raw) {
                     transformer.diagnostics.push(stylesheet_diagnostic(
@@ -1202,6 +1239,90 @@ fn transform_style_body(
         }
     }
     Ok((Body::Items(items), generated))
+}
+
+fn compose_apply_batch(
+    transformer: &mut Transformer<'_>,
+    selector: &str,
+    candidates: &[ApplyCandidate],
+    important: bool,
+) -> (Vec<CssDeclaration>, Vec<CssRule>) {
+    let output = transformer.compiler.compose(CompositionInput {
+        source: &transformer.source,
+        selector,
+        candidates,
+    });
+    transformer.uses_filter_custom_properties |= output.uses_filter_custom_properties;
+    transformer.uses_transform_custom_properties |= output.uses_transform_custom_properties;
+    transformer.uses_ring_custom_properties |= output.uses_ring_custom_properties;
+    transformer.uses_mask_custom_properties |= output.uses_mask_custom_properties;
+    transformer.uses_contain_custom_properties |= output.uses_contain_custom_properties;
+    transformer.diagnostics.extend(output.diagnostics);
+    let mut declarations = Vec::new();
+    let mut generated = Vec::new();
+    for rule in output.rules {
+        let is_keyframes =
+            rule.at_rule_name().is_some_and(|name| name.eq_ignore_ascii_case("keyframes"));
+        let rule = if important && !is_keyframes { rule.with_important(true) } else { rule };
+        if rule.selector() == Some(selector) {
+            if let Some(rule_declarations) = rule.declarations() {
+                declarations.extend(rule_declarations.iter().cloned());
+            }
+        } else {
+            generated.push(rule);
+        }
+    }
+    (declarations, generated)
+}
+
+fn simple_class_name(selector: &str) -> Option<&str> {
+    let name = selector.trim().strip_prefix('.')?;
+    let valid = !name.is_empty()
+        && !name.as_bytes()[0].is_ascii_digit()
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    valid.then_some(name)
+}
+
+fn eligible_custom_items(body: &Body) -> Option<&[BodyItem]> {
+    let Body::Items(items) = body else {
+        return None;
+    };
+    let mut has_declarations = false;
+    for item in items {
+        match item {
+            BodyItem::Nested(_) => return None,
+            BodyItem::Apply { declarations, generated } => {
+                if !generated.is_empty() {
+                    return None;
+                }
+                has_declarations |= !declarations.is_empty();
+            }
+            BodyItem::Statement(raw) => {
+                has_declarations |= !raw.trim().is_empty();
+            }
+        }
+    }
+    has_declarations.then_some(items.as_slice())
+}
+
+fn is_conditional_at_rule(prelude: &str) -> bool {
+    let name = prelude
+        .trim_start_matches('@')
+        .split(|character: char| character.is_whitespace() || character == '(')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "media"
+            | "supports"
+            | "container"
+            | "scope"
+            | "document"
+            | "-moz-document"
+            | "when"
+            | "else"
+    )
 }
 
 fn serialize_nodes(
@@ -1531,6 +1652,66 @@ mod tests {
             output.css(),
             ".button{display:flex;align-items:center;color:red;padding:1rem;border-radius:0.25rem;}"
         );
+    }
+
+    #[test]
+    fn applies_custom_classes_defined_earlier_in_the_stylesheet() {
+        let output = transform(
+            ".btn { @apply flex p-4; } .btn-primary { @apply btn bg-blue-500; color: white; }",
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert_eq!(
+            output.css(),
+            ".btn{display:flex;padding:1rem;}.btn-primary{display:flex;padding:1rem;background-color:#3b82f6;color:white;}"
+        );
+    }
+
+    #[test]
+    fn custom_class_composition_preserves_candidate_order() {
+        let output = transform(".base { padding: 1rem; } .card { @apply base p-4; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert_eq!(output.css(), ".base{padding:1rem;}.card{padding:1rem;padding:1rem;}");
+    }
+
+    #[test]
+    fn custom_classes_with_variant_generated_rules_are_not_eligible() {
+        let output = transform(".btn { @apply flex hover:bg-red-500; } .x { @apply btn; }");
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+    }
+
+    #[test]
+    fn custom_classes_inside_conditional_at_rules_are_not_registered() {
+        let output =
+            transform("@media (min-width: 768px) { .btn { @apply flex; } } .x { @apply btn; }");
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+    }
+
+    #[test]
+    fn custom_classes_inside_layer_are_registered() {
+        let output = transform("@layer components { .btn { @apply flex; } } .x { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+    }
+
+    #[test]
+    fn important_apply_with_custom_classes_is_rejected() {
+        let output = transform(".btn { @apply flex; } .x { @apply btn !important; }");
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "apply.unsupported-important-custom"));
     }
 
     #[test]

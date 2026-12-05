@@ -387,6 +387,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         uses_ring_custom_properties: false,
         uses_mask_custom_properties: false,
         uses_contain_custom_properties: false,
+        variant_authored_loss: false,
     };
     let document = match parse_nodes(&mut transformer, 0, content.len(), ScopeKind::Root) {
         Ok(nodes) => nodes,
@@ -467,6 +468,10 @@ struct CustomClassDefinition {
     /// Number of declarations the class's own expansion produced, including generated-rule
     /// declarations: the re-composition cost charged against the expansion budget per reference.
     expansion_size: usize,
+    /// True when part of the class's styles came from authored statements routed through
+    /// variant-prefixed expansion: those declarations are keyed on this class's selector and
+    /// cannot re-compose, so applying the class further would silently drop them.
+    lossy: bool,
 }
 
 struct Transformer<'a> {
@@ -483,6 +488,9 @@ struct Transformer<'a> {
     uses_ring_custom_properties: bool,
     uses_mask_custom_properties: bool,
     uses_contain_custom_properties: bool,
+    /// Set when variant-prefixed custom expansion routes authored statements into generated
+    /// rules: those declarations cannot re-compose further, making the resulting class lossy.
+    variant_authored_loss: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -619,6 +627,8 @@ fn parse_nodes(
                     }
                 } else {
                     transformer.style_rule_depth += 1;
+                    let previous_loss =
+                        std::mem::replace(&mut transformer.variant_authored_loss, false);
                     let transformed = transform_style_body(
                         transformer,
                         &prelude,
@@ -626,6 +636,8 @@ fn parse_nodes(
                         close,
                         matches!(scope, ScopeKind::Root),
                     );
+                    let rule_loss = transformer.variant_authored_loss;
+                    transformer.variant_authored_loss = previous_loss;
                     transformer.style_rule_depth -= 1;
                     let (body, generated) = transformed?;
                     if transformer.conditional_depth == 0 && transformer.style_rule_depth == 0 {
@@ -648,6 +660,7 @@ fn parse_nodes(
                                         CustomClassDefinition {
                                             items: items.to_vec(),
                                             expansion_size,
+                                            lossy: rule_loss,
                                         },
                                     );
                                 }
@@ -1478,6 +1491,19 @@ fn expand_candidates_with_customs(
                 ));
             } else {
                 transformer.expansion_budget -= cost;
+                if definition.lossy {
+                    transformer.diagnostics.push(stylesheet_diagnostic(
+                        "apply.unsupported-transitive-generated",
+                        format!(
+                            "custom class `{raw}` has styles from variant-applied authored declarations that cannot re-compose",
+                            raw = candidate.raw()
+                        ),
+                        transformer.source.clone(),
+                        span_for_range(cursor, item_end),
+                        Some("apply the original class or inline the utilities instead"),
+                    ));
+                    continue;
+                }
                 if variant_prefixes(candidate.raw()).is_empty() {
                     if !has_composable_content(&definition.items) {
                         // The class was registered only because its expansion produced
@@ -1637,6 +1663,7 @@ fn expand_variant_custom(
                 if !is_meaningful_statement(statement) {
                     continue;
                 }
+                transformer.variant_authored_loss = true;
                 match statement_as_declaration(statement) {
                     Some(declaration) => declarations.push(declaration),
                     None => skipped_statements = true,
@@ -2282,6 +2309,30 @@ mod tests {
             .diagnostics()
             .iter()
             .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+    }
+
+    #[test]
+    fn variant_applied_authored_declarations_make_class_lossy() {
+        // `.x` captures `color: red` only inside its own `.x:focus` rule; applying `.x`
+        // further cannot recover that declaration, so it must diagnose.
+        let output = transform(
+            ".btn { color: red; @apply flex; } .x { @apply focus:btn; } .y { @apply x; }",
+        );
+
+        assert!(output.diagnostics().iter().any(
+            |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"
+        ));
+    }
+
+    #[test]
+    fn pure_utility_variant_application_stays_transitively_composable() {
+        // every candidate here is replayable, so chaining must not diagnose
+        let output = transform(
+            ".btn { @apply flex hover:bg-red-500; } .x { @apply focus:btn; } .y { @apply x; }",
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".y:focus"), "{}", output.css());
     }
 
     #[test]

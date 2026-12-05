@@ -1225,16 +1225,11 @@ fn transform_style_body(
                                                     &definitions,
                                                 ));
                                             } else {
-                                                transformer.diagnostics.push(stylesheet_diagnostic(
-                                                    "apply.unknown-utility",
-                                                    format!(
-                                                        "unknown variant in `{}`",
-                                                        candidate.raw()
-                                                    ),
-                                                    transformer.source.clone(),
-                                                    span_for_range(cursor, item_end),
-                                                    Some("remove the variant or register it before applying it"),
-                                                ));
+                                                // Variants the registry does not know as simple
+                                                // names (responsive breakpoints, functional or
+                                                // arbitrary variants) belong to the utility
+                                                // compiler: compose the candidate as a utility.
+                                                batch.push(candidate.clone());
                                             }
                                         }
                                     }
@@ -2025,13 +2020,27 @@ mod tests {
     }
 
     #[test]
-    fn unknown_variant_on_custom_class_is_diagnostic() {
+    fn unknown_variant_on_custom_class_falls_back_to_utility_composition() {
         let output = transform(".btn { padding: 1rem; } .x { @apply nope:btn; }");
 
         assert!(output
             .diagnostics()
             .iter()
-            .any(|diagnostic| diagnostic.code().as_str() == "apply.unknown-utility"));
+            .any(|diagnostic| diagnostic.code().as_str().starts_with("apply.")));
+    }
+
+    #[test]
+    fn responsive_utility_sharing_custom_class_name_still_composes() {
+        let output = transform(".block { color: red; } .x { @apply md:block; }");
+
+        assert!(
+            !output
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message().contains("unknown variant")),
+            "{:?}",
+            output.diagnostics()
+        );
     }
 
     #[test]

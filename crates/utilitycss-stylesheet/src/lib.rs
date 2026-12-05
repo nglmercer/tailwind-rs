@@ -465,6 +465,9 @@ const MAX_CUSTOM_CLASS_EXPANSION_ITEMS: usize = 4096;
 struct CustomClassDefinition {
     items: Vec<BodyItem>,
     has_generated: bool,
+    /// Number of declarations the class's own expansion produced, including generated-rule
+    /// declarations: the re-composition cost charged against the expansion budget per reference.
+    expansion_size: usize,
 }
 
 struct Transformer<'a> {
@@ -630,11 +633,23 @@ fn parse_nodes(
                         if let Some(name) = simple_class_name(&prelude) {
                             if let Some((items, has_declarations)) = eligible_custom_items(&body) {
                                 if has_declarations || !generated.is_empty() {
+                                    let expansion_size = items
+                                        .iter()
+                                        .map(|item| match item {
+                                            BodyItem::Statement(_) => 1,
+                                            BodyItem::Apply { declarations, .. } => {
+                                                declarations.len().max(1)
+                                            }
+                                            BodyItem::Nested(_) => 0,
+                                        })
+                                        .sum::<usize>()
+                                        + count_rule_declarations(&generated);
                                     transformer.custom_classes.insert(
                                         name,
                                         CustomClassDefinition {
                                             items: items.to_vec(),
                                             has_generated: !generated.is_empty(),
+                                            expansion_size,
                                         },
                                     );
                                 }
@@ -1183,8 +1198,7 @@ fn transform_style_body(
                                 transformer,
                                 selector,
                                 &parsed.candidates,
-                                false,
-                                false,
+                                (false, false),
                                 (cursor, item_end),
                                 &mut items,
                                 &mut generated,
@@ -1363,6 +1377,17 @@ fn statement_as_declaration(raw: &str) -> Option<CssDeclaration> {
 /// Expands a variant-prefixed custom class through the compiler's variant machinery so
 /// chained variants and mixed directives compose exactly like utility candidates.
 #[allow(clippy::too_many_arguments)]
+/// Counts declarations inside rules, descending into at-rule children.
+fn count_rule_declarations(rules: &[CssRule]) -> usize {
+    rules
+        .iter()
+        .map(|rule| {
+            rule.declarations().map_or(0, <[_]>::len)
+                + rule.children().map_or(0, count_rule_declarations)
+        })
+        .sum()
+}
+
 /// Expands apply candidates against `selector`, composing utility batches through the compiler
 /// and recursively re-composing custom-class references from their original candidates.
 /// Re-composition is correct by construction: variant, arbitrary-variant, and keyframe output
@@ -1371,17 +1396,28 @@ fn expand_candidates_with_customs(
     transformer: &mut Transformer<'_>,
     selector: &str,
     candidates: &[ApplyCandidate],
-    important: bool,
-    drop_keyframes: bool,
+    // `(important, recomposing)`: recomposing is true while re-composing a custom class's
+    // stored candidates — keyframes are dropped (already emitted by the definition) and the
+    // custom lookup is skipped (resolution was frozen at the class's definition point).
+    mode: (bool, bool),
     span: (usize, usize),
     items: &mut Vec<BodyItem>,
     generated: &mut Vec<CssRule>,
 ) {
+    let (important, recomposing) = mode;
     let (cursor, item_end) = span;
     let mut batch: Vec<ApplyCandidate> = Vec::new();
     for candidate in candidates {
-        let definition =
-            transformer.custom_classes.get(custom_class_base(candidate.raw())).cloned();
+        // Candidates stored inside a class body were already resolved against the custom
+        // classes visible at that class's definition point: custom references never survive
+        // into stored items because they are expanded inline there. Re-running the lookup
+        // during re-composition would let a homonymous class defined *after* the recipe
+        // hijack a utility the recipe already resolved.
+        let definition = if recomposing {
+            None
+        } else {
+            transformer.custom_classes.get(custom_class_base(candidate.raw())).cloned()
+        };
         if definition.is_none() {
             batch.push(candidate.clone());
             continue;
@@ -1390,7 +1426,7 @@ fn expand_candidates_with_customs(
             if !batch.is_empty() {
                 let (declarations, rules) =
                     compose_apply_batch(transformer, selector, &batch, important);
-                push_rules_dropping_keyframes(generated, rules, drop_keyframes);
+                push_rules_dropping_keyframes(generated, rules, recomposing);
                 items.push(BodyItem::Apply {
                     declarations,
                     generated: Vec::new(),
@@ -1399,15 +1435,7 @@ fn expand_candidates_with_customs(
                 });
                 batch.clear();
             }
-            let cost = definition
-                .items
-                .iter()
-                .map(|item| match item {
-                    BodyItem::Statement(_) => 1,
-                    BodyItem::Apply { candidates, .. } => candidates.len().max(1),
-                    BodyItem::Nested(_) => 0,
-                })
-                .sum::<usize>();
+            let cost = definition.expansion_size.max(1);
             if cost > transformer.expansion_budget {
                 transformer.diagnostics.push(stylesheet_diagnostic(
                     "apply.expansion-limit",
@@ -1432,8 +1460,7 @@ fn expand_candidates_with_customs(
                                     transformer,
                                     selector,
                                     group,
-                                    *group_important,
-                                    true,
+                                    (*group_important, true),
                                     span,
                                     items,
                                     generated,
@@ -1457,7 +1484,7 @@ fn expand_candidates_with_customs(
     }
     if !batch.is_empty() {
         let (declarations, rules) = compose_apply_batch(transformer, selector, &batch, important);
-        push_rules_dropping_keyframes(generated, rules, drop_keyframes);
+        push_rules_dropping_keyframes(generated, rules, recomposing);
         items.push(BodyItem::Apply {
             declarations,
             generated: Vec::new(),
@@ -2051,6 +2078,27 @@ mod tests {
         assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
         let css = output.css();
         assert!(css.contains(".btn-primary:hover"), "{css}");
+    }
+
+    #[test]
+    fn homonymous_class_defined_after_recipe_does_not_hijack_resolution() {
+        // `flex` inside `.btn` resolves to the utility because no custom `.flex` existed at
+        // `.btn`'s definition point; the later homonymous class must not hijack re-composition.
+        let output = transform(".btn { @apply flex; } .flex { color: red; } .x { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".x{display:flex;}"), "{css}");
+    }
+
+    #[test]
+    fn transitive_variant_composition_reaches_final_consumer() {
+        let output = transform(
+            ".base { @apply hover:bg-red-500; } .btn { @apply base; } .x { @apply btn; }",
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x:hover"), "{}", output.css());
     }
 
     #[test]

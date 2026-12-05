@@ -158,8 +158,10 @@ pub fn extract(
     visitor.finish()
 }
 
-/// Returns the static class list of the JSX `class`/`className` attribute whose value contains
-/// `offset`, or `None` when the attribute is dynamic, missing, or the offset is elsewhere.
+/// Returns the static class list at `offset`: the content of a JSX `class`/`className`
+/// attribute whose value contains the offset, or the joined static string arguments of a known
+/// class helper call (`clsx`, `cn`, `cva`, ...) when the offset is inside one of its static
+/// literal arguments. Returns `None` for dynamic or missing class lists.
 ///
 /// `Ok(None)` is authoritative: the source parsed, so absence means there is no static class list
 /// at that position. `Err` means the source did not parse and callers may fall back to heuristic
@@ -171,7 +173,15 @@ pub fn static_class_list_at_offset(
 ) -> Result<Option<String>, ExtractionError> {
     validate_source_len(source.len()).map_err(ExtractionError::source_too_large)?;
     let (program, base) = parse_program(source, source_kind)?;
-    let mut visitor = ClassListVisitor { base, offset, result: None };
+    let mut bindings = BindingCollector::default();
+    program.visit_with(&mut bindings);
+    let mut visitor = ClassListVisitor {
+        base,
+        offset,
+        helper_aliases: bindings.helper_aliases,
+        shadowed_helpers: bindings.shadowed_helpers,
+        result: None,
+    };
     program.visit_with(&mut visitor);
     Ok(visitor.result)
 }
@@ -423,6 +433,8 @@ impl Visit for CandidateVisitor<'_> {
 struct ClassListVisitor {
     base: BytePos,
     offset: u32,
+    helper_aliases: BTreeSet<String>,
+    shadowed_helpers: BTreeSet<String>,
     result: Option<String>,
 }
 
@@ -431,6 +443,18 @@ impl ClassListVisitor {
         let start = span.lo.0.saturating_sub(self.base.0);
         let end = span.hi.0.saturating_sub(self.base.0);
         self.offset >= start && self.offset < end
+    }
+
+    fn is_helper(&self, call: &CallExpr) -> bool {
+        let Callee::Expr(callee) = &call.callee else {
+            return false;
+        };
+        let Expr::Ident(identifier) = callee.as_ref() else {
+            return false;
+        };
+        let name = identifier.sym.as_ref();
+        (is_known_helper(name) || self.helper_aliases.contains(name))
+            && !self.shadowed_helpers.contains(name)
     }
 }
 
@@ -447,6 +471,48 @@ impl Visit for ClassListVisitor {
         }
         node.visit_children_with(self);
     }
+
+    fn visit_call_expr(&mut self, node: &CallExpr) {
+        if self.result.is_none() && self.is_helper(node) {
+            let mut parts = Vec::new();
+            let mut hovered = false;
+            for argument in &node.args {
+                if argument.spread.is_some() {
+                    continue;
+                }
+                let Some(content) = static_expression_content(&argument.expr) else {
+                    continue;
+                };
+                if self.contains(argument.expr.span()) {
+                    hovered = true;
+                }
+                parts.push(content);
+            }
+            if hovered && !parts.is_empty() {
+                self.result = Some(parts.join(" "));
+            }
+        }
+        node.visit_children_with(self);
+    }
+}
+
+fn static_expression_content(expression: &Expr) -> Option<String> {
+    match expression {
+        Expr::Paren(paren) => static_expression_content(&paren.expr),
+        Expr::TsAs(assertion) => static_expression_content(&assertion.expr),
+        Expr::TsConstAssertion(assertion) => static_expression_content(&assertion.expr),
+        Expr::TsTypeAssertion(assertion) => static_expression_content(&assertion.expr),
+        Expr::TsNonNull(assertion) => static_expression_content(&assertion.expr),
+        Expr::Lit(swc_ecma_ast::Lit::Str(value)) => value.value.as_str().map(ToOwned::to_owned),
+        Expr::Tpl(template) if template.exprs.is_empty() => {
+            let mut content = String::new();
+            for quasi in &template.quasis {
+                content.push_str(quasi.cooked.as_ref()?.as_str()?);
+            }
+            Some(content)
+        }
+        _ => None,
+    }
 }
 
 fn static_attribute_value(value: &JSXAttrValue) -> Option<String> {
@@ -456,19 +522,7 @@ fn static_attribute_value(value: &JSXAttrValue) -> Option<String> {
             let swc_ecma_ast::JSXExpr::Expr(expression) = &container.expr else {
                 return None;
             };
-            match expression.as_ref() {
-                Expr::Lit(swc_ecma_ast::Lit::Str(value)) => {
-                    value.value.as_str().map(ToOwned::to_owned)
-                }
-                Expr::Tpl(template) if template.exprs.is_empty() => {
-                    let mut content = String::new();
-                    for quasi in &template.quasis {
-                        content.push_str(quasi.cooked.as_ref()?.as_str()?);
-                    }
-                    Some(content)
-                }
-                _ => None,
-            }
+            static_expression_content(expression)
         }
         _ => None,
     }
@@ -618,6 +672,46 @@ mod tests {
 
             assert_eq!(list, None, "no static class list in {source}");
         }
+    }
+
+    #[test]
+    fn finds_joined_static_class_lists_in_helper_calls() {
+        let source = r#"const classes = clsx("flex p-4", active && "hidden", `mt-2`);"#;
+        let offset = u32::try_from(source.find("p-4").expect("token exists")).expect("fits");
+        let list = super::static_class_list_at_offset(source, SourceKind::JavaScript, offset)
+            .expect("source parses");
+
+        assert_eq!(list.as_deref(), Some("flex p-4 mt-2"));
+    }
+
+    #[test]
+    fn helper_call_previews_respect_shadowing_and_dynamic_positions() {
+        let shadowed = r#"function cn(value) { return value; }
+cn("flex p-4");"#;
+        let offset = u32::try_from(shadowed.find("p-4").expect("token exists")).expect("fits");
+        assert_eq!(
+            super::static_class_list_at_offset(shadowed, SourceKind::JavaScript, offset)
+                .expect("source parses"),
+            None
+        );
+
+        let dynamic = r#"const classes = clsx("flex p-4", active && kind);"#;
+        let offset = u32::try_from(dynamic.find("kind").expect("token exists")).expect("fits");
+        assert_eq!(
+            super::static_class_list_at_offset(dynamic, SourceKind::JavaScript, offset)
+                .expect("source parses"),
+            None
+        );
+    }
+
+    #[test]
+    fn helper_previews_unwrap_parentheses_and_type_assertions() {
+        let source = r#"const classes = clsx(("flex p-4"), `mt-2` as const);"#;
+        let offset = u32::try_from(source.find("p-4").expect("token exists")).expect("fits");
+        let list = super::static_class_list_at_offset(source, SourceKind::TypeScript, offset)
+            .expect("source parses");
+
+        assert_eq!(list.as_deref(), Some("flex p-4 mt-2"));
     }
 
     #[test]

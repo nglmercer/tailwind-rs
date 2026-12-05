@@ -935,11 +935,8 @@ impl Compiler {
     /// diagnostics as a normal build. Syntactically invalid class tokens are represented in the
     /// returned diagnostics rather than being silently omitted.
     pub fn preview_class_list(&self, class_list: &str) -> Result<CompileOutput, CompilerError> {
-        let candidates = scan_checked(class_list)
-            .map_err(source_size_error)?
-            .into_iter()
-            .map(|token| CandidateInput::new(token.raw(), token.span()))
-            .collect::<Vec<_>>();
+        validate_source_len(class_list.len()).map_err(source_size_error)?;
+        let candidates = class_list_candidates(class_list);
         let mut preview = Compiler::new(self.config.clone());
         preview.update_source_with_candidates(
             SourceInput::new(SourceId::new("utilitycss-preview"), class_list),
@@ -2374,6 +2371,78 @@ fn apply_diagnostic(
         .with_span(span)
         .with_explanation("The explicit composition request could not be lowered safely.");
     help.map_or(diagnostic.clone(), |help| diagnostic.with_help(help))
+}
+
+fn class_list_candidates(source: &str) -> Vec<CandidateInput> {
+    let mut candidates = Vec::new();
+    let mut cursor = 0;
+    while cursor < source.len() {
+        while cursor < source.len() {
+            let character = source[cursor..].chars().next().expect("cursor is a UTF-8 boundary");
+            if !character.is_whitespace() {
+                break;
+            }
+            cursor += character.len_utf8();
+        }
+        if cursor == source.len() {
+            break;
+        }
+        let start = cursor;
+        cursor = class_list_token_end(source, cursor);
+        if let (Ok(start_u32), Ok(end_u32), Some(raw)) =
+            (u32::try_from(start), u32::try_from(cursor), source.get(start..cursor))
+        {
+            if let Some(span) = Span::new(start_u32, end_u32) {
+                candidates.push(CandidateInput::new(raw, span));
+            }
+        }
+    }
+    candidates
+}
+
+fn class_list_token_end(source: &str, start: usize) -> usize {
+    let mut cursor = start;
+    let mut bracket_depth = 0_u32;
+    let mut escaped = false;
+    let mut quote = None;
+    while cursor < source.len() {
+        let character = source[cursor..].chars().next().expect("cursor is a UTF-8 boundary");
+        if escaped {
+            escaped = false;
+            cursor += character.len_utf8();
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            cursor += character.len_utf8();
+            continue;
+        }
+        if let Some(quote_character) = quote {
+            if character == quote_character {
+                quote = None;
+            }
+            cursor += character.len_utf8();
+            continue;
+        }
+        if bracket_depth > 0 {
+            match character {
+                '[' => bracket_depth = bracket_depth.saturating_add(1),
+                ']' => bracket_depth = bracket_depth.saturating_sub(1),
+                '\'' | '"' => quote = Some(character),
+                _ => {}
+            }
+            cursor += character.len_utf8();
+            continue;
+        }
+        if character.is_whitespace() {
+            break;
+        }
+        if character == '[' {
+            bracket_depth = 1;
+        }
+        cursor += character.len_utf8();
+    }
+    cursor
 }
 
 fn validate_candidate(
@@ -3892,6 +3961,18 @@ mod tests {
             .iter()
             .any(|diagnostic| diagnostic.code().as_str() == "syntax.empty-arbitrary-value"));
         assert_eq!(compiler.source_count(), 0);
+    }
+
+    #[test]
+    fn preview_class_list_preserves_literal_token_boundaries() {
+        let compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        let output = compiler.preview_class_list("flex,p-4 []").expect("class list is valid input");
+
+        assert!(!output.css().contains(".flex{"));
+        assert!(!output.css().contains(".p-4{"));
+        assert!(!output.diagnostics().is_empty());
     }
 
     #[test]

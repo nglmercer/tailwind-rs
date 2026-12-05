@@ -1977,7 +1977,9 @@ dependencies = [
  "utilitycss-css-ir",
  "utilitycss-diagnostics",
  "utilitycss-span",
+ "utilitycss-syntax",
  "utilitycss-utilities",
+ "utilitycss-variants",
 ]
 
 [[package]]

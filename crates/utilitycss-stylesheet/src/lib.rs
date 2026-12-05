@@ -13,7 +13,7 @@ use cssparser::{Parser, ParserInput};
 use utilitycss_compiler::{
     composable_custom_property_reset_rule_with_contain, ApplyCandidate, Compiler, CompositionInput,
 };
-use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode};
+use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode, OrderKey};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{validate_source_len, SourceId, Span};
 
@@ -1147,7 +1147,9 @@ fn transform_style_body(
                             items.push(BodyItem::Statement(leading.to_owned()));
                         }
                         let has_custom = parsed.candidates.iter().any(|candidate| {
-                            transformer.custom_classes.contains_key(candidate.raw())
+                            transformer
+                                .custom_classes
+                                .contains_key(custom_class_base(candidate.raw()))
                         });
                         if has_custom && parsed.important {
                             transformer.diagnostics.push(stylesheet_diagnostic(
@@ -1161,9 +1163,15 @@ fn transform_style_body(
                         } else if has_custom {
                             let mut batch: Vec<ApplyCandidate> = Vec::new();
                             for candidate in &parsed.candidates {
-                                if let Some(custom_items) =
-                                    transformer.custom_classes.get(candidate.raw()).cloned()
-                                {
+                                let custom_items = transformer
+                                    .custom_classes
+                                    .get(custom_class_base(candidate.raw()))
+                                    .cloned();
+                                if custom_items.is_none() {
+                                    batch.push(candidate.clone());
+                                    continue;
+                                }
+                                if let Some(custom_items) = custom_items {
                                     if !batch.is_empty() {
                                         let (declarations, rules) = compose_apply_batch(
                                             transformer,
@@ -1200,10 +1208,20 @@ fn transform_style_body(
                                         ));
                                     } else {
                                         transformer.expansion_budget -= cost;
-                                        items.extend(custom_items);
+                                        if variant_prefixes(candidate.raw()).is_empty() {
+                                            items.extend(custom_items);
+                                        } else {
+                                            expand_variant_custom(
+                                                transformer,
+                                                selector,
+                                                candidate.raw(),
+                                                &custom_items,
+                                                cursor,
+                                                item_end,
+                                                &mut generated,
+                                            );
+                                        }
                                     }
-                                } else {
-                                    batch.push(candidate.clone());
                                 }
                             }
                             if !batch.is_empty() {
@@ -1317,6 +1335,146 @@ fn compose_apply_batch(
         }
     }
     (declarations, generated)
+}
+
+/// Splits a composition candidate into its base name, ignoring variant prefixes.
+fn custom_class_base(raw: &str) -> &str {
+    split_variant_segments(raw).last().copied().unwrap_or(raw)
+}
+
+fn variant_prefixes(raw: &str) -> Vec<&str> {
+    let segments = split_variant_segments(raw);
+    let count = segments.len().saturating_sub(1);
+    segments.into_iter().take(count).collect()
+}
+
+/// Splits a candidate at top-level colons, ignoring separators inside brackets or strings.
+fn split_variant_segments(raw: &str) -> Vec<&str> {
+    let bytes = raw.as_bytes();
+    let mut segments = Vec::new();
+    let mut start = 0;
+    let mut depth = 0_u32;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'[' | b'(' => depth = depth.saturating_add(1),
+            b']' | b')' => depth = depth.saturating_sub(1),
+            b':' if depth == 0 => {
+                segments.push(&raw[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    segments.push(&raw[start..]);
+    segments
+}
+
+/// Converts a raw custom-class statement into a typed declaration when possible.
+fn statement_as_declaration(raw: &str) -> Option<CssDeclaration> {
+    let cleaned = css_without_comments(raw);
+    let trimmed = cleaned.trim().trim_end_matches(';').trim();
+    let (property, value) = trimmed.split_once(':')?;
+    let property = property.trim();
+    if property.is_empty() {
+        return None;
+    }
+    let mut value = value.trim().to_owned();
+    let mut important = false;
+    let lowered = value.to_ascii_lowercase();
+    for suffix in ["!important", "! important"] {
+        if lowered.ends_with(suffix) {
+            value = value[..value.len() - suffix.len()].trim_end().to_owned();
+            important = true;
+            break;
+        }
+    }
+    if value.is_empty() {
+        return None;
+    }
+    Some(CssDeclaration::new(property, value).with_important(important))
+}
+
+/// Expands a variant-prefixed custom class through the compiler's variant machinery so
+/// chained variants and mixed directives compose exactly like utility candidates.
+#[allow(clippy::too_many_arguments)]
+fn expand_variant_custom(
+    transformer: &mut Transformer<'_>,
+    selector: &str,
+    raw: &str,
+    custom_items: &[BodyItem],
+    cursor: usize,
+    item_end: usize,
+    generated: &mut Vec<CssRule>,
+) {
+    let mut declarations = Vec::new();
+    let mut skipped_statements = false;
+    for item in custom_items {
+        match item {
+            BodyItem::Apply { declarations: existing, .. } => {
+                declarations.extend(existing.iter().cloned());
+            }
+            BodyItem::Statement(statement) => {
+                if css_without_comments(statement).trim().trim_end_matches(';').trim().is_empty() {
+                    continue;
+                }
+                match statement_as_declaration(statement) {
+                    Some(declaration) => declarations.push(declaration),
+                    None => skipped_statements = true,
+                }
+            }
+            BodyItem::Nested(_) => skipped_statements = true,
+        }
+    }
+    if skipped_statements {
+        transformer.diagnostics.push(stylesheet_diagnostic(
+            "apply.unsupported-custom-declaration",
+            format!("custom class `{raw}` contains statements that cannot compose with variants"),
+            transformer.source.clone(),
+            span_for_range(cursor, item_end),
+            Some("use plain declarations inside composable custom classes"),
+        ));
+    }
+    if declarations.is_empty() {
+        return;
+    }
+    let parsed = match utilitycss_syntax::parse(raw) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            transformer.diagnostics.push(stylesheet_diagnostic(
+                "apply.invalid-syntax",
+                format!("invalid @apply candidate `{raw}`: {error}"),
+                transformer.source.clone(),
+                span_for_range(cursor, item_end),
+                None,
+            ));
+            return;
+        }
+    };
+    let base = CssRule::style(OrderKey::new(0, 0, 0, 0), selector, declarations);
+    let theme = transformer.compiler.config().theme();
+    let registry = transformer.compiler.config().variants();
+    let variant_order = registry.order(&parsed, theme);
+    let width_order = utilitycss_variants::width_variant_ordering(&parsed, theme, registry);
+    let container_width_order =
+        utilitycss_variants::container_width_constraint_ordering(&parsed, theme);
+    match utilitycss_variants::apply(&parsed, base, theme, registry) {
+        Ok(rule) => {
+            generated.push(
+                rule.with_order(
+                    OrderKey::new(0, variant_order, u16::MAX, 0)
+                        .with_width_order(width_order)
+                        .with_container_width_order(container_width_order),
+                ),
+            );
+        }
+        Err(error) => {
+            transformer.diagnostics.push(
+                error.to_diagnostic(transformer.source.clone(), span_for_range(cursor, item_end)),
+            );
+        }
+    }
 }
 
 fn css_without_comments(text: &str) -> String {
@@ -1875,6 +2033,80 @@ mod tests {
 
         let separated = transform(".a{display:flex;} .x{ @apply [data-theme=dark/**/i]:flex; }");
         assert!(!separated.css().contains("darki"), "{}", separated.css());
+    }
+
+    #[test]
+    fn variant_prefixed_custom_classes_compose_like_utilities() {
+        let custom = transform(".btn { padding: 1rem; } .x { @apply hover:btn; }");
+        let utility = transform(".x { @apply hover:flex; }");
+
+        assert_eq!(custom.diagnostics().len(), 0, "{:?}", custom.diagnostics());
+        let css = custom.css();
+        assert!(css.contains(".x:hover"), "{css}");
+        assert!(css.contains("padding:1rem"), "{css}");
+        assert!(!css.contains("&:hover"), "{css}");
+        // same structural shape as the utility composition
+        assert!(utility.css().contains(".x:hover"), "{}", utility.css());
+    }
+
+    #[test]
+    fn chained_variants_match_utility_hierarchy() {
+        let custom = transform(".btn { padding: 1rem; } .x { @apply group-hover:dark:btn; }");
+        let utility = transform(".x { @apply group-hover:dark:flex; }");
+
+        assert_eq!(custom.diagnostics().len(), 0, "{:?}", custom.diagnostics());
+        // utility ground truth: @media (dark) outermost, .group:hover .x inside
+        let utility_css = utility.css();
+        assert!(
+            utility_css.contains("@media (prefers-color-scheme: dark){.group:hover .x"),
+            "{utility_css}"
+        );
+        let custom_css = custom.css();
+        assert!(
+            custom_css.contains("@media (prefers-color-scheme: dark){.group:hover .x"),
+            "{custom_css}"
+        );
+    }
+
+    #[test]
+    fn custom_expansion_orders_after_earlier_utility_rules() {
+        let output = transform(".btn { padding: 2rem; } .x { @apply hover:p-4 hover:btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        let utility_rule = css.find(".x:hover{padding:1rem;}").expect(css);
+        let custom_rule = css.find(".x:hover{padding:2rem;}").expect(css);
+        // directive order: hover:p-4 first, hover:btn last — btn must win the cascade
+        assert!(utility_rule < custom_rule, "{css}");
+    }
+
+    #[test]
+    fn unknown_variant_on_custom_class_is_diagnostic() {
+        let output = transform(".btn { padding: 1rem; } .x { @apply nope:btn; }");
+
+        assert!(!output.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn responsive_utility_sharing_custom_class_name_still_composes() {
+        let output = transform(".block { color: red; } .x { @apply md:block; }");
+
+        assert!(
+            !output
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message().contains("unknown variant")),
+            "{:?}",
+            output.diagnostics()
+        );
+    }
+
+    #[test]
+    fn comments_in_custom_classes_do_not_block_variant_expansion() {
+        let output = transform(".btn { /* recipe */ @apply flex; } .x { @apply hover:btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x:hover"), "{}", output.css());
     }
 
     #[test]

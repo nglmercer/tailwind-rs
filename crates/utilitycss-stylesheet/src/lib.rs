@@ -464,7 +464,7 @@ const MAX_CUSTOM_CLASS_EXPANSION_ITEMS: usize = 4096;
 #[derive(Clone)]
 struct CustomClassDefinition {
     items: Vec<BodyItem>,
-    generated: Vec<CssRule>,
+    has_generated: bool,
 }
 
 struct Transformer<'a> {
@@ -505,7 +505,12 @@ enum Body {
 enum BodyItem {
     Statement(String),
     Nested(Node),
-    Apply { declarations: Vec<CssDeclaration>, generated: Vec<CssRule> },
+    Apply {
+        declarations: Vec<CssDeclaration>,
+        generated: Vec<CssRule>,
+        candidates: Vec<ApplyCandidate>,
+        important: bool,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -629,7 +634,7 @@ fn parse_nodes(
                                         name,
                                         CustomClassDefinition {
                                             items: items.to_vec(),
-                                            generated: generated.clone(),
+                                            has_generated: !generated.is_empty(),
                                         },
                                     );
                                 }
@@ -1174,100 +1179,16 @@ fn transform_style_body(
                             ));
                             items.push(BodyItem::Statement(raw.to_owned()));
                         } else if has_custom {
-                            let mut batch: Vec<ApplyCandidate> = Vec::new();
-                            for candidate in &parsed.candidates {
-                                let definition = transformer
-                                    .custom_classes
-                                    .get(custom_class_base(candidate.raw()))
-                                    .cloned();
-                                if definition.is_none() {
-                                    batch.push(candidate.clone());
-                                    continue;
-                                }
-                                if let Some(definition) = definition {
-                                    let custom_items = definition.items.clone();
-                                    let custom_generated = definition.generated.clone();
-                                    let class_name = custom_class_base(candidate.raw()).to_owned();
-                                    if !batch.is_empty() {
-                                        let (declarations, rules) = compose_apply_batch(
-                                            transformer,
-                                            selector,
-                                            &batch,
-                                            false,
-                                        );
-                                        generated.extend(rules);
-                                        items.push(BodyItem::Apply {
-                                            declarations,
-                                            generated: Vec::new(),
-                                        });
-                                        batch.clear();
-                                    }
-                                    let cost = custom_items
-                                        .iter()
-                                        .map(|item| match item {
-                                            BodyItem::Statement(_) => 1,
-                                            BodyItem::Apply { declarations, .. } => {
-                                                declarations.len()
-                                            }
-                                            BodyItem::Nested(_) => 0,
-                                        })
-                                        .sum::<usize>()
-                                        + count_rule_declarations(&custom_generated);
-                                    if cost > transformer.expansion_budget {
-                                        transformer.diagnostics.push(stylesheet_diagnostic(
-                                            "apply.expansion-limit",
-                                            "custom class composition exceeded the expansion limit",
-                                            transformer.source.clone(),
-                                            span_for_range(cursor, item_end),
-                                            Some(
-                                                "reduce chained or repeated custom class references",
-                                            ),
-                                        ));
-                                    } else {
-                                        transformer.expansion_budget -= cost;
-                                        if variant_prefixes(candidate.raw()).is_empty() {
-                                            items.extend(custom_items);
-                                            if !custom_generated.is_empty() {
-                                                let original = format!(".{class_name}");
-                                                for rule in &custom_generated {
-                                                    // Keyframes are keyed on the animation name, not
-                                                    // the class subject, and the class's own output
-                                                    // already emitted them: copying would duplicate
-                                                    // them and could override an author redefinition.
-                                                    if rule.at_rule_name().is_some_and(|name| {
-                                                        name.to_ascii_lowercase()
-                                                            .ends_with("keyframes")
-                                                    }) {
-                                                        continue;
-                                                    }
-                                                    generated.push(rule.map_selectors(|text| {
-                                                        retarget_generated_selector(
-                                                            text, &original, selector,
-                                                        )
-                                                    }));
-                                                }
-                                            }
-                                        } else {
-                                            expand_variant_custom(
-                                                transformer,
-                                                selector,
-                                                candidate.raw(),
-                                                &custom_items,
-                                                &custom_generated,
-                                                cursor,
-                                                item_end,
-                                                &mut generated,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                            if !batch.is_empty() {
-                                let (declarations, rules) =
-                                    compose_apply_batch(transformer, selector, &batch, false);
-                                generated.extend(rules);
-                                items.push(BodyItem::Apply { declarations, generated: Vec::new() });
-                            }
+                            expand_candidates_with_customs(
+                                transformer,
+                                selector,
+                                &parsed.candidates,
+                                false,
+                                false,
+                                (cursor, item_end),
+                                &mut items,
+                                &mut generated,
+                            );
                         } else {
                             let (declarations, rules) = compose_apply_batch(
                                 transformer,
@@ -1276,7 +1197,12 @@ fn transform_style_body(
                                 parsed.important,
                             );
                             generated.extend(rules);
-                            items.push(BodyItem::Apply { declarations, generated: Vec::new() });
+                            items.push(BodyItem::Apply {
+                                declarations,
+                                generated: Vec::new(),
+                                candidates: parsed.candidates.clone(),
+                                important: parsed.important,
+                            });
                         }
                     }
                 } else if is_apply_statement(raw) {
@@ -1409,74 +1335,6 @@ fn split_variant_segments(raw: &str) -> Vec<&str> {
     segments
 }
 
-/// Counts declarations inside rules, descending into at-rule children.
-fn count_rule_declarations(rules: &[CssRule]) -> usize {
-    rules
-        .iter()
-        .map(|rule| {
-            rule.declarations().map_or(0, <[_]>::len)
-                + rule.children().map_or(0, count_rule_declarations)
-        })
-        .sum()
-}
-
-/// Re-targets a generated rule selector onto the applying selector: the cross product of
-/// target and source selector-list items, replacing only the terminal class subject in each.
-fn retarget_generated_selector(selector: &str, original: &str, target: &str) -> String {
-    let mut items = Vec::new();
-    for target_item in split_selector_list(target) {
-        for source_item in split_selector_list(selector) {
-            items.push(replace_terminal_class_subject(source_item, original, target_item));
-        }
-    }
-    items.join(", ")
-}
-
-/// Splits a selector list on top-level commas, ignoring commas inside parentheses or brackets.
-fn split_selector_list(selector: &str) -> Vec<&str> {
-    let bytes = selector.as_bytes();
-    let mut items = Vec::new();
-    let mut start = 0;
-    let mut depth = 0_u32;
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'[' | b'(' => depth = depth.saturating_add(1),
-            b']' | b')' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                items.push(selector[start..index].trim());
-                start = index + 1;
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    items.push(selector[start..].trim());
-    items
-}
-
-/// Replaces only the terminal (rightmost) occurrence of the class subject, so ancestor
-/// references such as the trigger in `.group:hover .group` are preserved while the subject
-/// is re-targeted. Refuses partial identifier matches: `.btn` never rewrites inside
-/// `.btn-primary`.
-fn replace_terminal_class_subject(selector: &str, original: &str, target: &str) -> String {
-    let bytes = selector.as_bytes();
-    let mut search_end = selector.len();
-    while let Some(position) = selector[..search_end].rfind(original) {
-        let end = position + original.len();
-        let trailing = bytes.get(end).copied();
-        let extends_identifier = trailing.is_some_and(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') || byte >= 0x80
-        });
-        if extends_identifier {
-            search_end = position;
-            continue;
-        }
-        return format!("{}{}{}", &selector[..position], target, &selector[end..]);
-    }
-    selector.to_owned()
-}
-
 /// Converts a raw custom-class statement into a typed declaration when possible.
 fn statement_as_declaration(raw: &str) -> Option<CssDeclaration> {
     let cleaned = css_without_comments(raw);
@@ -1505,17 +1363,142 @@ fn statement_as_declaration(raw: &str) -> Option<CssDeclaration> {
 /// Expands a variant-prefixed custom class through the compiler's variant machinery so
 /// chained variants and mixed directives compose exactly like utility candidates.
 #[allow(clippy::too_many_arguments)]
+/// Expands apply candidates against `selector`, composing utility batches through the compiler
+/// and recursively re-composing custom-class references from their original candidates.
+/// Re-composition is correct by construction: variant, arbitrary-variant, and keyframe output
+/// is regenerated against the applying selector instead of textually rewritten.
+fn expand_candidates_with_customs(
+    transformer: &mut Transformer<'_>,
+    selector: &str,
+    candidates: &[ApplyCandidate],
+    important: bool,
+    drop_keyframes: bool,
+    span: (usize, usize),
+    items: &mut Vec<BodyItem>,
+    generated: &mut Vec<CssRule>,
+) {
+    let (cursor, item_end) = span;
+    let mut batch: Vec<ApplyCandidate> = Vec::new();
+    for candidate in candidates {
+        let definition =
+            transformer.custom_classes.get(custom_class_base(candidate.raw())).cloned();
+        if definition.is_none() {
+            batch.push(candidate.clone());
+            continue;
+        }
+        if let Some(definition) = definition {
+            if !batch.is_empty() {
+                let (declarations, rules) =
+                    compose_apply_batch(transformer, selector, &batch, important);
+                push_rules_dropping_keyframes(generated, rules, drop_keyframes);
+                items.push(BodyItem::Apply {
+                    declarations,
+                    generated: Vec::new(),
+                    candidates: batch.clone(),
+                    important,
+                });
+                batch.clear();
+            }
+            let cost = definition
+                .items
+                .iter()
+                .map(|item| match item {
+                    BodyItem::Statement(_) => 1,
+                    BodyItem::Apply { candidates, .. } => candidates.len().max(1),
+                    BodyItem::Nested(_) => 0,
+                })
+                .sum::<usize>();
+            if cost > transformer.expansion_budget {
+                transformer.diagnostics.push(stylesheet_diagnostic(
+                    "apply.expansion-limit",
+                    "custom class composition exceeded the expansion limit",
+                    transformer.source.clone(),
+                    span_for_range(cursor, item_end),
+                    Some("reduce chained or repeated custom class references"),
+                ));
+            } else {
+                transformer.expansion_budget -= cost;
+                if variant_prefixes(candidate.raw()).is_empty() {
+                    for item in &definition.items {
+                        match item {
+                            BodyItem::Statement(_) => items.push(item.clone()),
+                            BodyItem::Nested(_) => {}
+                            BodyItem::Apply {
+                                candidates: group,
+                                important: group_important,
+                                ..
+                            } => {
+                                expand_candidates_with_customs(
+                                    transformer,
+                                    selector,
+                                    group,
+                                    *group_important,
+                                    true,
+                                    span,
+                                    items,
+                                    generated,
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    expand_variant_custom(
+                        transformer,
+                        selector,
+                        candidate.raw(),
+                        &definition.items,
+                        definition.has_generated,
+                        span,
+                        generated,
+                    );
+                }
+            }
+        }
+    }
+    if !batch.is_empty() {
+        let (declarations, rules) = compose_apply_batch(transformer, selector, &batch, important);
+        push_rules_dropping_keyframes(generated, rules, drop_keyframes);
+        items.push(BodyItem::Apply {
+            declarations,
+            generated: Vec::new(),
+            candidates: batch,
+            important,
+        });
+    }
+}
+
+/// Appends composed rules, optionally dropping keyframes at-rules: keyframes are keyed on the
+/// animation name rather than the class subject, and the defining class's own expansion in the
+/// same stylesheet already emitted them, so re-composed copies only duplicate output and can
+/// override an author redefinition that appeared between definition and use.
+fn push_rules_dropping_keyframes(
+    generated: &mut Vec<CssRule>,
+    rules: Vec<CssRule>,
+    drop_keyframes: bool,
+) {
+    for rule in rules {
+        if drop_keyframes
+            && rule
+                .at_rule_name()
+                .is_some_and(|name| name.to_ascii_lowercase().ends_with("keyframes"))
+        {
+            continue;
+        }
+        generated.push(rule);
+    }
+}
+
 fn expand_variant_custom(
     transformer: &mut Transformer<'_>,
     selector: &str,
     raw: &str,
     custom_items: &[BodyItem],
-    custom_generated: &[CssRule],
-    cursor: usize,
-    item_end: usize,
+    has_generated: bool,
+    span: (usize, usize),
     generated: &mut Vec<CssRule>,
 ) {
-    if !custom_generated.is_empty() {
+    let (cursor, item_end) = span;
+    if has_generated {
         transformer.diagnostics.push(stylesheet_diagnostic(
             "apply.unsupported-composite-custom",
             format!(
@@ -1662,7 +1645,7 @@ fn eligible_custom_items(body: &Body) -> Option<(&[BodyItem], bool)> {
     for item in items {
         match item {
             BodyItem::Nested(_) => return None,
-            BodyItem::Apply { declarations, generated } => {
+            BodyItem::Apply { declarations, generated, .. } => {
                 if !generated.is_empty() {
                     return None;
                 }
@@ -1788,7 +1771,7 @@ fn serialize_items(
         .map(|item| match item {
             BodyItem::Statement(raw) => canonical_statement(raw, mode, indent),
             BodyItem::Nested(node) => serialize_node(node, mode, indent, context),
-            BodyItem::Apply { declarations, generated } => {
+            BodyItem::Apply { declarations, generated, .. } => {
                 let mut output = declarations
                     .iter()
                     .map(|declaration| serialize_declaration(declaration, mode, indent))
@@ -2068,6 +2051,36 @@ mod tests {
         assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
         let css = output.css();
         assert!(css.contains(".btn-primary:hover"), "{css}");
+    }
+
+    #[test]
+    fn composition_rewrites_every_subject_occurrence_in_sibling_variants() {
+        let output = transform(".btn { @apply [&+&]:flex; } .x { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".x+.x"), "{css}");
+        assert!(!css.contains(".btn+.x"), "{css}");
+    }
+
+    #[test]
+    fn composition_substitutes_negated_subject_atomically_for_lists() {
+        let output = transform(".btn { @apply [.item:not(&)]:flex; } .x, .y { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        // the negation must exclude the whole list atomically, not distribute per item
+        assert!(css.contains(":not(:is(.x,.y))"), "{css}");
+        assert!(!css.contains(":not(.x), .item:not(.y)"), "{css}");
+    }
+
+    #[test]
+    fn composition_treats_escaped_commas_as_part_of_the_target() {
+        let output = transform(".btn { @apply hover:flex; } .x\\,y { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".x\\,y:hover"), "{css}");
     }
 
     #[test]

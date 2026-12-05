@@ -101,12 +101,15 @@ A custom class is eligible only when all of the following hold:
   pseudo-classes, or attribute selectors);
 - it is not inside a conditional group rule (`@media`, `@supports`, `@container`, `@scope`);
   rules inside `@layer` remain eligible;
-- its body contains no nested rule blocks. Generated rules its own expansion produced (variant
-  utilities such as `hover:bg-red-500`) ARE composable: applying the class clones them with the
-  original class subject rewritten to the applying selector, so `@apply btn` in `.x` re-targets
-  `.btn:hover` to `.x:hover`. However a variant-prefixed reference (`focus:btn`) to such a
-  composite class is rejected with `apply.unsupported-composite-custom` because nested variant
-  composition semantics are ambiguous.
+- its body contains no nested rule blocks. Classes whose own expansion produced generated rules
+  (variant utilities such as `hover:bg-red-500`) ARE composable: applying the class re-composes
+  its original candidates against the applying selector, so `@apply btn` in `.x` compiles
+  `.x:hover` through the same pipeline as a direct utility — arbitrary variants, selector lists,
+  and ancestor references behave exactly as if the utilities had been written in the applying
+  rule. Keyframes are not re-emitted at application sites: they are keyed on the animation name
+  and the class definition already emitted them in the same stylesheet. A variant-prefixed
+  reference (`focus:btn`) to such a composite class is still rejected with
+  `apply.unsupported-composite-custom` because nested variant composition semantics are ambiguous.
 
 `!important` cannot be combined with custom classes (`apply.unsupported-important-custom`).
 

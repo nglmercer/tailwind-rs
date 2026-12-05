@@ -464,7 +464,6 @@ const MAX_CUSTOM_CLASS_EXPANSION_ITEMS: usize = 4096;
 #[derive(Clone)]
 struct CustomClassDefinition {
     items: Vec<BodyItem>,
-    has_generated: bool,
     /// Number of declarations the class's own expansion produced, including generated-rule
     /// declarations: the re-composition cost charged against the expansion budget per reference.
     expansion_size: usize,
@@ -648,7 +647,6 @@ fn parse_nodes(
                                         name,
                                         CustomClassDefinition {
                                             items: items.to_vec(),
-                                            has_generated: !generated.is_empty(),
                                             expansion_size,
                                         },
                                     );
@@ -1394,6 +1392,23 @@ fn count_rule_declarations(rules: &[CssRule]) -> usize {
         .sum()
 }
 
+/// Whether a raw statement carries declaration content: comments and stray semicolons do not
+/// count. Shared by eligibility, composability, and variant expansion so they agree exactly.
+fn is_meaningful_statement(raw: &str) -> bool {
+    !css_without_comments(raw).trim().trim_end_matches(';').trim().is_empty()
+}
+
+/// Whether a custom class body holds anything re-composable: a real authored declaration or
+/// an apply item. Comment-only statements do not count, so a class registered only for its
+/// generated rules cannot evade the transitive-generated diagnostic through trivia.
+fn has_composable_content(items: &[BodyItem]) -> bool {
+    items.iter().any(|item| match item {
+        BodyItem::Apply { .. } => true,
+        BodyItem::Statement(raw) => is_meaningful_statement(raw),
+        BodyItem::Nested(_) => false,
+    })
+}
+
 /// Expands apply candidates against `selector`, composing utility batches through the compiler
 /// and recursively re-composing custom-class references from their original candidates.
 /// Re-composition is correct by construction: variant, arbitrary-variant, and keyframe output
@@ -1464,6 +1479,23 @@ fn expand_candidates_with_customs(
             } else {
                 transformer.expansion_budget -= cost;
                 if variant_prefixes(candidate.raw()).is_empty() {
+                    if !has_composable_content(&definition.items) {
+                        // The class was registered only because its expansion produced
+                        // generated rules (for example it is itself the result of a
+                        // variant-prefixed application): nothing re-composable survives in
+                        // its body, so applying it further would silently drop its styles.
+                        transformer.diagnostics.push(stylesheet_diagnostic(
+                            "apply.unsupported-transitive-generated",
+                            format!(
+                                "custom class `{raw}` has no composable declarations: its styles come from generated rules that cannot re-target",
+                                raw = candidate.raw()
+                            ),
+                            transformer.source.clone(),
+                            span_for_range(cursor, item_end),
+                            Some("apply the original class or inline the utilities instead"),
+                        ));
+                        continue;
+                    }
                     for item in &definition.items {
                         match item {
                             BodyItem::Statement(_) => items.push(item.clone()),
@@ -1491,8 +1523,8 @@ fn expand_candidates_with_customs(
                         selector,
                         candidate.raw(),
                         &definition.items,
-                        definition.has_generated,
                         span,
+                        items,
                         generated,
                     );
                 }
@@ -1554,32 +1586,55 @@ fn expand_variant_custom(
     selector: &str,
     raw: &str,
     custom_items: &[BodyItem],
-    has_generated: bool,
     span: (usize, usize),
+    items: &mut Vec<BodyItem>,
     generated: &mut Vec<CssRule>,
 ) {
     let (cursor, item_end) = span;
-    if has_generated {
+    if !has_composable_content(custom_items) {
         transformer.diagnostics.push(stylesheet_diagnostic(
-            "apply.unsupported-composite-custom",
+            "apply.unsupported-transitive-generated",
             format!(
-                "variant-prefixed reference `{raw}` targets a custom class that itself uses variants"
+                "custom class `{raw}` has no composable declarations: its styles come from generated rules that cannot re-target"
             ),
             transformer.source.clone(),
             span_for_range(cursor, item_end),
-            Some("apply the custom class without variant prefixes or inline its utilities"),
+            Some("apply the original class or inline the utilities instead"),
         ));
         return;
     }
+    // Apply groups re-compose correctly under variant prefixes: each stored candidate is
+    // prefixed with the outer variants and recompiled against the target selector, so a
+    // composite class (`focus:btn` where `btn` itself uses `hover:`) composes with chained
+    // variant semantics instead of being rejected.
+    let prefixes = variant_prefixes(raw);
+    let prefix = prefixes.join(":");
     let mut declarations = Vec::new();
     let mut skipped_statements = false;
     for item in custom_items {
         match item {
-            BodyItem::Apply { declarations: existing, .. } => {
-                declarations.extend(existing.iter().cloned());
+            BodyItem::Apply { candidates, important, .. } => {
+                let prefixed = candidates
+                    .iter()
+                    .map(|candidate| {
+                        ApplyCandidate::new(
+                            format!("{prefix}:{}", candidate.raw()),
+                            candidate.span(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                expand_candidates_with_customs(
+                    transformer,
+                    selector,
+                    &prefixed,
+                    (*important, true),
+                    span,
+                    items,
+                    generated,
+                );
             }
             BodyItem::Statement(statement) => {
-                if css_without_comments(statement).trim().trim_end_matches(';').trim().is_empty() {
+                if !is_meaningful_statement(statement) {
                     continue;
                 }
                 match statement_as_declaration(statement) {
@@ -1713,7 +1768,7 @@ fn eligible_custom_items(body: &Body) -> Option<(&[BodyItem], bool)> {
                 has_declarations |= !declarations.is_empty();
             }
             BodyItem::Statement(raw) => {
-                has_declarations |= !css_without_comments(raw).trim().is_empty();
+                has_declarations |= is_meaningful_statement(raw);
             }
         }
     }
@@ -2196,13 +2251,67 @@ mod tests {
     }
 
     #[test]
-    fn variant_prefixed_reference_to_composite_class_is_diagnostic() {
+    fn variant_prefixed_reference_to_composite_class_composes_with_chained_variants() {
         let output = transform(".btn { @apply flex hover:bg-red-500; } .x { @apply focus:btn; }");
 
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".x:focus{"), "{css}");
+        assert!(css.contains("display:flex"), "{css}");
+        // the inner hover composes chained under the outer focus prefix
+        assert!(css.contains(":hover:focus"), "{css}");
+    }
+
+    #[test]
+    fn applying_variant_application_result_is_diagnostic() {
+        // `.x` only has generated content (the variant application output); nothing in its
+        // body can re-compose, so applying it further must diagnose instead of dropping styles.
+        let output = transform(".btn { color: red; } .x { @apply focus:btn; } .y { @apply x; }");
+
+        assert!(output.diagnostics().iter().any(
+            |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"
+        ));
+    }
+
+    #[test]
+    fn stray_semicolons_do_not_count_as_declarations() {
+        let output = transform(".btn { ; } .x { @apply btn; }");
+
+        // a degenerate body registers nothing, so `btn` stays an unknown utility
         assert!(output
             .diagnostics()
             .iter()
-            .any(|diagnostic| diagnostic.code().as_str() == "apply.unsupported-composite-custom"));
+            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+    }
+
+    #[test]
+    fn comment_trivia_does_not_evade_transitive_diagnostic() {
+        let output =
+            transform(".btn { color: red; } .x { /* note */ @apply focus:btn; } .y { @apply x; }");
+
+        assert!(output.diagnostics().iter().any(
+            |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"
+        ));
+    }
+
+    #[test]
+    fn variant_application_of_generated_only_class_is_diagnostic() {
+        let output =
+            transform(".btn { color: red; } .x { @apply focus:btn; } .y { @apply hover:x; }");
+
+        assert!(output.diagnostics().iter().any(
+            |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"
+        ));
+    }
+
+    #[test]
+    fn multi_variant_reference_to_composite_class_chains_all_prefixes() {
+        let output = transform(".btn { @apply hover:bg-red-500; } .x { @apply dark:focus:btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains("prefers-color-scheme"), "{css}");
+        assert!(css.contains(":hover:focus"), "{css}");
     }
 
     #[test]

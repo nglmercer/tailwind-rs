@@ -617,23 +617,22 @@ fn inside_tag_attribute(source: &str, attribute_start: usize) -> bool {
     let bytes = source.as_bytes();
     let mut scan = attribute_start.min(bytes.len());
     let mut remaining = 8192;
-    let tag_open = loop {
-        if scan == 0 || remaining == 0 {
-            return false;
-        }
+    while scan > 0 && remaining > 0 {
         scan -= 1;
         remaining -= 1;
-        if bytes[scan] == b'<' {
-            break scan;
+        if bytes[scan] == b'<' && tag_contains_attribute(bytes, scan, attribute_start) {
+            return true;
         }
-    };
+    }
+    false
+}
+
+fn tag_contains_attribute(bytes: &[u8], tag_open: usize, attribute_start: usize) -> bool {
     let mut cursor = tag_open + 1;
-    if !bytes.get(cursor).is_some_and(u8::is_ascii_alphabetic) {
+    if !bytes.get(cursor).is_some_and(|byte| is_tag_name_start(*byte)) {
         return false;
     }
-    while cursor < bytes.len()
-        && (bytes[cursor].is_ascii_alphanumeric() || matches!(bytes[cursor], b'-' | b':' | b'_'))
-    {
+    while cursor < bytes.len() && is_tag_name_char(bytes[cursor]) {
         cursor += 1;
     }
     while cursor < bytes.len() {
@@ -682,6 +681,9 @@ fn inside_tag_attribute(source: &str, attribute_start: usize) -> bool {
                     cursor += 1;
                 }
             }
+            Some(&b'{') => {
+                cursor = braced_expression_end(bytes, cursor);
+            }
             _ => {
                 while cursor < bytes.len()
                     && !bytes[cursor].is_ascii_whitespace()
@@ -693,6 +695,47 @@ fn inside_tag_attribute(source: &str, attribute_start: usize) -> bool {
         }
     }
     false
+}
+
+fn braced_expression_end(bytes: &[u8], start: usize) -> usize {
+    let mut cursor = start;
+    let mut depth = 0_u32;
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            b'{' => depth = depth.saturating_add(1),
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return cursor + 1;
+                }
+            }
+            b'"' | b'\'' | b'`' => {
+                let quote = bytes[cursor];
+                cursor += 1;
+                while cursor < bytes.len() {
+                    if bytes[cursor] == b'\\' {
+                        cursor += 2;
+                        continue;
+                    }
+                    if bytes[cursor] == quote {
+                        break;
+                    }
+                    cursor += 1;
+                }
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    cursor
+}
+
+fn is_tag_name_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80
+}
+
+fn is_tag_name_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b':' | b'_') || byte >= 0x80
 }
 
 fn quoted_attribute_value(source: &str, mut index: usize) -> Option<(usize, usize, u8)> {
@@ -830,6 +873,9 @@ mod tests {
             (r#"<div title="Don't do it" class="flex p-4"></div>"#, "flex p-4"),
             (r#"<div title="a > b" class="flex p-4"></div>"#, "flex p-4"),
             (r#"<div data-note='he said "hi" > ok' class="flex p-4"></div>"#, "flex p-4"),
+            (r#"const view = <_Button className="flex p-4" />;"#, "flex p-4"),
+            (r#"const view = <div data-x={a < b} className="flex p-4" />;"#, "flex p-4"),
+            (r#"const view = <div style={{ color: 'red' }} className="flex p-4" />;"#, "flex p-4"),
             (
                 r#"const x = "<";
 const view = <div className="flex p-4" />;"#,

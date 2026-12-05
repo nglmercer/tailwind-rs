@@ -13,7 +13,7 @@ use cssparser::{Parser, ParserInput};
 use utilitycss_compiler::{
     composable_custom_property_reset_rule_with_contain, ApplyCandidate, Compiler, CompositionInput,
 };
-use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode};
+use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode, OrderKey};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
 use utilitycss_span::{validate_source_len, SourceId, Span};
 
@@ -1163,30 +1163,11 @@ fn transform_style_body(
                         } else if has_custom {
                             let mut batch: Vec<ApplyCandidate> = Vec::new();
                             for candidate in &parsed.candidates {
-                                // Resolve before touching the batch: candidates whose variants
-                                // the simple registry cannot resolve stay in the utility batch
-                                // so contiguous utilities keep composing together.
                                 let custom_items = transformer
                                     .custom_classes
                                     .get(custom_class_base(candidate.raw()))
                                     .cloned();
-                                let definitions = custom_items.as_ref().and_then(|_| {
-                                    variant_prefixes(candidate.raw())
-                                        .iter()
-                                        .map(|name| {
-                                            transformer
-                                                .compiler
-                                                .config()
-                                                .variants()
-                                                .get(name)
-                                                .map(VariantShape::from_definition)
-                                        })
-                                        .collect::<Option<Vec<_>>>()
-                                });
-                                let composes_as_custom = custom_items.is_some()
-                                    && (variant_prefixes(candidate.raw()).is_empty()
-                                        || definitions.is_some());
-                                if !composes_as_custom {
+                                if custom_items.is_none() {
                                     batch.push(candidate.clone());
                                     continue;
                                 }
@@ -1227,11 +1208,18 @@ fn transform_style_body(
                                         ));
                                     } else {
                                         transformer.expansion_budget -= cost;
-                                        match definitions {
-                                            Some(definitions) => items.extend(
-                                                wrap_items_in_variants(custom_items, &definitions),
-                                            ),
-                                            None => items.extend(custom_items),
+                                        if variant_prefixes(candidate.raw()).is_empty() {
+                                            items.extend(custom_items);
+                                        } else {
+                                            expand_variant_custom(
+                                                transformer,
+                                                selector,
+                                                candidate.raw(),
+                                                &custom_items,
+                                                cursor,
+                                                item_end,
+                                                &mut generated,
+                                            );
                                         }
                                     }
                                 }
@@ -1383,52 +1371,96 @@ fn split_variant_segments(raw: &str) -> Vec<&str> {
     segments
 }
 
-/// Owned variant data needed to wrap inlined custom-class items.
-enum VariantShape {
-    Pseudo(String),
-    Ancestor(String),
-    Selector(String),
-    AtRule { name: String, prelude: String },
-}
-
-impl VariantShape {
-    fn from_definition(definition: &utilitycss_variants::VariantDefinition) -> Self {
-        use utilitycss_variants::VariantDefinition as Definition;
-        match definition {
-            Definition::Pseudo { suffix, .. } => Self::Pseudo(suffix.clone()),
-            Definition::Ancestor { prefix, .. } => Self::Ancestor(prefix.clone()),
-            Definition::Selector { pattern, .. } => Self::Selector(pattern.clone()),
-            Definition::Media { name, prelude, .. } | Definition::AtRule { name, prelude, .. } => {
-                Self::AtRule { name: name.clone(), prelude: prelude.clone() }
-            }
+/// Converts a raw custom-class statement into a typed declaration when possible.
+fn statement_as_declaration(raw: &str) -> Option<CssDeclaration> {
+    let cleaned = css_without_comments(raw);
+    let trimmed = cleaned.trim().trim_end_matches(';').trim();
+    let (property, value) = trimmed.split_once(':')?;
+    let property = property.trim();
+    if property.is_empty() {
+        return None;
+    }
+    let mut value = value.trim().to_owned();
+    let mut important = false;
+    let lowered = value.to_ascii_lowercase();
+    for suffix in ["!important", "! important"] {
+        if lowered.ends_with(suffix) {
+            value = value[..value.len() - suffix.len()].trim_end().to_owned();
+            important = true;
+            break;
         }
     }
+    if value.is_empty() {
+        return None;
+    }
+    Some(CssDeclaration::new(property, value).with_important(important))
 }
 
-/// Wraps inlined custom-class items in nested rules mirroring variant composition:
-/// author order is outer-to-inner, matching how utilities compose variants.
-fn wrap_items_in_variants(items: Vec<BodyItem>, definitions: &[VariantShape]) -> Vec<BodyItem> {
-    let mut current = items;
-    for definition in definitions.iter().rev() {
-        let prelude = match definition {
-            VariantShape::Pseudo(suffix) => format!("&{suffix}"),
-            VariantShape::Ancestor(prefix) => format!("{prefix}&"),
-            VariantShape::Selector(pattern) => pattern.clone(),
-            VariantShape::AtRule { name, prelude } => {
-                if prelude.is_empty() {
-                    format!("@{name}")
-                } else {
-                    format!("@{name} {prelude}")
-                }
+/// Expands a variant-prefixed custom class through the compiler's variant machinery so
+/// chained variants and mixed directives compose exactly like utility candidates.
+#[allow(clippy::too_many_arguments)]
+fn expand_variant_custom(
+    transformer: &mut Transformer<'_>,
+    selector: &str,
+    raw: &str,
+    custom_items: &[BodyItem],
+    cursor: usize,
+    item_end: usize,
+    generated: &mut Vec<CssRule>,
+) {
+    let mut declarations = Vec::new();
+    let mut skipped_statements = false;
+    for item in custom_items {
+        match item {
+            BodyItem::Apply { declarations: existing, .. } => {
+                declarations.extend(existing.iter().cloned());
             }
-        };
-        current = vec![BodyItem::Nested(Node::Block {
-            prelude,
-            body: Body::Items(std::mem::take(&mut current)),
-            generated: Vec::new(),
-        })];
+            BodyItem::Statement(statement) => match statement_as_declaration(statement) {
+                Some(declaration) => declarations.push(declaration),
+                None => skipped_statements = true,
+            },
+            BodyItem::Nested(_) => skipped_statements = true,
+        }
     }
-    current
+    if skipped_statements {
+        transformer.diagnostics.push(stylesheet_diagnostic(
+            "apply.unsupported-custom-declaration",
+            format!("custom class `{raw}` contains statements that cannot compose with variants"),
+            transformer.source.clone(),
+            span_for_range(cursor, item_end),
+            Some("use plain declarations inside composable custom classes"),
+        ));
+    }
+    if declarations.is_empty() {
+        return;
+    }
+    let parsed = match utilitycss_syntax::parse(raw) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            transformer.diagnostics.push(stylesheet_diagnostic(
+                "apply.invalid-syntax",
+                format!("invalid @apply candidate `{raw}`: {error}"),
+                transformer.source.clone(),
+                span_for_range(cursor, item_end),
+                None,
+            ));
+            return;
+        }
+    };
+    let base = CssRule::style(OrderKey::new(0, 0, 0, 0), selector, declarations);
+    let theme = transformer.compiler.config().theme();
+    let registry = transformer.compiler.config().variants();
+    let variant_order = registry.order(&parsed, theme);
+    match utilitycss_variants::apply(&parsed, base, theme, registry) {
+        Ok(rule) => {
+            generated.push(rule.with_order(OrderKey::new(0, variant_order, u16::MAX, 0)));
+        }
+        Err(error) => {
+            transformer.diagnostics.push(
+                error.to_diagnostic(transformer.source.clone(), span_for_range(cursor, item_end)),
+            );
+        }
+    }
 }
 
 fn css_without_comments(text: &str) -> String {
@@ -1990,42 +2022,55 @@ mod tests {
     }
 
     #[test]
-    fn variant_prefixed_custom_classes_expand_into_nested_rules() {
-        let output = transform(".btn { @apply flex p-4; } .x { @apply hover:btn; }");
+    fn variant_prefixed_custom_classes_compose_like_utilities() {
+        let custom = transform(".btn { padding: 1rem; } .x { @apply hover:btn; }");
+        let utility = transform(".x { @apply hover:flex; }");
+
+        assert_eq!(custom.diagnostics().len(), 0, "{:?}", custom.diagnostics());
+        let css = custom.css();
+        assert!(css.contains(".x:hover"), "{css}");
+        assert!(css.contains("padding:1rem"), "{css}");
+        assert!(!css.contains("&:hover"), "{css}");
+        // same structural shape as the utility composition
+        assert!(utility.css().contains(".x:hover"), "{}", utility.css());
+    }
+
+    #[test]
+    fn chained_variants_match_utility_hierarchy() {
+        let custom = transform(".btn { padding: 1rem; } .x { @apply group-hover:dark:btn; }");
+        let utility = transform(".x { @apply group-hover:dark:flex; }");
+
+        assert_eq!(custom.diagnostics().len(), 0, "{:?}", custom.diagnostics());
+        // utility ground truth: @media (dark) outermost, .group:hover .x inside
+        let utility_css = utility.css();
+        assert!(
+            utility_css.contains("@media (prefers-color-scheme: dark){.group:hover .x"),
+            "{utility_css}"
+        );
+        let custom_css = custom.css();
+        assert!(
+            custom_css.contains("@media (prefers-color-scheme: dark){.group:hover .x"),
+            "{custom_css}"
+        );
+    }
+
+    #[test]
+    fn custom_expansion_orders_after_earlier_utility_rules() {
+        let output = transform(".btn { padding: 2rem; } .x { @apply hover:p-4 hover:btn; }");
 
         assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
         let css = output.css();
-        assert!(css.contains("&:hover"), "{css}");
-        assert!(css.contains("display:flex"), "{css}");
+        let utility_rule = css.find(".x:hover{padding:1rem;}").expect(css);
+        let custom_rule = css.find(".x:hover{padding:2rem;}").expect(css);
+        // directive order: hover:p-4 first, hover:btn last — btn must win the cascade
+        assert!(utility_rule < custom_rule, "{css}");
     }
 
     #[test]
-    fn chained_variants_nest_outermost_first() {
-        let output = transform(".btn { padding: 1rem; } .x { @apply dark:hover:btn; }");
-
-        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
-        let css = output.css();
-        let media = css.find("@media (prefers-color-scheme: dark)").expect(css);
-        let hover = css.find("&:hover").expect(css);
-        assert!(media < hover, "{css}");
-    }
-
-    #[test]
-    fn ancestor_variants_prefix_the_nested_selector() {
-        let output = transform(".btn { padding: 1rem; } .x { @apply group-hover:btn; }");
-
-        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
-        assert!(output.css().contains(".group:hover &"), "{}", output.css());
-    }
-
-    #[test]
-    fn unknown_variant_on_custom_class_falls_back_to_utility_composition() {
+    fn unknown_variant_on_custom_class_is_diagnostic() {
         let output = transform(".btn { padding: 1rem; } .x { @apply nope:btn; }");
 
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str().starts_with("apply.")));
+        assert!(!output.diagnostics().is_empty());
     }
 
     #[test]

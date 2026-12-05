@@ -2751,6 +2751,26 @@ mod tests {
     }
 
     #[test]
+    fn compiled_pseudo_elements_remain_terminal_in_state_chains() {
+        for candidate in ["checked:before:bg-red-500", "before:checked:bg-red-500"] {
+            let mut compiler = Compiler::new(
+                CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+            );
+            compiler
+                .update_source(SourceInput::new(
+                    SourceId::new("src/app.html"),
+                    format!(r#"<div class="{candidate}"></div>"#),
+                ))
+                .expect("source ID is valid");
+            let output = compiler.build();
+            let css = output.css();
+
+            assert!(css.contains(":checked::before"), "pseudo-element is terminal: {css}");
+            assert!(!css.contains("::before:checked"), "invalid pseudo order: {css}");
+        }
+    }
+
+    #[test]
     fn composition_preserves_relational_utility_targets() {
         let source = SourceId::new("styles.css");
         let candidates = [ApplyCandidate::new("divide-red-500", Span::new(0, 13).expect("span"))];

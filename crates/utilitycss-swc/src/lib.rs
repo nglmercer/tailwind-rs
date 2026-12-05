@@ -436,18 +436,16 @@ impl ClassListVisitor {
 
 impl Visit for ClassListVisitor {
     fn visit_jsx_attr(&mut self, node: &JSXAttr) {
-        if self.result.is_some()
-            || !matches!(&node.name, JSXAttrName::Ident(name) if matches!(name.sym.as_ref(), "class" | "className"))
+        if self.result.is_none()
+            && matches!(&node.name, JSXAttrName::Ident(name) if matches!(name.sym.as_ref(), "class" | "className"))
         {
-            return;
+            if let Some(value) = &node.value {
+                if self.contains(value.span()) {
+                    self.result = static_attribute_value(value);
+                }
+            }
         }
-        let Some(value) = &node.value else {
-            return;
-        };
-        if !self.contains(value.span()) {
-            return;
-        }
-        self.result = static_attribute_value(value);
+        node.visit_children_with(self);
     }
 }
 
@@ -620,6 +618,16 @@ mod tests {
 
             assert_eq!(list, None, "no static class list in {source}");
         }
+    }
+
+    #[test]
+    fn finds_class_lists_in_jsx_passed_as_prop() {
+        let source = r#"const view = <Layout content={<div className="flex p-4" />} />;"#;
+        let offset = u32::try_from(source.find("p-4").expect("token exists")).expect("fits");
+        let list = super::static_class_list_at_offset(source, SourceKind::Tsx, offset)
+            .expect("source parses");
+
+        assert_eq!(list.as_deref(), Some("flex p-4"));
     }
 
     proptest! {

@@ -638,7 +638,7 @@ fn parse_nodes(
                                         .map(|item| match item {
                                             BodyItem::Statement(_) => 1,
                                             BodyItem::Apply { declarations, .. } => {
-                                                declarations.len().max(1)
+                                                declarations.len()
                                             }
                                             BodyItem::Nested(_) => 0,
                                         })
@@ -1377,10 +1377,16 @@ fn statement_as_declaration(raw: &str) -> Option<CssDeclaration> {
 /// Expands a variant-prefixed custom class through the compiler's variant machinery so
 /// chained variants and mixed directives compose exactly like utility candidates.
 #[allow(clippy::too_many_arguments)]
-/// Counts declarations inside rules, descending into at-rule children.
+/// Counts declarations inside rules, descending into at-rule children. Keyframes at-rules are
+/// excluded: re-composition never re-emits them, so they must not inflate the expansion cost.
 fn count_rule_declarations(rules: &[CssRule]) -> usize {
     rules
         .iter()
+        .filter(|rule| {
+            !rule
+                .at_rule_name()
+                .is_some_and(|name| name.to_ascii_lowercase().ends_with("keyframes"))
+        })
         .map(|rule| {
             rule.declarations().map_or(0, <[_]>::len)
                 + rule.children().map_or(0, count_rule_declarations)

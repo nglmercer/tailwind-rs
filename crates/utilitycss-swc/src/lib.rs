@@ -498,6 +498,11 @@ impl Visit for ClassListVisitor {
 
 fn static_expression_content(expression: &Expr) -> Option<String> {
     match expression {
+        Expr::Paren(paren) => static_expression_content(&paren.expr),
+        Expr::TsAs(assertion) => static_expression_content(&assertion.expr),
+        Expr::TsConstAssertion(assertion) => static_expression_content(&assertion.expr),
+        Expr::TsTypeAssertion(assertion) => static_expression_content(&assertion.expr),
+        Expr::TsNonNull(assertion) => static_expression_content(&assertion.expr),
         Expr::Lit(swc_ecma_ast::Lit::Str(value)) => value.value.as_str().map(ToOwned::to_owned),
         Expr::Tpl(template) if template.exprs.is_empty() => {
             let mut content = String::new();
@@ -697,6 +702,16 @@ cn("flex p-4");"#;
                 .expect("source parses"),
             None
         );
+    }
+
+    #[test]
+    fn helper_previews_unwrap_parentheses_and_type_assertions() {
+        let source = r#"const classes = clsx(("flex p-4"), `mt-2` as const);"#;
+        let offset = u32::try_from(source.find("p-4").expect("token exists")).expect("fits");
+        let list = super::static_class_list_at_offset(source, SourceKind::TypeScript, offset)
+            .expect("source parses");
+
+        assert_eq!(list.as_deref(), Some("flex p-4 mt-2"));
     }
 
     #[test]

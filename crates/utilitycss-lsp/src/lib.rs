@@ -277,26 +277,31 @@ impl LanguageServer for Backend {
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
         let uri = params.text_document_position_params.text_document.uri;
         let position = params.text_document_position_params.position;
-        let word = self
-            .state
-            .lock()
-            .ok()
-            .and_then(|state| state.documents.get(&uri).cloned())
-            .and_then(|source| word_at_position(&source, position));
-        let Some(word) = word else {
+        let source = self.state.lock().ok().and_then(|state| state.documents.get(&uri).cloned());
+        let Some(source) = source else {
             return Ok(None);
         };
-        let Some(info) = self
-            .state
-            .lock()
-            .ok()
-            .and_then(|mut state| compiler_for_uri_mut(&mut state, &uri).hover(&word))
-        else {
+        let Some(word) = word_at_position(&source, position) else {
+            return Ok(None);
+        };
+        let Some((info, class_list_css)) = self.state.lock().ok().and_then(|mut state| {
+            let compiler = compiler_for_uri_mut(&mut state, &uri);
+            let info = compiler.hover(&word)?;
+            let class_list_css = class_list_at_position(&source, position)
+                .filter(|class_list| class_list.split_whitespace().nth(1).is_some())
+                .and_then(|class_list| compiler.preview_class_list(&class_list).ok())
+                .map(|output| output.css().to_owned())
+                .filter(|css| !css.is_empty());
+            Some((info, class_list_css))
+        }) else {
             return Ok(None);
         };
         let mut content = format!("{}\n\n`{}`", info.description, info.candidate);
         if let Some(css) = info.css {
             content.push_str(&format!("\n\n```css\n{css}\n```"));
+        }
+        if let Some(css) = class_list_css {
+            content.push_str(&format!("\n\nGenerated class-list CSS:\n\n```css\n{css}\n```"));
         }
         Ok(Some(Hover {
             contents: HoverContents::Scalar(MarkedString::String(content)),
@@ -551,6 +556,231 @@ fn position_at(source: &str, offset: u32) -> Position {
     Position { line, character }
 }
 
+fn class_list_at_position(source: &str, position: Position) -> Option<String> {
+    let offset = offset_at(source, position)?;
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        for attribute in ["className", "v-bind:class", "class:list", ":class", "class"] {
+            let Some(rest) = source.get(index..) else {
+                break;
+            };
+            if !rest.starts_with(attribute) {
+                continue;
+            }
+            let end = index + attribute.len();
+            if !has_attribute_boundaries(source, index, end) || !inside_tag_attribute(source, index)
+            {
+                break;
+            }
+            let Some((open, close, quote)) = quoted_attribute_value(source, end) else {
+                break;
+            };
+            if offset <= open || offset > close {
+                break;
+            }
+            let content = source.get(open + 1..close)?;
+            let dynamic_binding = attribute.starts_with(':') || attribute.starts_with("v-bind:");
+            let content =
+                if dynamic_binding { static_expression_string(content)? } else { content };
+            if content.contains('\\') || (quote == b'`' && content.contains("${")) {
+                return None;
+            }
+            return Some(content.to_owned());
+        }
+        index += 1;
+    }
+    None
+}
+
+fn static_expression_string(content: &str) -> Option<&str> {
+    let bytes = content.as_bytes();
+    let quote = *bytes.first().filter(|byte| matches!(byte, b'"' | b'\'' | b'`'))?;
+    if bytes.last() != Some(&quote) || content.len() < 2 {
+        return None;
+    }
+    let inner = content.get(1..content.len() - 1)?;
+    if inner.bytes().any(|byte| byte == quote) || (quote == b'`' && inner.contains("${")) {
+        return None;
+    }
+    Some(inner)
+}
+
+fn has_attribute_boundaries(source: &str, start: usize, end: usize) -> bool {
+    let before = source.as_bytes().get(start.wrapping_sub(1));
+    let after = source.as_bytes().get(end);
+    before.is_none_or(|byte| byte.is_ascii_whitespace() || matches!(byte, b'<' | b'('))
+        && after.is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'=')
+}
+
+fn inside_tag_attribute(source: &str, attribute_start: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut scan = attribute_start.min(bytes.len());
+    let mut remaining = 8192;
+    while scan > 0 && remaining > 0 {
+        scan -= 1;
+        remaining -= 1;
+        if bytes[scan] == b'<' && tag_contains_attribute(bytes, scan, attribute_start) {
+            return true;
+        }
+    }
+    false
+}
+
+fn tag_contains_attribute(bytes: &[u8], tag_open: usize, attribute_start: usize) -> bool {
+    let mut cursor = tag_open + 1;
+    if !bytes.get(cursor).is_some_and(|byte| is_tag_name_start(*byte)) {
+        return false;
+    }
+    while cursor < bytes.len() && is_tag_name_char(bytes[cursor]) {
+        cursor += 1;
+    }
+    while cursor < bytes.len() {
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] == b'>' || cursor > attribute_start {
+            return false;
+        }
+        if cursor == attribute_start {
+            return true;
+        }
+        if bytes[cursor] == b'/' {
+            cursor += 1;
+            continue;
+        }
+        while cursor < bytes.len()
+            && !bytes[cursor].is_ascii_whitespace()
+            && !matches!(bytes[cursor], b'=' | b'>' | b'/')
+        {
+            cursor += 1;
+        }
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'=') {
+            continue;
+        }
+        cursor += 1;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        match bytes.get(cursor) {
+            Some(b'"' | b'\'' | b'`') => {
+                let quote = bytes[cursor];
+                cursor += 1;
+                while cursor < bytes.len() {
+                    if bytes[cursor] == b'\\' {
+                        cursor += 2;
+                        continue;
+                    }
+                    if bytes[cursor] == quote {
+                        cursor += 1;
+                        break;
+                    }
+                    cursor += 1;
+                }
+            }
+            Some(&b'{') => {
+                cursor = braced_expression_end(bytes, cursor);
+            }
+            _ => {
+                while cursor < bytes.len()
+                    && !bytes[cursor].is_ascii_whitespace()
+                    && bytes[cursor] != b'>'
+                {
+                    cursor += 1;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn braced_expression_end(bytes: &[u8], start: usize) -> usize {
+    let mut cursor = start;
+    let mut depth = 0_u32;
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            b'{' => depth = depth.saturating_add(1),
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return cursor + 1;
+                }
+            }
+            b'"' | b'\'' | b'`' => {
+                let quote = bytes[cursor];
+                cursor += 1;
+                while cursor < bytes.len() {
+                    if bytes[cursor] == b'\\' {
+                        cursor += 2;
+                        continue;
+                    }
+                    if bytes[cursor] == quote {
+                        break;
+                    }
+                    cursor += 1;
+                }
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    cursor
+}
+
+fn is_tag_name_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80
+}
+
+fn is_tag_name_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b':' | b'_') || byte >= 0x80
+}
+
+fn quoted_attribute_value(source: &str, mut index: usize) -> Option<(usize, usize, u8)> {
+    let bytes = source.as_bytes();
+    while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
+        index += 1;
+    }
+    if bytes.get(index) != Some(&b'=') {
+        return None;
+    }
+    index += 1;
+    while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
+        index += 1;
+    }
+    let braced = bytes.get(index) == Some(&b'{');
+    if braced {
+        index += 1;
+        while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
+            index += 1;
+        }
+    }
+    let quote = *bytes.get(index).filter(|byte| matches!(byte, b'"' | b'\'' | b'`'))?;
+    let mut close = index + 1;
+    while close < bytes.len() {
+        if bytes[close] == b'\\' {
+            close += 2;
+            continue;
+        }
+        if bytes[close] == quote {
+            if braced {
+                let mut expression_end = close + 1;
+                while bytes.get(expression_end).is_some_and(u8::is_ascii_whitespace) {
+                    expression_end += 1;
+                }
+                if bytes.get(expression_end) != Some(&b'}') {
+                    return None;
+                }
+            }
+            return Some((index, close, quote));
+        }
+        close += 1;
+    }
+    None
+}
+
 fn word_at_position(source: &str, position: Position) -> Option<String> {
     let offset = offset_at(source, position)?;
     let bytes = source.as_bytes();
@@ -598,8 +828,9 @@ fn offset_at(source: &str, position: Position) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        compile_document, file_kind, load_workspace_config, lsp_range, offset_at, position_at,
-        reload_workspace_config, word_at_position, FileKind, ServerState, WorkspaceState,
+        class_list_at_position, compile_document, file_kind, load_workspace_config, lsp_range,
+        offset_at, position_at, reload_workspace_config, word_at_position, FileKind, ServerState,
+        WorkspaceState,
     };
     use tower_lsp::lsp_types::{NumberOrString, Position, Url};
     use utilitycss_compiler::BrowserTarget;
@@ -632,6 +863,48 @@ mod tests {
         assert_eq!(offset_at(source, position), Some(13));
         assert_eq!(word_at_position(source, position).as_deref(), Some("p-4"));
         assert!(Url::parse("file:///src/App.tsx").is_ok());
+    }
+
+    #[test]
+    fn extracts_static_class_lists_for_generated_css_preview() {
+        for (source, expected) in [
+            (r#"<div class="flex p-4"></div>"#, "flex p-4"),
+            (r#"<p>Don't</p><div class="flex p-4"></div>"#, "flex p-4"),
+            (r#"<div title="Don't do it" class="flex p-4"></div>"#, "flex p-4"),
+            (r#"<div title="a > b" class="flex p-4"></div>"#, "flex p-4"),
+            (r#"<div data-note='he said "hi" > ok' class="flex p-4"></div>"#, "flex p-4"),
+            (r#"const view = <_Button className="flex p-4" />;"#, "flex p-4"),
+            (r#"const view = <div data-x={a < b} className="flex p-4" />;"#, "flex p-4"),
+            (r#"const view = <div style={{ color: 'red' }} className="flex p-4" />;"#, "flex p-4"),
+            (
+                r#"const x = "<";
+const view = <div className="flex p-4" />;"#,
+                "flex p-4",
+            ),
+            (r#"const view = <div className={"flex p-4"} />;"#, "flex p-4"),
+            (
+                r#"const view = <div className={`flex
+p-4`} />;"#,
+                "flex\np-4",
+            ),
+            (r#"<div v-bind:class="'flex p-4'"></div>"#, "flex p-4"),
+            (r#"<div class:list="flex p-4"></div>"#, "flex p-4"),
+        ] {
+            let offset = source.find("p-4").expect("class token exists") as u32;
+            let position = position_at(source, offset);
+            assert_eq!(class_list_at_position(source, position).as_deref(), Some(expected));
+        }
+
+        for dynamic in [
+            r#"const view = <div className={`flex ${kind}`} />;"#,
+            r#"const view = <div className={"flex " + kind} />;"#,
+            r#"<div class:list={'flex ' + kind}></div>"#,
+            r#"<div title="class='flex p-4'"></div>"#,
+            r#"const html = 'class="flex p-4"';"#,
+        ] {
+            let offset = dynamic.find("flex").expect("class token exists") as u32;
+            assert_eq!(class_list_at_position(dynamic, position_at(dynamic, offset)), None);
+        }
     }
 
     #[test]

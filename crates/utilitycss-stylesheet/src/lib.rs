@@ -400,7 +400,7 @@ fn extract_keyframes_blocks(css: &str) -> Vec<(String, String)> {
             let after = cursor + "@keyframes".len();
             let boundary = bytes.get(after);
             let is_boundary = boundary.is_none_or(|next| {
-                !(next.is_ascii_alphanumeric() || *next == b'-' || *next == b'_')
+                !(next.is_ascii_alphanumeric() || *next == b'-' || *next == b'_' || *next >= 0x80)
             });
             if !is_boundary {
                 cursor += 1;
@@ -409,7 +409,12 @@ fn extract_keyframes_blocks(css: &str) -> Vec<(String, String)> {
             let name_start = after + css[after..].len() - css[after..].trim_start().len();
             let name_len = bytes[name_start..]
                 .iter()
-                .take_while(|next| next.is_ascii_alphanumeric() || **next == b'-' || **next == b'_')
+                .take_while(|next| {
+                    next.is_ascii_alphanumeric()
+                        || **next == b'-'
+                        || **next == b'_'
+                        || **next >= 0x80
+                })
                 .count();
             if name_len == 0 {
                 cursor += 1;
@@ -2446,6 +2451,19 @@ mod tests {
         let css = output.css();
         assert!(css.contains("rotate(90deg)"), "{css}");
         assert!(!css.contains("rotate(360deg)"), "{css}");
+    }
+
+    #[test]
+    fn unicode_keyframes_names_never_collide_with_ascii_prefixes() {
+        let output = transform_with_references(
+            ".x { @apply spinner; }",
+            &[".spinner { @apply animate-spin; }\n@keyframes spin出 { to { transform: rotate(90deg); } }"],
+        );
+
+        let css = output.css();
+        // the Unicode-named animation must not replace the generated spin keyframes
+        assert!(css.contains("rotate(360deg)"), "{css}");
+        assert!(css.contains("@keyframes spin出"), "{css}");
     }
 
     #[test]

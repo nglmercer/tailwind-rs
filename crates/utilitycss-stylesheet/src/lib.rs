@@ -1392,6 +1392,19 @@ fn count_rule_declarations(rules: &[CssRule]) -> usize {
         .sum()
 }
 
+/// Whether a custom class body holds anything re-composable: a real authored declaration or
+/// an apply item. Comment-only statements do not count, so a class registered only for its
+/// generated rules cannot evade the transitive-generated diagnostic through trivia.
+fn has_composable_content(items: &[BodyItem]) -> bool {
+    items.iter().any(|item| match item {
+        BodyItem::Apply { .. } => true,
+        BodyItem::Statement(raw) => {
+            !css_without_comments(raw).trim().trim_end_matches(';').trim().is_empty()
+        }
+        BodyItem::Nested(_) => false,
+    })
+}
+
 /// Expands apply candidates against `selector`, composing utility batches through the compiler
 /// and recursively re-composing custom-class references from their original candidates.
 /// Re-composition is correct by construction: variant, arbitrary-variant, and keyframe output
@@ -1462,7 +1475,7 @@ fn expand_candidates_with_customs(
             } else {
                 transformer.expansion_budget -= cost;
                 if variant_prefixes(candidate.raw()).is_empty() {
-                    if definition.items.is_empty() {
+                    if !has_composable_content(&definition.items) {
                         // The class was registered only because its expansion produced
                         // generated rules (for example it is itself the result of a
                         // variant-prefixed application): nothing re-composable survives in
@@ -1574,6 +1587,18 @@ fn expand_variant_custom(
     generated: &mut Vec<CssRule>,
 ) {
     let (cursor, item_end) = span;
+    if !has_composable_content(custom_items) {
+        transformer.diagnostics.push(stylesheet_diagnostic(
+            "apply.unsupported-transitive-generated",
+            format!(
+                "custom class `{raw}` has no composable declarations: its styles come from generated rules that cannot re-target"
+            ),
+            transformer.source.clone(),
+            span_for_range(cursor, item_end),
+            Some("apply the original class or inline the utilities instead"),
+        ));
+        return;
+    }
     // Apply groups re-compose correctly under variant prefixes: each stored candidate is
     // prefixed with the outer variants and recompiled against the target selector, so a
     // composite class (`focus:btn` where `btn` itself uses `hover:`) composes with chained
@@ -2238,6 +2263,26 @@ mod tests {
         // `.x` only has generated content (the variant application output); nothing in its
         // body can re-compose, so applying it further must diagnose instead of dropping styles.
         let output = transform(".btn { color: red; } .x { @apply focus:btn; } .y { @apply x; }");
+
+        assert!(output.diagnostics().iter().any(
+            |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"
+        ));
+    }
+
+    #[test]
+    fn comment_trivia_does_not_evade_transitive_diagnostic() {
+        let output =
+            transform(".btn { color: red; } .x { /* note */ @apply focus:btn; } .y { @apply x; }");
+
+        assert!(output.diagnostics().iter().any(
+            |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"
+        ));
+    }
+
+    #[test]
+    fn variant_application_of_generated_only_class_is_diagnostic() {
+        let output =
+            transform(".btn { color: red; } .x { @apply focus:btn; } .y { @apply hover:x; }");
 
         assert!(output.diagnostics().iter().any(
             |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"

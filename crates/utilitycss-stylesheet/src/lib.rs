@@ -459,12 +459,20 @@ fn leading_charset_prefix_len(css: &str) -> usize {
 /// Without it, chained or repeated references could amplify small input into unbounded output.
 const MAX_CUSTOM_CLASS_EXPANSION_ITEMS: usize = 4096;
 
+/// A registered custom class: its eligible body items plus any generated rules its own
+/// composition produced (variant or keyframe output keyed on the class's original selector).
+#[derive(Clone)]
+struct CustomClassDefinition {
+    items: Vec<BodyItem>,
+    generated: Vec<CssRule>,
+}
+
 struct Transformer<'a> {
     compiler: &'a mut Compiler,
     source: SourceId,
     content: &'a str,
     diagnostics: Vec<Diagnostic>,
-    custom_classes: std::collections::BTreeMap<String, Vec<BodyItem>>,
+    custom_classes: std::collections::BTreeMap<String, CustomClassDefinition>,
     conditional_depth: usize,
     style_rule_depth: usize,
     expansion_budget: usize,
@@ -613,13 +621,18 @@ fn parse_nodes(
                     );
                     transformer.style_rule_depth -= 1;
                     let (body, generated) = transformed?;
-                    if transformer.conditional_depth == 0
-                        && transformer.style_rule_depth == 0
-                        && generated.is_empty()
-                    {
+                    if transformer.conditional_depth == 0 && transformer.style_rule_depth == 0 {
                         if let Some(name) = simple_class_name(&prelude) {
-                            if let Some(items) = eligible_custom_items(&body) {
-                                transformer.custom_classes.insert(name, items.to_vec());
+                            if let Some((items, has_declarations)) = eligible_custom_items(&body) {
+                                if has_declarations || !generated.is_empty() {
+                                    transformer.custom_classes.insert(
+                                        name,
+                                        CustomClassDefinition {
+                                            items: items.to_vec(),
+                                            generated: generated.clone(),
+                                        },
+                                    );
+                                }
                             }
                         }
                     }
@@ -1163,15 +1176,18 @@ fn transform_style_body(
                         } else if has_custom {
                             let mut batch: Vec<ApplyCandidate> = Vec::new();
                             for candidate in &parsed.candidates {
-                                let custom_items = transformer
+                                let definition = transformer
                                     .custom_classes
                                     .get(custom_class_base(candidate.raw()))
                                     .cloned();
-                                if custom_items.is_none() {
+                                if definition.is_none() {
                                     batch.push(candidate.clone());
                                     continue;
                                 }
-                                if let Some(custom_items) = custom_items {
+                                if let Some(definition) = definition {
+                                    let custom_items = definition.items.clone();
+                                    let custom_generated = definition.generated.clone();
+                                    let class_name = custom_class_base(candidate.raw()).to_owned();
                                     if !batch.is_empty() {
                                         let (declarations, rules) = compose_apply_batch(
                                             transformer,
@@ -1195,7 +1211,8 @@ fn transform_style_body(
                                             }
                                             BodyItem::Nested(_) => 0,
                                         })
-                                        .sum::<usize>();
+                                        .sum::<usize>()
+                                        + count_rule_declarations(&custom_generated);
                                     if cost > transformer.expansion_budget {
                                         transformer.diagnostics.push(stylesheet_diagnostic(
                                             "apply.expansion-limit",
@@ -1210,12 +1227,23 @@ fn transform_style_body(
                                         transformer.expansion_budget -= cost;
                                         if variant_prefixes(candidate.raw()).is_empty() {
                                             items.extend(custom_items);
+                                            if !custom_generated.is_empty() {
+                                                let original = format!(".{class_name}");
+                                                for rule in &custom_generated {
+                                                    generated.push(rule.map_selectors(|text| {
+                                                        replace_class_subject(
+                                                            text, &original, selector,
+                                                        )
+                                                    }));
+                                                }
+                                            }
                                         } else {
                                             expand_variant_custom(
                                                 transformer,
                                                 selector,
                                                 candidate.raw(),
                                                 &custom_items,
+                                                &custom_generated,
                                                 cursor,
                                                 item_end,
                                                 &mut generated,
@@ -1371,6 +1399,41 @@ fn split_variant_segments(raw: &str) -> Vec<&str> {
     segments
 }
 
+/// Counts declarations inside rules, descending into at-rule children.
+fn count_rule_declarations(rules: &[CssRule]) -> usize {
+    rules
+        .iter()
+        .map(|rule| {
+            rule.declarations().map_or(0, <[_]>::len)
+                + rule.children().map_or(0, count_rule_declarations)
+        })
+        .sum()
+}
+
+/// Replaces exact class-subject occurrences inside a composed selector, refusing partial
+/// identifier matches so `.btn` does not rewrite inside `.btn-primary`.
+fn replace_class_subject(selector: &str, original: &str, target: &str) -> String {
+    let mut output = String::with_capacity(selector.len());
+    let mut rest = selector;
+    while let Some(position) = rest.find(original) {
+        let end = position + original.len();
+        let trailing = rest.as_bytes().get(end).copied();
+        let extends_identifier = trailing.is_some_and(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') || byte >= 0x80
+        });
+        if extends_identifier {
+            output.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
+        output.push_str(&rest[..position]);
+        output.push_str(target);
+        rest = &rest[end..];
+    }
+    output.push_str(rest);
+    output
+}
+
 /// Converts a raw custom-class statement into a typed declaration when possible.
 fn statement_as_declaration(raw: &str) -> Option<CssDeclaration> {
     let cleaned = css_without_comments(raw);
@@ -1404,10 +1467,23 @@ fn expand_variant_custom(
     selector: &str,
     raw: &str,
     custom_items: &[BodyItem],
+    custom_generated: &[CssRule],
     cursor: usize,
     item_end: usize,
     generated: &mut Vec<CssRule>,
 ) {
+    if !custom_generated.is_empty() {
+        transformer.diagnostics.push(stylesheet_diagnostic(
+            "apply.unsupported-composite-custom",
+            format!(
+                "variant-prefixed reference `{raw}` targets a custom class that itself uses variants"
+            ),
+            transformer.source.clone(),
+            span_for_range(cursor, item_end),
+            Some("apply the custom class without variant prefixes or inline its utilities"),
+        ));
+        return;
+    }
     let mut declarations = Vec::new();
     let mut skipped_statements = false;
     for item in custom_items {
@@ -1535,7 +1611,7 @@ fn simple_class_name(selector: &str) -> Option<String> {
     valid.then(|| name.to_owned())
 }
 
-fn eligible_custom_items(body: &Body) -> Option<&[BodyItem]> {
+fn eligible_custom_items(body: &Body) -> Option<(&[BodyItem], bool)> {
     let Body::Items(items) = body else {
         return None;
     };
@@ -1554,7 +1630,7 @@ fn eligible_custom_items(body: &Body) -> Option<&[BodyItem]> {
             }
         }
     }
-    has_declarations.then_some(items.as_slice())
+    Some((items.as_slice(), has_declarations))
 }
 
 fn is_conditional_at_rule(prelude: &str) -> bool {
@@ -1929,13 +2005,36 @@ mod tests {
     }
 
     #[test]
-    fn custom_classes_with_variant_generated_rules_are_not_eligible() {
+    fn custom_classes_with_variant_generated_rules_compose_with_rewritten_subjects() {
         let output = transform(".btn { @apply flex hover:bg-red-500; } .x { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        // base declarations inline into the target rule
+        assert!(css.contains(".x{"), "{css}");
+        assert!(css.contains("display:flex"), "{css}");
+        // the generated hover rule is re-targeted from .btn to .x, in addition
+        // to the class's own .btn:hover output
+        assert!(css.contains(".x:hover"), "{css}");
+    }
+
+    #[test]
+    fn subject_rewriting_refuses_partial_identifier_matches() {
+        let output = transform(".btn { @apply hover:bg-red-500; } .btn-primary { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".btn-primary:hover"), "{css}");
+    }
+
+    #[test]
+    fn variant_prefixed_reference_to_composite_class_is_diagnostic() {
+        let output = transform(".btn { @apply flex hover:bg-red-500; } .x { @apply focus:btn; }");
 
         assert!(output
             .diagnostics()
             .iter()
-            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+            .any(|diagnostic| diagnostic.code().as_str() == "apply.unsupported-composite-custom"));
     }
 
     #[test]

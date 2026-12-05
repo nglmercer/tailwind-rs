@@ -4426,6 +4426,11 @@
   },
   {
     "profile": "native",
+    "candidate": "overflow-wrap-anywhere",
+    "expected_css": ".overflow-wrap-anywhere{overflow-wrap:anywhere;}"
+  },
+  {
+    "profile": "native",
     "candidate": "wrap-normal",
     "expected_css": ".wrap-normal{overflow-wrap:normal;}"
   },

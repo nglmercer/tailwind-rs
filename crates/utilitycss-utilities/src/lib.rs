@@ -165,6 +165,7 @@ fn register_extended_utilities(registry: &mut UtilityRegistry) {
         ("break-words", "overflow-wrap", "break-word", 136),
         ("wrap-break-word", "overflow-wrap", "break-word", 136),
         ("wrap-anywhere", "overflow-wrap", "anywhere", 136),
+        ("overflow-wrap-anywhere", "overflow-wrap", "anywhere", 136),
         ("wrap-normal", "overflow-wrap", "normal", 136),
         ("break-all", "word-break", "break-all", 136),
         ("break-keep", "word-break", "keep-all", 136),
@@ -7558,6 +7559,7 @@ mod tests {
             ("outline-dashed", "outline-style", "dashed"),
             ("transition-colors", "transition-property", "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke"),
             ("wrap-break-word", "overflow-wrap", "break-word"),
+            ("overflow-wrap-anywhere", "overflow-wrap", "anywhere"),
             ("backface-hidden", "backface-visibility", "hidden"),
         ] {
             let resolved = resolve(&parse(candidate).expect("candidate is valid"), &theme, &registry)

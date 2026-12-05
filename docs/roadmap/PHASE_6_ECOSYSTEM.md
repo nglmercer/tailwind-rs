@@ -59,7 +59,8 @@ The `utilitycss-lsp` crate now provides:
 - completion metadata,
 - hover docs,
 - basic candidate hover information,
-- generated-CSS previews for static class lists in hover,
+- generated-CSS previews for static class lists in hover (parser-backed for JavaScript-family
+  sources through `utilitycss-swc`, heuristic fallback for framework templates),
 - workspace `utilitycss.json` loading and watched configuration reloads.
 
 ## Compatibility presets

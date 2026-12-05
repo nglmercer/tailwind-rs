@@ -101,18 +101,22 @@ A custom class is eligible only when all of the following hold:
   pseudo-classes, or attribute selectors);
 - it is not inside a conditional group rule (`@media`, `@supports`, `@container`, `@scope`);
   rules inside `@layer` remain eligible;
-- its body contains no nested rule blocks and its own `@apply` expansion produced no generated
-  rules, which happens whenever a variant utility (for example `hover:bg-red-500`) or a utility
-  emitting sibling rules participates — the generated rule would keep referencing the original
-  class selector rather than the applying one.
+- its body contains no nested rule blocks. Classes whose own expansion produced generated rules
+  (variant utilities such as `hover:bg-red-500`) ARE composable: applying the class re-composes
+  its original candidates against the applying selector, so `@apply btn` in `.x` compiles
+  `.x:hover` through the same pipeline as a direct utility — arbitrary variants, selector lists,
+  and ancestor references behave exactly as if the utilities had been written in the applying
+  rule. Keyframes are not re-emitted at application sites: they are keyed on the animation name
+  and the class definition already emitted them in the same stylesheet. A variant-prefixed
+  reference (`focus:btn`) to such a composite class is still rejected with
+  `apply.unsupported-composite-custom` because nested variant composition semantics are ambiguous.
 
 `!important` cannot be combined with custom classes (`apply.unsupported-important-custom`).
 
 Custom classes MAY be referenced through variant prefixes (`@apply hover:btn`, `dark:hover:btn`): the class declarations compose through the same variant machinery as utility candidates, so chained variants produce identical selector hierarchy and at-rule wrapping, including functional and arbitrary variants. Within one variant, custom-class expansions order after utility rules — treat recipes as higher-level overrides rather than relying on directive order between a variant-prefixed utility and a variant-prefixed custom class.
 
 Because inlining copies declarations at each reference, the total number of inlined declaration items per stylesheet is bounded (4096): chained or repeated custom-class references cannot amplify a small input into unbounded memory usage. Exceeding the budget emits `apply.expansion-limit`.
-Variant-prefixed references such as `@apply hover:base` are not custom-class references and are
-reported as unknown utilities. When a custom class shares its name with a registered utility, the
+When a custom class shares its name with a registered utility, the
 custom class takes precedence within that stylesheet.
 
 CSS Modules are transformed using the selector text supplied by the CSS module. Cross-file custom

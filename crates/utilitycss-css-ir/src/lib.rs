@@ -486,6 +486,15 @@ impl CssRule {
         }
     }
 
+    /// Returns the at-rule prelude when this is an at-rule.
+    #[must_use]
+    pub fn prelude(&self) -> Option<&str> {
+        match &self.kind {
+            RuleKind::Style { .. } => None,
+            RuleKind::AtRule { prelude, .. } => Some(prelude),
+        }
+    }
+
     /// Returns the at-rule name when this is an at-rule.
     #[must_use]
     pub fn at_rule_name(&self) -> Option<&str> {

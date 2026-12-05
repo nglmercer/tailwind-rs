@@ -558,20 +558,42 @@ fn position_at(source: &str, offset: u32) -> Position {
 
 fn class_list_at_position(source: &str, position: Position) -> Option<String> {
     let offset = offset_at(source, position)?;
-    for attribute in ["className", "v-bind:class", "class:list", ":class", "class"] {
-        let mut search = 0;
-        while let Some(relative) = source.get(search..)?.find(attribute) {
-            let start = search + relative;
-            let end = start + attribute.len();
-            search = end;
-            if !has_attribute_boundaries(source, start, end) {
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    let mut quoted = None;
+    while index < bytes.len() {
+        if let Some(quote) = quoted {
+            if bytes[index] == b'\\' {
+                index += 2;
                 continue;
             }
-            let Some((open, close, quote)) = quoted_attribute_value(source, end) else {
+            if bytes[index] == quote {
+                quoted = None;
+            }
+            index += 1;
+            continue;
+        }
+        if matches!(bytes[index], b'"' | b'\'' | b'`') {
+            quoted = Some(bytes[index]);
+            index += 1;
+            continue;
+        }
+        for attribute in ["className", "v-bind:class", "class:list", ":class", "class"] {
+            let Some(rest) = source.get(index..) else {
+                break;
+            };
+            if !rest.starts_with(attribute) {
                 continue;
+            }
+            let end = index + attribute.len();
+            if !has_attribute_boundaries(source, index, end) {
+                break;
+            }
+            let Some((open, close, quote)) = quoted_attribute_value(source, end) else {
+                break;
             };
             if offset <= open || offset > close {
-                continue;
+                break;
             }
             let content = source.get(open + 1..close)?;
             let dynamic_binding = attribute.starts_with(':') || attribute.starts_with("v-bind:");
@@ -582,6 +604,7 @@ fn class_list_at_position(source: &str, position: Position) -> Option<String> {
             }
             return Some(content.to_owned());
         }
+        index += 1;
     }
     None
 }
@@ -618,7 +641,8 @@ fn quoted_attribute_value(source: &str, mut index: usize) -> Option<(usize, usiz
     while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
         index += 1;
     }
-    if bytes.get(index) == Some(&b'{') {
+    let braced = bytes.get(index) == Some(&b'{');
+    if braced {
         index += 1;
         while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
             index += 1;
@@ -632,6 +656,15 @@ fn quoted_attribute_value(source: &str, mut index: usize) -> Option<(usize, usiz
             continue;
         }
         if bytes[close] == quote {
+            if braced {
+                let mut expression_end = close + 1;
+                while bytes.get(expression_end).is_some_and(u8::is_ascii_whitespace) {
+                    expression_end += 1;
+                }
+                if bytes.get(expression_end) != Some(&b'}') {
+                    return None;
+                }
+            }
             return Some((index, close, quote));
         }
         close += 1;
@@ -727,6 +760,7 @@ mod tests {
     fn extracts_static_class_lists_for_generated_css_preview() {
         for (source, expected) in [
             (r#"<div class="flex p-4"></div>"#, "flex p-4"),
+            (r#"const view = <div className={"flex p-4"} />;"#, "flex p-4"),
             (
                 r#"const view = <div className={`flex
 p-4`} />;"#,
@@ -740,9 +774,15 @@ p-4`} />;"#,
             assert_eq!(class_list_at_position(source, position).as_deref(), Some(expected));
         }
 
-        let dynamic = r#"const view = <div className={`flex ${kind}`} />;"#;
-        let offset = dynamic.find("flex").expect("class token exists") as u32;
-        assert_eq!(class_list_at_position(dynamic, position_at(dynamic, offset)), None);
+        for dynamic in [
+            r#"const view = <div className={`flex ${kind}`} />;"#,
+            r#"const view = <div className={"flex " + kind} />;"#,
+            r#"<div class:list={'flex ' + kind}></div>"#,
+            r#"<div title="class='flex p-4'"></div>"#,
+        ] {
+            let offset = dynamic.find("flex").expect("class token exists") as u32;
+            assert_eq!(class_list_at_position(dynamic, position_at(dynamic, offset)), None);
+        }
     }
 
     #[test]

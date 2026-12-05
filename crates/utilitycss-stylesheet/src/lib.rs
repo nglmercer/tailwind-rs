@@ -381,6 +381,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         custom_classes: std::collections::BTreeMap::new(),
         conditional_depth: 0,
         style_rule_depth: 0,
+        expansion_budget: MAX_CUSTOM_CLASS_EXPANSION_ITEMS,
         uses_filter_custom_properties: false,
         uses_transform_custom_properties: false,
         uses_ring_custom_properties: false,
@@ -454,6 +455,10 @@ fn leading_charset_prefix_len(css: &str) -> usize {
     bom_len
 }
 
+/// Upper bound on declaration items inlined through custom-class composition in one stylesheet.
+/// Without it, chained or repeated references could amplify small input into unbounded output.
+const MAX_CUSTOM_CLASS_EXPANSION_ITEMS: usize = 4096;
+
 struct Transformer<'a> {
     compiler: &'a mut Compiler,
     source: SourceId,
@@ -462,6 +467,7 @@ struct Transformer<'a> {
     custom_classes: std::collections::BTreeMap<String, Vec<BodyItem>>,
     conditional_depth: usize,
     style_rule_depth: usize,
+    expansion_budget: usize,
     uses_filter_custom_properties: bool,
     uses_transform_custom_properties: bool,
     uses_ring_custom_properties: bool,
@@ -613,7 +619,7 @@ fn parse_nodes(
                     {
                         if let Some(name) = simple_class_name(&prelude) {
                             if let Some(items) = eligible_custom_items(&body) {
-                                transformer.custom_classes.insert(name.to_owned(), items.to_vec());
+                                transformer.custom_classes.insert(name, items.to_vec());
                             }
                         }
                     }
@@ -1108,6 +1114,13 @@ fn transform_style_body(
     body_end: usize,
     allow_apply: bool,
 ) -> Result<(Body, Vec<CssRule>), ParseFailure> {
+    let cleaned_selector;
+    let selector = if selector.contains("/*") {
+        cleaned_selector = css_without_comments(selector);
+        cleaned_selector.trim()
+    } else {
+        selector
+    };
     let mut items = Vec::new();
     let mut generated = Vec::new();
     let mut cursor = body_start;
@@ -1165,7 +1178,30 @@ fn transform_style_body(
                                         });
                                         batch.clear();
                                     }
-                                    items.extend(custom_items);
+                                    let cost = custom_items
+                                        .iter()
+                                        .map(|item| match item {
+                                            BodyItem::Statement(_) => 1,
+                                            BodyItem::Apply { declarations, .. } => {
+                                                declarations.len()
+                                            }
+                                            BodyItem::Nested(_) => 0,
+                                        })
+                                        .sum::<usize>();
+                                    if cost > transformer.expansion_budget {
+                                        transformer.diagnostics.push(stylesheet_diagnostic(
+                                            "apply.expansion-limit",
+                                            "custom class composition exceeded the expansion limit",
+                                            transformer.source.clone(),
+                                            span_for_range(cursor, item_end),
+                                            Some(
+                                                "reduce chained or repeated custom class references",
+                                            ),
+                                        ));
+                                    } else {
+                                        transformer.expansion_budget -= cost;
+                                        items.extend(custom_items);
+                                    }
                                 } else {
                                     batch.push(candidate.clone());
                                 }
@@ -1283,12 +1319,58 @@ fn compose_apply_batch(
     (declarations, generated)
 }
 
-fn simple_class_name(selector: &str) -> Option<&str> {
-    let name = selector.trim().strip_prefix('.')?;
+fn css_without_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut cursor = 0;
+    let mut quote = None;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if let Some(quote_byte) = quote {
+            output.push(byte);
+            if byte == b'\\' {
+                if let Some(next) = bytes.get(cursor + 1) {
+                    output.push(*next);
+                }
+                cursor += 2;
+                continue;
+            }
+            if byte == quote_byte {
+                quote = None;
+            }
+            cursor += 1;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => {
+                quote = Some(byte);
+                output.push(byte);
+                cursor += 1;
+            }
+            b'/' if bytes.get(cursor + 1) == Some(&b'*') => {
+                let Some(end) = text.get(cursor + 2..).and_then(|rest| rest.find("*/")) else {
+                    break;
+                };
+                cursor += end + 4;
+            }
+            _ => {
+                output.push(byte);
+                cursor += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+fn simple_class_name(selector: &str) -> Option<String> {
+    let cleaned = css_without_comments(selector);
+    let name = cleaned.trim().strip_prefix('.')?;
     let valid = !name.is_empty()
         && !name.as_bytes()[0].is_ascii_digit()
-        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
-    valid.then_some(name)
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || byte >= 0x80 || matches!(byte, b'-' | b'_')
+        });
+    valid.then(|| name.to_owned())
 }
 
 fn eligible_custom_items(body: &Body) -> Option<&[BodyItem]> {
@@ -1306,7 +1388,7 @@ fn eligible_custom_items(body: &Body) -> Option<&[BodyItem]> {
                 has_declarations |= !declarations.is_empty();
             }
             BodyItem::Statement(raw) => {
-                has_declarations |= !raw.trim().is_empty();
+                has_declarations |= !css_without_comments(raw).trim().is_empty();
             }
         }
     }
@@ -1316,9 +1398,9 @@ fn eligible_custom_items(body: &Body) -> Option<&[BodyItem]> {
 fn is_conditional_at_rule(prelude: &str) -> bool {
     let name = prelude
         .trim_start_matches('@')
-        .split(|character: char| character.is_whitespace() || character == '(')
-        .next()
-        .unwrap_or_default()
+        .chars()
+        .take_while(|character| character.is_ascii_alphanumeric() || *character == '-')
+        .collect::<String>()
         .to_ascii_lowercase();
     matches!(
         name.as_str(),
@@ -1330,6 +1412,7 @@ fn is_conditional_at_rule(prelude: &str) -> bool {
             | "-moz-document"
             | "when"
             | "else"
+            | "starting-style"
     )
 }
 
@@ -1722,6 +1805,62 @@ mod tests {
             .diagnostics()
             .iter()
             .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+    }
+
+    #[test]
+    fn unicode_and_commented_simple_class_selectors_are_registered() {
+        let output = transform(".botón { @apply flex; } .x { @apply botón; }");
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+
+        let commented = transform(".base /* recipe */ { @apply flex; } .y { @apply base; }");
+        assert_eq!(commented.diagnostics().len(), 0, "{:?}", commented.diagnostics());
+        assert!(commented.css().contains(".y{display:flex;}"), "{}", commented.css());
+    }
+
+    #[test]
+    fn comment_only_classes_do_not_shadow_utilities() {
+        let output = transform(".flex { /* empty recipe */ } .x { @apply flex; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+    }
+
+    #[test]
+    fn conditional_detection_cannot_be_evasion_by_comments_or_starting_style() {
+        for css in [
+            "@media/**/ (min-width: 1px) { .btn { @apply flex; } } .x { @apply btn; }",
+            "@starting-style { .btn { @apply flex; } } .x { @apply btn; }",
+        ] {
+            let output = transform(css);
+            assert!(
+                output
+                    .diagnostics()
+                    .iter()
+                    .any(|diagnostic| diagnostic.code().as_str().contains("unknown")),
+                "{css}"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_class_expansion_is_bounded() {
+        let mut chain = String::from(".c0 { padding: 1rem; margin: 0; }");
+        for level in 1..14 {
+            chain.push_str(&format!(
+                ".c{level} {{ @apply c{} c{} c{}; }}",
+                level - 1,
+                level - 1,
+                level - 1
+            ));
+        }
+        chain.push_str(".x { @apply c13; }");
+        let output = transform(&chain);
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "apply.expansion-limit"));
     }
 
     #[test]

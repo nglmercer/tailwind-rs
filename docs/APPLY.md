@@ -107,6 +107,8 @@ A custom class is eligible only when all of the following hold:
   class selector rather than the applying one.
 
 `!important` cannot be combined with custom classes (`apply.unsupported-important-custom`).
+
+Because inlining copies declarations at each reference, the total number of inlined declaration items per stylesheet is bounded (4096): chained or repeated custom-class references cannot amplify a small input into unbounded memory usage. Exceeding the budget emits `apply.expansion-limit`.
 Variant-prefixed references such as `@apply hover:base` are not custom-class references and are
 reported as unknown utilities. When a custom class shares its name with a registered utility, the
 custom class takes precedence within that stylesheet.

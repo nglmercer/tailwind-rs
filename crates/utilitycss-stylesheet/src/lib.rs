@@ -488,13 +488,17 @@ fn defines_keyframes(css: &str, name: &str) -> bool {
 #[must_use]
 pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> StylesheetOutput {
     let source = input.source;
-    // A single leading byte order mark is stripped before tokenization per the CSS
-    // specification; a U+FEFF anywhere else is ordinary ident text. The mark is re-emitted
-    // in the output so byte-preserving round trips are unaffected.
+    // A leading byte order mark is removed before tokenization per the CSS specification,
+    // but removing bytes would shift every diagnostic offset against the original text host
+    // adapters format. The mark is three UTF-8 bytes, so it becomes three ASCII spaces:
+    // whitespace trivia of identical length, keeping every offset exact. It is restored in
+    // the output so byte-preserving round trips are unaffected. A U+FEFF anywhere else is
+    // ordinary ident text.
     let had_bom = input.content.starts_with('\u{feff}');
-    let content = match input.content.strip_prefix('\u{feff}') {
-        Some(stripped) => stripped.to_owned(),
-        None => input.content,
+    let content = if had_bom {
+        format!("   {}", &input.content['\u{feff}'.len_utf8()..])
+    } else {
+        input.content
     };
     let references = input.references;
     let mode = compiler.config().serialization_mode();
@@ -510,7 +514,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             .with_help("split the stylesheet into smaller source units"),
         );
         if had_bom {
-            return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics);
+            return StylesheetOutput::new(format!("\u{feff}{}", &content[3..]), diagnostics);
         }
         return StylesheetOutput::new(content, diagnostics);
     }
@@ -531,7 +535,10 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
                     Some("use @plugin or @source with exactly one quoted string"),
                 ));
                 if had_bom {
-                    return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics);
+                    return StylesheetOutput::new(
+                        format!("\u{feff}{}", &content[3..]),
+                        diagnostics,
+                    );
                 }
                 return StylesheetOutput::new(content, diagnostics);
             }
@@ -548,7 +555,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         && !has_build_directives
     {
         if had_bom {
-            return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics)
+            return StylesheetOutput::new(format!("\u{feff}{}", &content[3..]), diagnostics)
                 .with_build_directives(build_directives);
         }
         return StylesheetOutput::new(content, diagnostics).with_build_directives(build_directives);
@@ -563,7 +570,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             Some("fix the CSS syntax before using @apply"),
         ));
         if had_bom {
-            return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics);
+            return StylesheetOutput::new(format!("\u{feff}{}", &content[3..]), diagnostics);
         }
         return StylesheetOutput::new(content, diagnostics);
     }
@@ -575,10 +582,18 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     let mut remaining_budget = MAX_CUSTOM_CLASS_EXPANSION_ITEMS;
     let mut reference_keyframes: Vec<(String, String)> = Vec::new();
     for reference in &references {
+        // Same byte-length-preserving byte-order-mark handling as the main input.
+        let reference_content;
+        let reference_text = if reference.content.starts_with('\u{feff}') {
+            reference_content = format!("   {}", &reference.content['\u{feff}'.len_utf8()..]);
+            &reference_content
+        } else {
+            &reference.content
+        };
         let mut reference_transformer = Transformer {
             compiler,
             source: reference.source.clone(),
-            content: &reference.content,
+            content: reference_text,
             diagnostics: Vec::new(),
             custom_classes: inherited_classes,
             conditional_depth: 0,
@@ -591,13 +606,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             uses_contain_custom_properties: false,
             variant_authored_loss: false,
         };
-        if validate_css_tokens(&reference.content).is_ok() {
-            match parse_nodes(
-                &mut reference_transformer,
-                0,
-                reference.content.len(),
-                ScopeKind::Root,
-            ) {
+        if validate_css_tokens(reference_text).is_ok() {
+            match parse_nodes(&mut reference_transformer, 0, reference_text.len(), ScopeKind::Root)
+            {
                 Ok(nodes) => {
                     // The reference's own rules are never emitted, so any keyframes its
                     // classes depend on would be lost when those classes compose into the
@@ -612,7 +623,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
                         "stylesheet.invalid-syntax",
                         error.to_string(),
                         reference_transformer.source.clone(),
-                        span_for_offset(&reference.content, error.offset()),
+                        span_for_offset(reference_text, error.offset()),
                         Some("fix the referenced stylesheet syntax"),
                     ));
                 }
@@ -660,7 +671,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             let diagnostics = std::mem::take(&mut transformer.diagnostics);
             drop(transformer);
             if had_bom {
-                return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics);
+                return StylesheetOutput::new(format!("\u{feff}{}", &content[3..]), diagnostics);
             }
             return StylesheetOutput::new(content, diagnostics);
         }
@@ -694,7 +705,11 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         );
     }
     if had_bom {
-        css = format!("\u{feff}{css}");
+        css = if let Some(rest) = css.strip_prefix("   ") {
+            format!("\u{feff}{rest}")
+        } else {
+            format!("\u{feff}{css}")
+        };
     }
     for (name, keyframes_text) in reference_keyframes {
         if !defines_keyframes(&css, &name) {
@@ -2493,6 +2508,31 @@ mod tests {
         // the Unicode-named animation must not replace the generated spin keyframes
         assert!(css.contains("rotate(360deg)"), "{css}");
         assert!(css.contains("@keyframes spin出"), "{css}");
+    }
+
+    #[test]
+    fn bom_prefixed_reference_classes_register_and_compose() {
+        let output =
+            transform_with_references(".x { @apply btn; }", &["\u{feff}.btn { @apply flex; }"]);
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+    }
+
+    #[test]
+    fn bom_input_diagnostic_offsets_match_the_original_text() {
+        // the byte-order mark must not shift spans: `xx` starts at byte 27 in the original
+        // BOM-prefixed text, and host adapters apply spans to that original text.
+        let output = transform("\u{feff}.a { color: red; }\n.b { @apply missing-class; }");
+
+        let diagnostic = output
+            .diagnostics()
+            .iter()
+            .find(|diagnostic| diagnostic.code().as_str().contains("unknown"))
+            .expect("unknown-class diagnostic");
+        let span = diagnostic.span().expect("span");
+        let original = "\u{feff}.a { color: red; }\n.b { @apply missing-class; }";
+        assert_eq!(&original[span.start() as usize..span.end() as usize], "missing-class");
     }
 
     #[test]

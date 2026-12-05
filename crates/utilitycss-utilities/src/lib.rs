@@ -2220,7 +2220,10 @@ impl UtilityRegistry {
         let mut registry = Self { definitions: BTreeMap::new() };
         registry.register("block", UtilityDefinition::static_declaration("display", "block", 10));
         registry.register("inline", UtilityDefinition::static_declaration("display", "inline", 10));
-        registry.register("flex", UtilityDefinition::static_declaration("display", "flex", 10));
+        registry.register(
+            "flex",
+            UtilityDefinition::functional("flex", ValueNamespace::Raw, false, false, 10),
+        );
         registry.register("grid", UtilityDefinition::static_declaration("display", "grid", 10));
         registry.register("hidden", UtilityDefinition::static_declaration("display", "none", 10));
 
@@ -3639,7 +3642,11 @@ pub fn resolve(
         UtilityDefinition::Spacing { margin, edge, .. } => {
             ensure_no_modifier(utility.modifier(), family)?;
             let value = required_value(effective_value, family)?;
-            let value = spacing_value(value, theme, family)?;
+            let value = if *margin && matches!(value, ValueAst::Named("auto")) {
+                "auto".to_owned()
+            } else {
+                spacing_value(value, theme, family)?
+            };
             let value = if utility.is_negative() { negate(value) } else { value };
             resolved_value = Some(ResolvedValue::Length(value.clone()));
             spacing_declarations(*margin, *edge, value, important)
@@ -3887,7 +3894,17 @@ pub fn resolve(
                     value_text,
                 ));
             }
-            let value = required_value(effective_value, family)?;
+            let Some(value) = effective_value else {
+                ensure_no_modifier(utility.modifier(), family)?;
+                resolved_value = Some(ResolvedValue::Length("1px".to_owned()));
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations: border_side_declarations(*edge, "width", "1px", important),
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: None,
+                });
+            };
             if let Some(style) = border_style_value(value) {
                 ensure_no_modifier(utility.modifier(), family)?;
                 resolved_order = 161;
@@ -4394,6 +4411,31 @@ pub fn resolve(
                 .collect::<Result<Vec<_>, _>>()?
         }
         UtilityDefinition::Functional { property, namespace, required, negative, .. } => {
+            if family == "flex" && property == "flex" {
+                ensure_no_modifier(utility.modifier(), family)?;
+                if utility.is_negative() {
+                    return Err(UtilityError::new(
+                        UtilityErrorKind::UnsupportedNegative,
+                        family,
+                        value_text,
+                    ));
+                }
+                let declarations = if let Some(value) = effective_value {
+                    let value = raw_value(value, family)?;
+                    resolved_value = Some(ResolvedValue::RawCss(value.clone()));
+                    vec![CssDeclaration::new(property.clone(), value).with_important(important)]
+                } else {
+                    resolved_value = Some(ResolvedValue::Keyword("flex".to_owned()));
+                    vec![CssDeclaration::new("display", "flex").with_important(important)]
+                };
+                return Ok(ResolvedUtility {
+                    selector: escape_class_selector(candidate.raw()),
+                    declarations,
+                    order: definition.order(),
+                    value: resolved_value,
+                    modifier: resolved_modifier,
+                });
+            }
             if utility.is_negative() && !negative {
                 return Err(UtilityError::new(
                     UtilityErrorKind::UnsupportedNegative,
@@ -7292,6 +7334,48 @@ mod tests {
             snap_x.declarations()[0].value(),
             "x var(--tw-scroll-snap-strictness, mandatory)"
         );
+    }
+
+    #[test]
+    fn resolves_border_spacing_and_flex_defaults() {
+        let registry = UtilityRegistry::new();
+        let theme = Theme::default();
+
+        let bare_border =
+            resolve(&parse("border-t").expect("bare border is valid"), &theme, &registry)
+                .expect("bare directional border resolves to the default width");
+        assert_eq!(bare_border.declarations()[0].property(), "border-top-width");
+        assert_eq!(bare_border.declarations()[0].value(), "1px");
+
+        let horizontal_auto =
+            resolve(&parse("mx-auto").expect("margin auto is valid"), &theme, &registry)
+                .expect("horizontal margin auto resolves");
+        assert_eq!(horizontal_auto.declarations()[0].property(), "margin-left");
+        assert_eq!(horizontal_auto.declarations()[0].value(), "auto");
+        assert_eq!(horizontal_auto.declarations()[1].property(), "margin-right");
+
+        let vertical_auto =
+            resolve(&parse("my-auto").expect("margin auto is valid"), &theme, &registry)
+                .expect("vertical margin auto resolves");
+        assert_eq!(vertical_auto.declarations()[0].property(), "margin-top");
+        assert_eq!(vertical_auto.declarations()[1].property(), "margin-bottom");
+
+        let bare_flex = resolve(&parse("flex").expect("bare flex is valid"), &theme, &registry)
+            .expect("bare flex remains the display utility");
+        assert_eq!(bare_flex.declarations()[0].property(), "display");
+        assert_eq!(bare_flex.declarations()[0].value(), "flex");
+
+        let arbitrary_flex =
+            resolve(&parse("flex-[1_1_0%]").expect("arbitrary flex is valid"), &theme, &registry)
+                .expect("arbitrary flex shorthand resolves");
+        assert_eq!(arbitrary_flex.declarations()[0].property(), "flex");
+        assert_eq!(arbitrary_flex.declarations()[0].value(), "1 1 0%");
+
+        let static_flex =
+            resolve(&parse("flex-1").expect("static flex preset is valid"), &theme, &registry)
+                .expect("the exact static flex preset still wins");
+        assert_eq!(static_flex.declarations()[0].property(), "flex");
+        assert_eq!(static_flex.declarations()[0].value(), "1 1 0%");
     }
 
     #[test]

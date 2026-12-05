@@ -114,7 +114,9 @@ A custom class is eligible only when all of the following hold:
 
 `!important` cannot be combined with custom classes (`apply.unsupported-important-custom`).
 
-Custom classes MAY be referenced through variant prefixes (`@apply hover:btn`, `dark:hover:btn`): the class declarations compose through the same variant machinery as utility candidates, so chained variants produce identical selector hierarchy and at-rule wrapping, including functional and arbitrary variants. Within one variant, custom-class expansions order after utility rules — treat recipes as higher-level overrides rather than relying on directive order between a variant-prefixed utility and a variant-prefixed custom class.
+Custom classes MAY be referenced through variant prefixes (`@apply hover:btn`, `dark:hover:btn`): the class candidates compose through the same variant machinery as utility candidates, so chained variants produce identical selector hierarchy and at-rule wrapping, including functional and arbitrary variants. Re-composed candidates carry the natural ordering keys of their utilities: within one rule they interleave exactly as if the recipe's utilities had been written inline at that position, rather than ordering after same-variant utilities.
+
+Two composability limits remain, both diagnosed rather than silent: applying a class whose styles exist only as variant-application output (`apply.unsupported-transitive-generated` — nothing re-composable survives in its body), and mixing authored declarations with utilities for the same property inside one recipe applied through a variant prefix, whose relative order is not guaranteed.
 
 Because inlining copies declarations at each reference, the total number of inlined declaration items per stylesheet is bounded (4096): chained or repeated custom-class references cannot amplify a small input into unbounded memory usage. Exceeding the budget emits `apply.expansion-limit`.
 When a custom class shares its name with a registered utility, the

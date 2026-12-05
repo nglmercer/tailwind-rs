@@ -1462,6 +1462,23 @@ fn expand_candidates_with_customs(
             } else {
                 transformer.expansion_budget -= cost;
                 if variant_prefixes(candidate.raw()).is_empty() {
+                    if definition.items.is_empty() {
+                        // The class was registered only because its expansion produced
+                        // generated rules (for example it is itself the result of a
+                        // variant-prefixed application): nothing re-composable survives in
+                        // its body, so applying it further would silently drop its styles.
+                        transformer.diagnostics.push(stylesheet_diagnostic(
+                            "apply.unsupported-transitive-generated",
+                            format!(
+                                "custom class `{raw}` has no composable declarations: its styles come from generated rules that cannot re-target",
+                                raw = candidate.raw()
+                            ),
+                            transformer.source.clone(),
+                            span_for_range(cursor, item_end),
+                            Some("apply the original class or inline the utilities instead"),
+                        ));
+                        continue;
+                    }
                     for item in &definition.items {
                         match item {
                             BodyItem::Statement(_) => items.push(item.clone()),
@@ -2214,6 +2231,17 @@ mod tests {
         assert!(css.contains("display:flex"), "{css}");
         // the inner hover composes chained under the outer focus prefix
         assert!(css.contains(":hover:focus"), "{css}");
+    }
+
+    #[test]
+    fn applying_variant_application_result_is_diagnostic() {
+        // `.x` only has generated content (the variant application output); nothing in its
+        // body can re-compose, so applying it further must diagnose instead of dropping styles.
+        let output = transform(".btn { color: red; } .x { @apply focus:btn; } .y { @apply x; }");
+
+        assert!(output.diagnostics().iter().any(
+            |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"
+        ));
     }
 
     #[test]

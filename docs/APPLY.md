@@ -74,12 +74,44 @@ codes include `apply.invalid-syntax`, `apply.unknown-utility`, `apply.invalid-co
 
 `@apply` at stylesheet root, inside declaration-only at-rules such as `@font-face`, and inside
 CSS-nested style rules is rejected or reported as unsupported. The surrounding CSS is preserved.
-Custom CSS class composition is intentionally not supported:
+
+## Custom class composition
+
+A custom class defined earlier in the same stylesheet can be applied by its bare name:
 
 ```css
-.base { @apply p-4; }
-.button { @apply base; } /* unknown utility */
+.base {
+  @apply p-4 flex;
+}
+.button {
+  @apply base bg-blue-500;
+}
 ```
+
+The resolved declarations of `.base` are inlined in candidate order, so `.button` receives the
+padding and display declarations before the composed utility declarations. Composition is
+transitive: if `.base` itself applied utilities or other eligible custom classes, the already
+expanded declarations are what gets copied.
+
+A custom class is eligible only when all of the following hold:
+
+- it is defined before the rule that applies it (single-pass document order; cycles are therefore
+  impossible and self-references are unknown utilities);
+- its selector is exactly one simple class selector (`.base` — no selector lists, combinators,
+  pseudo-classes, or attribute selectors);
+- it is not inside a conditional group rule (`@media`, `@supports`, `@container`, `@scope`);
+  rules inside `@layer` remain eligible;
+- its body contains no nested rule blocks and its own `@apply` expansion produced no generated
+  rules, which happens whenever a variant utility (for example `hover:bg-red-500`) or a utility
+  emitting sibling rules participates — the generated rule would keep referencing the original
+  class selector rather than the applying one.
+
+`!important` cannot be combined with custom classes (`apply.unsupported-important-custom`).
+
+Because inlining copies declarations at each reference, the total number of inlined declaration items per stylesheet is bounded (4096): chained or repeated custom-class references cannot amplify a small input into unbounded memory usage. Exceeding the budget emits `apply.expansion-limit`.
+Variant-prefixed references such as `@apply hover:base` are not custom-class references and are
+reported as unknown utilities. When a custom class shares its name with a registered utility, the
+custom class takes precedence within that stylesheet.
 
 CSS Modules are transformed using the selector text supplied by the CSS module. Cross-file custom
 utility or custom-class resolution is not provided; projects requiring that behavior should keep

@@ -378,6 +378,10 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         source,
         content: &content,
         diagnostics,
+        custom_classes: std::collections::BTreeMap::new(),
+        conditional_depth: 0,
+        style_rule_depth: 0,
+        expansion_budget: MAX_CUSTOM_CLASS_EXPANSION_ITEMS,
         uses_filter_custom_properties: false,
         uses_transform_custom_properties: false,
         uses_ring_custom_properties: false,
@@ -451,11 +455,19 @@ fn leading_charset_prefix_len(css: &str) -> usize {
     bom_len
 }
 
+/// Upper bound on declaration items inlined through custom-class composition in one stylesheet.
+/// Without it, chained or repeated references could amplify small input into unbounded output.
+const MAX_CUSTOM_CLASS_EXPANSION_ITEMS: usize = 4096;
+
 struct Transformer<'a> {
     compiler: &'a mut Compiler,
     source: SourceId,
     content: &'a str,
     diagnostics: Vec<Diagnostic>,
+    custom_classes: std::collections::BTreeMap<String, Vec<BodyItem>>,
+    conditional_depth: usize,
+    style_rule_depth: usize,
+    expansion_budget: usize,
     uses_filter_custom_properties: bool,
     uses_transform_custom_properties: bool,
     uses_ring_custom_properties: bool,
@@ -566,8 +578,12 @@ fn parse_nodes(
                             Vec::new(),
                         )
                     } else {
-                        (
-                            Body::Nodes(parse_nodes(
+                        {
+                            let conditional = is_conditional_at_rule(&prelude);
+                            if conditional {
+                                transformer.conditional_depth += 1;
+                            }
+                            let parsed = parse_nodes(
                                 transformer,
                                 open + 1,
                                 close,
@@ -579,18 +595,35 @@ fn parse_nodes(
                                 } else {
                                     ScopeKind::Root
                                 },
-                            )?),
-                            Vec::new(),
-                        )
+                            );
+                            if conditional {
+                                transformer.conditional_depth -= 1;
+                            }
+                            (Body::Nodes(parsed?), Vec::new())
+                        }
                     }
                 } else {
-                    transform_style_body(
+                    transformer.style_rule_depth += 1;
+                    let transformed = transform_style_body(
                         transformer,
                         &prelude,
                         open + 1,
                         close,
                         matches!(scope, ScopeKind::Root),
-                    )?
+                    );
+                    transformer.style_rule_depth -= 1;
+                    let (body, generated) = transformed?;
+                    if transformer.conditional_depth == 0
+                        && transformer.style_rule_depth == 0
+                        && generated.is_empty()
+                    {
+                        if let Some(name) = simple_class_name(&prelude) {
+                            if let Some(items) = eligible_custom_items(&body) {
+                                transformer.custom_classes.insert(name, items.to_vec());
+                            }
+                        }
+                    }
+                    (body, generated)
                 };
                 nodes.push(Node::Block { prelude, body, generated });
                 cursor = close + 1;
@@ -1081,6 +1114,13 @@ fn transform_style_body(
     body_end: usize,
     allow_apply: bool,
 ) -> Result<(Body, Vec<CssRule>), ParseFailure> {
+    let cleaned_selector;
+    let selector = if selector.contains("/*") {
+        cleaned_selector = css_without_comments(selector);
+        cleaned_selector.trim()
+    } else {
+        selector
+    };
     let mut items = Vec::new();
     let mut generated = Vec::new();
     let mut cursor = body_start;
@@ -1106,41 +1146,82 @@ fn transform_style_body(
                         if !leading.trim().is_empty() {
                             items.push(BodyItem::Statement(leading.to_owned()));
                         }
-                        let output = transformer.compiler.compose(CompositionInput {
-                            source: &transformer.source,
-                            selector,
-                            candidates: &parsed.candidates,
+                        let has_custom = parsed.candidates.iter().any(|candidate| {
+                            transformer.custom_classes.contains_key(candidate.raw())
                         });
-                        transformer.uses_filter_custom_properties |=
-                            output.uses_filter_custom_properties;
-                        transformer.uses_transform_custom_properties |=
-                            output.uses_transform_custom_properties;
-                        transformer.uses_ring_custom_properties |=
-                            output.uses_ring_custom_properties;
-                        transformer.uses_mask_custom_properties |=
-                            output.uses_mask_custom_properties;
-                        transformer.uses_contain_custom_properties |=
-                            output.uses_contain_custom_properties;
-                        transformer.diagnostics.extend(output.diagnostics);
-                        let mut declarations = Vec::new();
-                        for rule in output.rules {
-                            let is_keyframes = rule
-                                .at_rule_name()
-                                .is_some_and(|name| name.eq_ignore_ascii_case("keyframes"));
-                            let rule = if parsed.important && !is_keyframes {
-                                rule.with_important(true)
-                            } else {
-                                rule
-                            };
-                            if rule.selector() == Some(selector) {
-                                if let Some(rule_declarations) = rule.declarations() {
-                                    declarations.extend(rule_declarations.iter().cloned());
+                        if has_custom && parsed.important {
+                            transformer.diagnostics.push(stylesheet_diagnostic(
+                                "apply.unsupported-important-custom",
+                                "@apply with `!important` cannot include custom classes",
+                                transformer.source.clone(),
+                                span_for_range(cursor, item_end),
+                                Some("remove `!important` or replace the custom class with utilities"),
+                            ));
+                            items.push(BodyItem::Statement(raw.to_owned()));
+                        } else if has_custom {
+                            let mut batch: Vec<ApplyCandidate> = Vec::new();
+                            for candidate in &parsed.candidates {
+                                if let Some(custom_items) =
+                                    transformer.custom_classes.get(candidate.raw()).cloned()
+                                {
+                                    if !batch.is_empty() {
+                                        let (declarations, rules) = compose_apply_batch(
+                                            transformer,
+                                            selector,
+                                            &batch,
+                                            false,
+                                        );
+                                        generated.extend(rules);
+                                        items.push(BodyItem::Apply {
+                                            declarations,
+                                            generated: Vec::new(),
+                                        });
+                                        batch.clear();
+                                    }
+                                    let cost = custom_items
+                                        .iter()
+                                        .map(|item| match item {
+                                            BodyItem::Statement(_) => 1,
+                                            BodyItem::Apply { declarations, .. } => {
+                                                declarations.len()
+                                            }
+                                            BodyItem::Nested(_) => 0,
+                                        })
+                                        .sum::<usize>();
+                                    if cost > transformer.expansion_budget {
+                                        transformer.diagnostics.push(stylesheet_diagnostic(
+                                            "apply.expansion-limit",
+                                            "custom class composition exceeded the expansion limit",
+                                            transformer.source.clone(),
+                                            span_for_range(cursor, item_end),
+                                            Some(
+                                                "reduce chained or repeated custom class references",
+                                            ),
+                                        ));
+                                    } else {
+                                        transformer.expansion_budget -= cost;
+                                        items.extend(custom_items);
+                                    }
+                                } else {
+                                    batch.push(candidate.clone());
                                 }
-                            } else {
-                                generated.push(rule);
                             }
+                            if !batch.is_empty() {
+                                let (declarations, rules) =
+                                    compose_apply_batch(transformer, selector, &batch, false);
+                                generated.extend(rules);
+                                items.push(BodyItem::Apply { declarations, generated: Vec::new() });
+                            }
+                        } else {
+                            let (declarations, rules) = compose_apply_batch(
+                                transformer,
+                                selector,
+                                &parsed.candidates,
+                                parsed.important,
+                            );
+                            generated.extend(rules);
+                            items.push(BodyItem::Apply { declarations, generated: Vec::new() });
                         }
-                        items.push(BodyItem::Apply { declarations, generated: Vec::new() });
                     }
                 } else if is_apply_statement(raw) {
                     transformer.diagnostics.push(stylesheet_diagnostic(
@@ -1202,6 +1283,141 @@ fn transform_style_body(
         }
     }
     Ok((Body::Items(items), generated))
+}
+
+fn compose_apply_batch(
+    transformer: &mut Transformer<'_>,
+    selector: &str,
+    candidates: &[ApplyCandidate],
+    important: bool,
+) -> (Vec<CssDeclaration>, Vec<CssRule>) {
+    let output = transformer.compiler.compose(CompositionInput {
+        source: &transformer.source,
+        selector,
+        candidates,
+    });
+    transformer.uses_filter_custom_properties |= output.uses_filter_custom_properties;
+    transformer.uses_transform_custom_properties |= output.uses_transform_custom_properties;
+    transformer.uses_ring_custom_properties |= output.uses_ring_custom_properties;
+    transformer.uses_mask_custom_properties |= output.uses_mask_custom_properties;
+    transformer.uses_contain_custom_properties |= output.uses_contain_custom_properties;
+    transformer.diagnostics.extend(output.diagnostics);
+    let mut declarations = Vec::new();
+    let mut generated = Vec::new();
+    for rule in output.rules {
+        let is_keyframes =
+            rule.at_rule_name().is_some_and(|name| name.eq_ignore_ascii_case("keyframes"));
+        let rule = if important && !is_keyframes { rule.with_important(true) } else { rule };
+        if rule.selector() == Some(selector) {
+            if let Some(rule_declarations) = rule.declarations() {
+                declarations.extend(rule_declarations.iter().cloned());
+            }
+        } else {
+            generated.push(rule);
+        }
+    }
+    (declarations, generated)
+}
+
+fn css_without_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut cursor = 0;
+    let mut quote = None;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if let Some(quote_byte) = quote {
+            output.push(byte);
+            if byte == b'\\' {
+                if let Some(next) = bytes.get(cursor + 1) {
+                    output.push(*next);
+                }
+                cursor += 2;
+                continue;
+            }
+            if byte == quote_byte {
+                quote = None;
+            }
+            cursor += 1;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => {
+                quote = Some(byte);
+                output.push(byte);
+                cursor += 1;
+            }
+            b'/' if bytes.get(cursor + 1) == Some(&b'*') => {
+                let Some(end) = text.get(cursor + 2..).and_then(|rest| rest.find("*/")) else {
+                    output.push(b' ');
+                    break;
+                };
+                // CSS comments are token separators: dropping them entirely would merge
+                // adjacent tokens (`dark/**/i` must not become `darki`).
+                output.push(b' ');
+                cursor += end + 4;
+            }
+            _ => {
+                output.push(byte);
+                cursor += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+fn simple_class_name(selector: &str) -> Option<String> {
+    let cleaned = css_without_comments(selector);
+    let name = cleaned.trim().strip_prefix('.')?;
+    let valid = !name.is_empty()
+        && !name.as_bytes()[0].is_ascii_digit()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || byte >= 0x80 || matches!(byte, b'-' | b'_')
+        });
+    valid.then(|| name.to_owned())
+}
+
+fn eligible_custom_items(body: &Body) -> Option<&[BodyItem]> {
+    let Body::Items(items) = body else {
+        return None;
+    };
+    let mut has_declarations = false;
+    for item in items {
+        match item {
+            BodyItem::Nested(_) => return None,
+            BodyItem::Apply { declarations, generated } => {
+                if !generated.is_empty() {
+                    return None;
+                }
+                has_declarations |= !declarations.is_empty();
+            }
+            BodyItem::Statement(raw) => {
+                has_declarations |= !css_without_comments(raw).trim().is_empty();
+            }
+        }
+    }
+    has_declarations.then_some(items.as_slice())
+}
+
+fn is_conditional_at_rule(prelude: &str) -> bool {
+    let name = prelude
+        .trim_start_matches('@')
+        .chars()
+        .take_while(|character| character.is_ascii_alphanumeric() || *character == '-')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "media"
+            | "supports"
+            | "container"
+            | "scope"
+            | "document"
+            | "-moz-document"
+            | "when"
+            | "else"
+            | "starting-style"
+    )
 }
 
 fn serialize_nodes(
@@ -1531,6 +1747,144 @@ mod tests {
             output.css(),
             ".button{display:flex;align-items:center;color:red;padding:1rem;border-radius:0.25rem;}"
         );
+    }
+
+    #[test]
+    fn applies_custom_classes_defined_earlier_in_the_stylesheet() {
+        let output = transform(
+            ".btn { @apply flex p-4; } .btn-primary { @apply btn bg-blue-500; color: white; }",
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert_eq!(
+            output.css(),
+            ".btn{display:flex;padding:1rem;}.btn-primary{display:flex;padding:1rem;background-color:#3b82f6;color:white;}"
+        );
+    }
+
+    #[test]
+    fn custom_class_composition_preserves_candidate_order() {
+        let output = transform(".base { padding: 1rem; } .card { @apply base p-4; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert_eq!(output.css(), ".base{padding:1rem;}.card{padding:1rem;padding:1rem;}");
+    }
+
+    #[test]
+    fn custom_classes_with_variant_generated_rules_are_not_eligible() {
+        let output = transform(".btn { @apply flex hover:bg-red-500; } .x { @apply btn; }");
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+    }
+
+    #[test]
+    fn custom_classes_inside_conditional_at_rules_are_not_registered() {
+        let output =
+            transform("@media (min-width: 768px) { .btn { @apply flex; } } .x { @apply btn; }");
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+    }
+
+    #[test]
+    fn custom_classes_inside_layer_are_registered() {
+        let output = transform("@layer components { .btn { @apply flex; } } .x { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+    }
+
+    #[test]
+    fn nested_style_rules_are_not_registered_as_custom_classes() {
+        let output = transform(
+            ".parent { @media (min-width: 1px) { .btn { color: red; } } } .x { @apply btn; }",
+        );
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+    }
+
+    #[test]
+    fn unicode_and_commented_simple_class_selectors_are_registered() {
+        let output = transform(".botón { @apply flex; } .x { @apply botón; }");
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+
+        let commented = transform(".base /* recipe */ { @apply flex; } .y { @apply base; }");
+        assert_eq!(commented.diagnostics().len(), 0, "{:?}", commented.diagnostics());
+        assert!(commented.css().contains(".y{display:flex;}"), "{}", commented.css());
+    }
+
+    #[test]
+    fn comment_only_classes_do_not_shadow_utilities() {
+        let output = transform(".flex { /* empty recipe */ } .x { @apply flex; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+    }
+
+    #[test]
+    fn conditional_detection_cannot_be_evasion_by_comments_or_starting_style() {
+        for css in [
+            "@media/**/ (min-width: 1px) { .btn { @apply flex; } } .x { @apply btn; }",
+            "@starting-style { .btn { @apply flex; } } .x { @apply btn; }",
+        ] {
+            let output = transform(css);
+            assert!(
+                output
+                    .diagnostics()
+                    .iter()
+                    .any(|diagnostic| diagnostic.code().as_str().contains("unknown")),
+                "{css}"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_class_expansion_is_bounded() {
+        let mut chain = String::from(".c0 { padding: 1rem; margin: 0; }");
+        for level in 1..14 {
+            chain.push_str(&format!(
+                ".c{level} {{ @apply c{} c{} c{}; }}",
+                level - 1,
+                level - 1,
+                level - 1
+            ));
+        }
+        chain.push_str(".x { @apply c13; }");
+        let output = transform(&chain);
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "apply.expansion-limit"));
+    }
+
+    #[test]
+    fn comments_in_selectors_act_as_token_separators() {
+        let output = transform(".base/*x*/{ @apply flex; } .x { @apply base; }");
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+
+        let separated = transform(".a{display:flex;} .x{ @apply [data-theme=dark/**/i]:flex; }");
+        assert!(!separated.css().contains("darki"), "{}", separated.css());
+    }
+
+    #[test]
+    fn important_apply_with_custom_classes_is_rejected() {
+        let output = transform(".btn { @apply flex; } .x { @apply btn !important; }");
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "apply.unsupported-important-custom"));
     }
 
     #[test]

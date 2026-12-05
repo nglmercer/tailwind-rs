@@ -336,6 +336,137 @@ impl StylesheetOutput {
     }
 }
 
+/// Finds `@keyframes` blocks in serialized CSS, returning (name, full block text) pairs.
+///
+/// The input is compiler-serialized output, so the scanner still tracks strings, escapes, and
+/// comments defensively, but keyframes are only recognized at brace depth zero.
+fn extract_keyframes_blocks(css: &str) -> Vec<(String, String)> {
+    let mut blocks = Vec::new();
+    let mut depth = 0_u32;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut comment = false;
+    let bytes = css.as_bytes();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if comment {
+            if css[cursor..].starts_with("*/") {
+                comment = false;
+                cursor += 2;
+            } else {
+                cursor += 1;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            cursor += 1;
+            continue;
+        }
+        if byte == b'\\' {
+            escaped = true;
+            cursor += 1;
+            continue;
+        }
+        if css[cursor..].starts_with("/*") {
+            comment = true;
+            cursor += 2;
+            continue;
+        }
+        if let Some(active) = quote {
+            if byte == active {
+                quote = None;
+            }
+            cursor += 1;
+            continue;
+        }
+        if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+            cursor += 1;
+            continue;
+        }
+        if byte == b'{' {
+            depth += 1;
+            cursor += 1;
+            continue;
+        }
+        if byte == b'}' {
+            depth = depth.saturating_sub(1);
+            cursor += 1;
+            continue;
+        }
+        if depth == 0 && css[cursor..].starts_with("@keyframes") {
+            let after = cursor + "@keyframes".len();
+            let boundary = bytes.get(after);
+            let is_boundary = boundary.is_none_or(|next| {
+                !(next.is_ascii_alphanumeric() || *next == b'-' || *next == b'_')
+            });
+            if !is_boundary {
+                cursor += 1;
+                continue;
+            }
+            let name_start = after + css[after..].len() - css[after..].trim_start().len();
+            let name_len = bytes[name_start..]
+                .iter()
+                .take_while(|next| next.is_ascii_alphanumeric() || **next == b'-' || **next == b'_')
+                .count();
+            if name_len == 0 {
+                cursor += 1;
+                continue;
+            }
+            let name_end = name_start + name_len;
+            let mut inner_depth = 0_u32;
+            let mut end_cursor = name_end;
+            let mut inner_quote: Option<u8> = None;
+            let mut inner_escaped = false;
+            while end_cursor < bytes.len() {
+                let current = bytes[end_cursor];
+                if inner_escaped {
+                    inner_escaped = false;
+                } else if current == b'\\' {
+                    inner_escaped = true;
+                } else if let Some(active) = inner_quote {
+                    if current == active {
+                        inner_quote = None;
+                    }
+                } else if current == b'"' || current == b'\'' {
+                    inner_quote = Some(current);
+                } else if current == b'{' {
+                    inner_depth += 1;
+                } else if current == b'}' {
+                    inner_depth = inner_depth.saturating_sub(1);
+                    if inner_depth == 0 {
+                        end_cursor += 1;
+                        break;
+                    }
+                }
+                end_cursor += 1;
+            }
+            blocks.push((css[name_start..name_end].to_owned(), css[cursor..end_cursor].to_owned()));
+            cursor = end_cursor;
+            continue;
+        }
+        cursor += 1;
+    }
+    blocks
+}
+
+/// Collects top-level `@keyframes` blocks from serialized CSS, keeping the first occurrence
+/// of each name.
+fn collect_keyframes(serialized: &str, keyframes: &mut Vec<(String, String)>) {
+    for (name, text) in extract_keyframes_blocks(serialized) {
+        if !keyframes.iter().any(|(existing, _)| existing == &name) {
+            keyframes.push((name, text));
+        }
+    }
+}
+
+/// Reports whether serialized CSS already contains a `@keyframes` with this name.
+fn defines_keyframes(css: &str, name: &str) -> bool {
+    extract_keyframes_blocks(css).iter().any(|(existing, _)| existing == name)
+}
+
 /// Transforms explicit `@apply` directives using the active compiler configuration.
 ///
 /// The parser is token-aware and tracks balanced CSS blocks, strings, comments, functions, and
@@ -408,6 +539,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     // in order so later references can compose against earlier ones. Their rules are dropped.
     let mut inherited_classes = std::collections::BTreeMap::new();
     let mut remaining_budget = MAX_CUSTOM_CLASS_EXPANSION_ITEMS;
+    let mut reference_keyframes: Vec<(String, String)> = Vec::new();
     for reference in &references {
         let mut reference_transformer = Transformer {
             compiler,
@@ -426,16 +558,30 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             variant_authored_loss: false,
         };
         if validate_css_tokens(&reference.content).is_ok() {
-            if let Err(error) =
-                parse_nodes(&mut reference_transformer, 0, reference.content.len(), ScopeKind::Root)
-            {
-                diagnostics.push(stylesheet_diagnostic(
-                    "stylesheet.invalid-syntax",
-                    error.to_string(),
-                    reference_transformer.source.clone(),
-                    span_for_offset(&reference.content, error.offset()),
-                    Some("fix the referenced stylesheet syntax"),
-                ));
+            match parse_nodes(
+                &mut reference_transformer,
+                0,
+                reference.content.len(),
+                ScopeKind::Root,
+            ) {
+                Ok(nodes) => {
+                    // The reference's own rules are never emitted, so any keyframes its
+                    // classes depend on would be lost when those classes compose into the
+                    // main stylesheet. Capture them here; they are re-emitted below unless
+                    // the main output already defines the same name.
+                    let serialized =
+                        serialize_nodes(&nodes, mode, 0, &mut CssSerializationContext { mode });
+                    collect_keyframes(&serialized, &mut reference_keyframes);
+                }
+                Err(error) => {
+                    diagnostics.push(stylesheet_diagnostic(
+                        "stylesheet.invalid-syntax",
+                        error.to_string(),
+                        reference_transformer.source.clone(),
+                        span_for_offset(&reference.content, error.offset()),
+                        Some("fix the referenced stylesheet syntax"),
+                    ));
+                }
             }
         } else {
             diagnostics.push(
@@ -509,6 +655,13 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             "{charset_prefix}@layer utilitycss-reset;{separator}{stylesheet_body}{separator}{}",
             reset_document.to_css(mode)
         );
+    }
+    for (name, keyframes_text) in reference_keyframes {
+        if !defines_keyframes(&css, &name) {
+            let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
+            css.push_str(separator);
+            css.push_str(&keyframes_text);
+        }
     }
     StylesheetOutput::new(css, transformer.diagnostics)
         .with_composable_reset(
@@ -2229,6 +2382,42 @@ mod tests {
         let css = output.css();
         assert!(css.contains("display:flex"), "{css}");
         assert!(!css.contains(".btn"), "{css}");
+    }
+
+    #[test]
+    fn reference_composition_reemits_keyframes_the_reference_would_have_defined() {
+        let output = transform_with_references(
+            ".x { @apply spinner; }",
+            &[".spinner { @apply animate-spin; }"],
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains("@keyframes spin"), "{css}");
+    }
+
+    #[test]
+    fn reference_keyframes_are_not_duplicated_when_main_output_defines_them() {
+        let output = transform_with_references(
+            ".x { @apply animate-spin spinner; }",
+            &[".spinner { @apply animate-spin; }"],
+        );
+
+        let css = output.css();
+        let occurrences = css.matches("@keyframes spin").count();
+        assert_eq!(occurrences, 1, "{css}");
+    }
+
+    #[test]
+    fn reference_keyframes_are_not_duplicated_across_references() {
+        let output = transform_with_references(
+            ".x { @apply a b; }",
+            &[".a { @apply animate-spin; }", ".b { @apply animate-spin; }"],
+        );
+
+        let css = output.css();
+        let occurrences = css.matches("@keyframes spin").count();
+        assert_eq!(occurrences, 1, "{css}");
     }
 
     #[test]

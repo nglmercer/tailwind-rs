@@ -1441,7 +1441,18 @@ fn expand_candidates_with_customs(
                 });
                 batch.clear();
             }
-            let cost = definition.expansion_size.max(1);
+            let candidate_count = definition
+                .items
+                .iter()
+                .map(|item| match item {
+                    BodyItem::Apply { candidates, .. } => candidates.len(),
+                    _ => 0,
+                })
+                .sum::<usize>();
+            // Charge at least one per re-composed candidate as well as per emitted
+            // declaration: recompilation itself costs compiler work even when a group
+            // produces no declarations.
+            let cost = definition.expansion_size.max(candidate_count).max(1);
             if cost > transformer.expansion_budget {
                 transformer.diagnostics.push(stylesheet_diagnostic(
                     "apply.expansion-limit",
@@ -1510,15 +1521,32 @@ fn push_rules_dropping_keyframes(
     drop_keyframes: bool,
 ) {
     for rule in rules {
-        if drop_keyframes
-            && rule
-                .at_rule_name()
-                .is_some_and(|name| name.to_ascii_lowercase().ends_with("keyframes"))
-        {
-            continue;
+        if drop_keyframes {
+            if let Some(rule) = drop_keyframes_rule(rule) {
+                generated.push(rule);
+            }
+        } else {
+            generated.push(rule);
         }
-        generated.push(rule);
     }
+}
+
+/// Drops keyframes at-rules at any depth: they are keyed on the animation name, and the
+/// defining class's own expansion already emitted them in the same stylesheet, so copies
+/// only duplicate output. At-rule children are rebuilt without their keyframes descendants,
+/// mirroring the keyframes exclusion in expansion-size accounting.
+fn drop_keyframes_rule(rule: CssRule) -> Option<CssRule> {
+    if rule.at_rule_name().is_some_and(|name| name.to_ascii_lowercase().ends_with("keyframes")) {
+        return None;
+    }
+    let (name, prelude, children) = match (rule.at_rule_name(), rule.prelude(), rule.children()) {
+        (Some(name), Some(prelude), Some(children)) => {
+            (name.to_owned(), prelude.to_owned(), children.to_vec())
+        }
+        _ => return Some(rule),
+    };
+    let children = children.into_iter().filter_map(drop_keyframes_rule).collect::<Vec<_>>();
+    Some(CssRule::at_rule(rule.order(), name, prelude, children))
 }
 
 fn expand_variant_custom(

@@ -380,6 +380,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         diagnostics,
         custom_classes: std::collections::BTreeMap::new(),
         conditional_depth: 0,
+        style_rule_depth: 0,
         uses_filter_custom_properties: false,
         uses_transform_custom_properties: false,
         uses_ring_custom_properties: false,
@@ -460,6 +461,7 @@ struct Transformer<'a> {
     diagnostics: Vec<Diagnostic>,
     custom_classes: std::collections::BTreeMap<String, Vec<BodyItem>>,
     conditional_depth: usize,
+    style_rule_depth: usize,
     uses_filter_custom_properties: bool,
     uses_transform_custom_properties: bool,
     uses_ring_custom_properties: bool,
@@ -595,14 +597,20 @@ fn parse_nodes(
                         }
                     }
                 } else {
-                    let (body, generated) = transform_style_body(
+                    transformer.style_rule_depth += 1;
+                    let transformed = transform_style_body(
                         transformer,
                         &prelude,
                         open + 1,
                         close,
                         matches!(scope, ScopeKind::Root),
-                    )?;
-                    if transformer.conditional_depth == 0 && generated.is_empty() {
+                    );
+                    transformer.style_rule_depth -= 1;
+                    let (body, generated) = transformed?;
+                    if transformer.conditional_depth == 0
+                        && transformer.style_rule_depth == 0
+                        && generated.is_empty()
+                    {
                         if let Some(name) = simple_class_name(&prelude) {
                             if let Some(items) = eligible_custom_items(&body) {
                                 transformer.custom_classes.insert(name.to_owned(), items.to_vec());
@@ -1702,6 +1710,18 @@ mod tests {
 
         assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
         assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+    }
+
+    #[test]
+    fn nested_style_rules_are_not_registered_as_custom_classes() {
+        let output = transform(
+            ".parent { @media (min-width: 1px) { .btn { color: red; } } } .x { @apply btn; }",
+        );
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
     }
 
     #[test]

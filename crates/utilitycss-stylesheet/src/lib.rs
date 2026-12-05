@@ -23,13 +23,32 @@ pub struct StylesheetInput {
     source: SourceId,
     content: String,
     path: Option<String>,
+    references: Vec<ReferenceStylesheet>,
+}
+
+/// A stylesheet whose custom-class definitions are available for composition without
+/// emitting its rules — the resolved content of a `@reference` directive. Host adapters
+/// resolve paths to contents; the core never touches the filesystem.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReferenceStylesheet {
+    /// Source identity used by diagnostics.
+    pub source: SourceId,
+    /// Stylesheet text.
+    pub content: String,
 }
 
 impl StylesheetInput {
     /// Creates stylesheet input without optional path metadata.
     #[must_use]
     pub fn new(source: SourceId, content: impl Into<String>) -> Self {
-        Self { source, content: content.into(), path: None }
+        Self { source, content: content.into(), path: None, references: Vec::new() }
+    }
+
+    /// Adds resolved reference stylesheets whose custom classes compose without emission.
+    #[must_use]
+    pub fn with_references(mut self, references: Vec<ReferenceStylesheet>) -> Self {
+        self.references = references;
+        self
     }
 
     /// Adds optional path metadata for host adapters.
@@ -74,6 +93,8 @@ pub struct BuildDirectives {
     pub plugins: Vec<String>,
     /// Explicit source-discovery directives.
     pub sources: Vec<SourceDirective>,
+    /// Composition-only reference paths relative to the stylesheet (`@reference`).
+    pub references: Vec<String>,
 }
 
 /// An invalid `@plugin` or `@source` directive.
@@ -116,6 +137,12 @@ pub fn extract_build_directives(input: &str) -> Result<BuildDirectives, BuildDir
         let directive_offset = offset.saturating_add(trimmed_start);
         if let Some(body) = directive_body(trimmed, "@plugin") {
             directives.plugins.push(parse_string_argument(body, directive_offset, "@plugin")?);
+        } else if let Some(body) = directive_body(trimmed, "@reference") {
+            directives.references.push(parse_string_argument(
+                body,
+                directive_offset,
+                "@reference",
+            )?);
         } else if let Some(body) = directive_body(trimmed, "@source") {
             if body.starts_with("inline(") && body.ends_with(')') {
                 let inner = body["inline(".len()..body.len().saturating_sub(1)].trim();
@@ -309,6 +336,148 @@ impl StylesheetOutput {
     }
 }
 
+/// Finds `@keyframes` blocks in serialized CSS, returning (name, full block text) pairs.
+///
+/// The input is compiler-serialized output, so the scanner still tracks strings, escapes, and
+/// comments defensively, but keyframes are only recognized at brace depth zero.
+fn extract_keyframes_blocks(css: &str) -> Vec<(String, String)> {
+    let mut blocks = Vec::new();
+    let mut depth = 0_u32;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut comment = false;
+    let bytes = css.as_bytes();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if comment {
+            if bytes[cursor..].starts_with(b"*/") {
+                comment = false;
+                cursor += 2;
+            } else {
+                cursor += 1;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            cursor += 1;
+            continue;
+        }
+        if byte == b'\\' {
+            escaped = true;
+            cursor += 1;
+            continue;
+        }
+        if bytes[cursor..].starts_with(b"/*") {
+            comment = true;
+            cursor += 2;
+            continue;
+        }
+        if let Some(active) = quote {
+            if byte == active {
+                quote = None;
+            }
+            cursor += 1;
+            continue;
+        }
+        if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+            cursor += 1;
+            continue;
+        }
+        if byte == b'{' {
+            depth += 1;
+            cursor += 1;
+            continue;
+        }
+        if byte == b'}' {
+            depth = depth.saturating_sub(1);
+            cursor += 1;
+            continue;
+        }
+        if depth == 0 && bytes[cursor..].starts_with(b"@keyframes") {
+            let after = cursor + "@keyframes".len();
+            let boundary = bytes.get(after);
+            let is_boundary = boundary.is_none_or(|next| {
+                !(next.is_ascii_alphanumeric() || *next == b'-' || *next == b'_' || *next >= 0x80)
+            });
+            if !is_boundary {
+                cursor += 1;
+                continue;
+            }
+            let name_start = after + css[after..].len() - css[after..].trim_start().len();
+            let name_len = bytes[name_start..]
+                .iter()
+                .take_while(|next| {
+                    next.is_ascii_alphanumeric()
+                        || **next == b'-'
+                        || **next == b'_'
+                        || **next >= 0x80
+                })
+                .count();
+            if name_len == 0 {
+                cursor += 1;
+                continue;
+            }
+            let name_end = name_start + name_len;
+            let mut inner_depth = 0_u32;
+            let mut end_cursor = name_end;
+            let mut inner_quote: Option<u8> = None;
+            let mut inner_escaped = false;
+            while end_cursor < bytes.len() {
+                let current = bytes[end_cursor];
+                if inner_escaped {
+                    inner_escaped = false;
+                } else if current == b'\\' {
+                    inner_escaped = true;
+                } else if let Some(active) = inner_quote {
+                    if current == active {
+                        inner_quote = None;
+                    }
+                } else if current == b'"' || current == b'\'' {
+                    inner_quote = Some(current);
+                } else if current == b'{' {
+                    inner_depth += 1;
+                } else if current == b'}' {
+                    inner_depth = inner_depth.saturating_sub(1);
+                    if inner_depth == 0 {
+                        end_cursor += 1;
+                        break;
+                    }
+                }
+                end_cursor += 1;
+            }
+            blocks.push((css[name_start..name_end].to_owned(), css[cursor..end_cursor].to_owned()));
+            cursor = end_cursor;
+            continue;
+        }
+        cursor += 1;
+    }
+    blocks
+}
+
+/// Collects top-level `@keyframes` blocks from serialized CSS, keeping the first occurrence
+/// of each name.
+fn collect_keyframes(serialized: &str, keyframes: &mut Vec<(String, String)>) {
+    for (name, text) in extract_keyframes_blocks(serialized) {
+        // Cascading semantics: a later definition of the same name wins, whether it is an
+        // authored redefinition inside one reference or a later reference in the chain.
+        if let Some((_, existing_text)) =
+            keyframes.iter_mut().find(|(existing, _)| existing == &name)
+        {
+            *existing_text = text;
+        } else {
+            keyframes.push((name, text));
+        }
+    }
+}
+
+/// Reports whether serialized CSS already contains a `@keyframes` with this name.
+fn defines_keyframes(css: &str, name: &str) -> bool {
+    extract_keyframes_blocks(css).iter().any(|(existing, _)| existing == name)
+}
+
 /// Transforms explicit `@apply` directives using the active compiler configuration.
 ///
 /// The parser is token-aware and tracks balanced CSS blocks, strings, comments, functions, and
@@ -317,6 +486,7 @@ impl StylesheetOutput {
 pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> StylesheetOutput {
     let source = input.source;
     let content = input.content;
+    let references = input.references;
     let mode = compiler.config().serialization_mode();
     let mut diagnostics = Vec::new();
 
@@ -334,7 +504,8 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
 
     let may_have_build_directives =
         content.as_bytes().windows("@plugin".len()).any(|window| window == b"@plugin")
-            || content.as_bytes().windows("@source".len()).any(|window| window == b"@source");
+            || content.as_bytes().windows("@source".len()).any(|window| window == b"@source")
+            || content.as_bytes().windows("@reference".len()).any(|window| window == b"@reference");
     let build_directives = if may_have_build_directives {
         match extract_build_directives(&content) {
             Ok(directives) => directives,
@@ -352,8 +523,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     } else {
         BuildDirectives::default()
     };
-    let has_build_directives =
-        !build_directives.plugins.is_empty() || !build_directives.sources.is_empty();
+    let has_build_directives = !build_directives.plugins.is_empty()
+        || !build_directives.sources.is_empty()
+        || !build_directives.references.is_empty();
 
     // Keep the common no-apply path allocation-free and preserve authored formatting exactly.
     if !content.as_bytes().windows("@apply".len()).any(|window| window == b"@apply")
@@ -373,15 +545,78 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         return StylesheetOutput::new(content, diagnostics);
     }
 
+    // Reference stylesheets compose without emission: parse each registration-only with a
+    // per-file transformer, threading the accumulated registry and remaining budget through
+    // in order so later references can compose against earlier ones. Their rules are dropped.
+    let mut inherited_classes = std::collections::BTreeMap::new();
+    let mut remaining_budget = MAX_CUSTOM_CLASS_EXPANSION_ITEMS;
+    let mut reference_keyframes: Vec<(String, String)> = Vec::new();
+    for reference in &references {
+        let mut reference_transformer = Transformer {
+            compiler,
+            source: reference.source.clone(),
+            content: &reference.content,
+            diagnostics: Vec::new(),
+            custom_classes: inherited_classes,
+            conditional_depth: 0,
+            style_rule_depth: 0,
+            expansion_budget: remaining_budget,
+            uses_filter_custom_properties: false,
+            uses_transform_custom_properties: false,
+            uses_ring_custom_properties: false,
+            uses_mask_custom_properties: false,
+            uses_contain_custom_properties: false,
+            variant_authored_loss: false,
+        };
+        if validate_css_tokens(&reference.content).is_ok() {
+            match parse_nodes(
+                &mut reference_transformer,
+                0,
+                reference.content.len(),
+                ScopeKind::Root,
+            ) {
+                Ok(nodes) => {
+                    // The reference's own rules are never emitted, so any keyframes its
+                    // classes depend on would be lost when those classes compose into the
+                    // main stylesheet. Capture them here; they are re-emitted below unless
+                    // the main output already defines the same name.
+                    let serialized =
+                        serialize_nodes(&nodes, mode, 0, &mut CssSerializationContext { mode });
+                    collect_keyframes(&serialized, &mut reference_keyframes);
+                }
+                Err(error) => {
+                    diagnostics.push(stylesheet_diagnostic(
+                        "stylesheet.invalid-syntax",
+                        error.to_string(),
+                        reference_transformer.source.clone(),
+                        span_for_offset(&reference.content, error.offset()),
+                        Some("fix the referenced stylesheet syntax"),
+                    ));
+                }
+            }
+        } else {
+            diagnostics.push(
+                Diagnostic::error(
+                    DiagnosticCode::new("stylesheet.invalid-syntax"),
+                    "referenced stylesheet contains invalid CSS syntax".to_owned(),
+                )
+                .with_source(reference.source.clone()),
+            );
+        }
+        diagnostics.extend(reference_transformer.diagnostics);
+        remaining_budget = reference_transformer.expansion_budget;
+        inherited_classes = reference_transformer.custom_classes;
+    }
+
     let mut transformer = Transformer {
         compiler,
         source,
         content: &content,
         diagnostics,
-        custom_classes: std::collections::BTreeMap::new(),
+        custom_classes: inherited_classes,
         conditional_depth: 0,
         style_rule_depth: 0,
-        expansion_budget: MAX_CUSTOM_CLASS_EXPANSION_ITEMS,
+        expansion_budget: remaining_budget,
         uses_filter_custom_properties: false,
         uses_transform_custom_properties: false,
         uses_ring_custom_properties: false,
@@ -431,6 +666,13 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             "{charset_prefix}@layer utilitycss-reset;{separator}{stylesheet_body}{separator}{}",
             reset_document.to_css(mode)
         );
+    }
+    for (name, keyframes_text) in reference_keyframes {
+        if !defines_keyframes(&css, &name) {
+            let separator = if mode == CssSerializationMode::Pretty { "\n" } else { "" };
+            css.push_str(separator);
+            css.push_str(&keyframes_text);
+        }
     }
     StylesheetOutput::new(css, transformer.diagnostics)
         .with_composable_reset(
@@ -752,7 +994,9 @@ fn parse_items(
 
 fn is_build_directive_statement(raw: &str) -> bool {
     let trimmed = trim_leading_css_trivia(raw);
-    directive_body(trimmed, "@plugin").is_some() || directive_body(trimmed, "@source").is_some()
+    directive_body(trimmed, "@plugin").is_some()
+        || directive_body(trimmed, "@source").is_some()
+        || directive_body(trimmed, "@reference").is_some()
 }
 
 fn transform_statement(
@@ -2105,6 +2349,128 @@ mod tests {
     fn transform(css: &str) -> super::StylesheetOutput {
         let mut compiler = Compiler::new(CompilerConfig::new());
         transform_stylesheet(&mut compiler, StylesheetInput::new(SourceId::new("styles.css"), css))
+    }
+
+    fn transform_with_references(css: &str, references: &[&str]) -> super::StylesheetOutput {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        let references = references
+            .iter()
+            .enumerate()
+            .map(|(index, content)| super::ReferenceStylesheet {
+                source: SourceId::new(format!("reference-{index}.css")),
+                content: (*content).to_owned(),
+            })
+            .collect();
+        transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(SourceId::new("styles.css"), css).with_references(references),
+        )
+    }
+
+    #[test]
+    fn reference_classes_compose_without_emission() {
+        let output = transform_with_references(
+            ".x { @apply btn; }",
+            &[".btn { @apply flex hover:bg-red-500; }"],
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".x{display:flex;}"), "{css}");
+        assert!(css.contains(".x:hover"), "{css}");
+        // the reference's own rules are not emitted
+        assert!(!css.contains(".btn"), "{css}");
+    }
+
+    #[test]
+    fn later_references_compose_against_earlier_ones() {
+        let output = transform_with_references(
+            ".x { @apply btn-primary; }",
+            &[".btn { @apply flex; }", ".btn-primary { @apply btn bg-blue-500; }"],
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains("display:flex"), "{css}");
+        assert!(!css.contains(".btn"), "{css}");
+    }
+
+    #[test]
+    fn reference_composition_reemits_keyframes_the_reference_would_have_defined() {
+        let output = transform_with_references(
+            ".x { @apply spinner; }",
+            &[".spinner { @apply animate-spin; }"],
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains("@keyframes spin"), "{css}");
+    }
+
+    #[test]
+    fn reference_keyframes_are_not_duplicated_when_main_output_defines_them() {
+        let output = transform_with_references(
+            ".x { @apply animate-spin spinner; }",
+            &[".spinner { @apply animate-spin; }"],
+        );
+
+        let css = output.css();
+        let occurrences = css.matches("@keyframes spin").count();
+        assert_eq!(occurrences, 1, "{css}");
+    }
+
+    #[test]
+    fn reference_keyframes_are_not_duplicated_across_references() {
+        let output = transform_with_references(
+            ".x { @apply a b; }",
+            &[".a { @apply animate-spin; }", ".b { @apply animate-spin; }"],
+        );
+
+        let css = output.css();
+        let occurrences = css.matches("@keyframes spin").count();
+        assert_eq!(occurrences, 1, "{css}");
+    }
+
+    #[test]
+    fn reference_keyframes_scanning_never_panics_on_non_ascii_content() {
+        let output = transform_with_references(
+            ".x { @apply spinner; }",
+            &[".spinner { @apply animate-spin; content: \"café\"; }"],
+        );
+
+        assert!(output.css().contains("@keyframes spin"), "{}", output.css());
+    }
+
+    #[test]
+    fn authored_keyframes_redefinitions_in_references_win_over_generated_ones() {
+        let output = transform_with_references(
+            ".x { @apply spinner; }",
+            &[".spinner { @apply animate-spin; }\n@keyframes spin { to { transform: rotate(90deg); } }"],
+        );
+
+        let css = output.css();
+        assert!(css.contains("rotate(90deg)"), "{css}");
+        assert!(!css.contains("rotate(360deg)"), "{css}");
+    }
+
+    #[test]
+    fn unicode_keyframes_names_never_collide_with_ascii_prefixes() {
+        let output = transform_with_references(
+            ".x { @apply spinner; }",
+            &[".spinner { @apply animate-spin; }\n@keyframes spin出 { to { transform: rotate(90deg); } }"],
+        );
+
+        let css = output.css();
+        // the Unicode-named animation must not replace the generated spin keyframes
+        assert!(css.contains("rotate(360deg)"), "{css}");
+        assert!(css.contains("@keyframes spin出"), "{css}");
+    }
+
+    #[test]
+    fn reference_classes_do_not_leak_into_unrelated_output() {
+        let output = transform_with_references(".x { color: red; }", &[".btn { @apply flex; }"]);
+
+        assert!(!output.css().contains(".btn"), "{}", output.css());
     }
 
     #[test]

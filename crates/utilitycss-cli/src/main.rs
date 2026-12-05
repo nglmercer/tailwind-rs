@@ -26,8 +26,8 @@ use utilitycss_extractor::{extract_for_framework, Framework};
 use utilitycss_scanner::ExtractionMode;
 use utilitycss_span::{validate_source_len, SourceId};
 use utilitycss_stylesheet::{
-    extract_build_directives, transform_stylesheet, BuildDirectives, SourceDirective,
-    StylesheetInput,
+    extract_build_directives, transform_stylesheet, BuildDirectives, ReferenceStylesheet,
+    SourceDirective, StylesheetInput,
 };
 use utilitycss_swc::{extract as extract_swc, SourceKind as SwcSourceKind};
 use walkdir::WalkDir;
@@ -926,6 +926,62 @@ fn leading_charset_prefix_len(css: &str) -> usize {
     bom_len
 }
 
+/// Resolves `@reference` directives of one stylesheet into compile-time inputs, recursively.
+///
+/// Paths resolve relative to the referring file. Cycles and missing files are hard errors:
+/// silently ignoring either would compile a stylesheet missing the composition inputs its
+/// author declared, which is never correct.
+fn resolve_references(
+    path: &Path,
+    content: &str,
+    visiting: &mut Vec<PathBuf>,
+    resolved_globally: &mut std::collections::BTreeSet<PathBuf>,
+) -> Result<Vec<ReferenceStylesheet>, CliError> {
+    const MAX_REFERENCE_DEPTH: usize = 32;
+    if visiting.len() >= MAX_REFERENCE_DEPTH {
+        return Err(CliError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "@reference chain exceeds the maximum depth of 32",
+            ),
+        });
+    }
+    let mut references = Vec::new();
+    let directives = extract_build_directives(content).unwrap_or_default();
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    for reference_path in directives.references {
+        let resolved = stable_path(&base.join(&reference_path));
+        if visiting.contains(&resolved) || resolved == stable_path(path) {
+            return Err(CliError::Io {
+                path: resolved,
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "circular @reference chain",
+                ),
+            });
+        }
+        // Resolve and register every file at most once across the whole reference tree:
+        // re-registering a shared dependency would restore definitions that a sibling
+        // branch already overrode.
+        if !resolved_globally.insert(resolved.clone()) {
+            continue;
+        }
+        let reference_content = fs::read_to_string(&resolved)
+            .map_err(|source| CliError::Io { path: resolved.clone(), source })?;
+        visiting.push(resolved.clone());
+        let nested =
+            resolve_references(&resolved, &reference_content, visiting, resolved_globally)?;
+        visiting.pop();
+        references.extend(nested);
+        references.push(ReferenceStylesheet {
+            source: SourceId::new(source_id(&resolved)),
+            content: reference_content,
+        });
+    }
+    Ok(references)
+}
+
 fn transform_authored_stylesheets(
     compiler: &mut Compiler,
     options: &Options,
@@ -940,13 +996,34 @@ fn transform_authored_stylesheets(
     let mut css = String::new();
     let mut diagnostics = Vec::new();
     let mut uses_composable_reset = false;
-    for path in paths.into_iter().filter(|path| is_stylesheet(path)) {
+    // First pass: read every entry stylesheet and resolve its reference tree. Files that
+    // only serve as composition inputs are excluded from emission below.
+    let entries = paths.into_iter().filter(|path| is_stylesheet(path));
+    let mut prepared = Vec::new();
+    let mut referenced_paths = std::collections::BTreeSet::new();
+    for path in entries {
         let content = fs::read_to_string(&path)
             .map_err(|source| CliError::Io { path: path.clone(), source })?;
+        let mut visiting = vec![stable_path(&path)];
+        let mut resolved_globally = std::collections::BTreeSet::new();
+        let references =
+            resolve_references(&path, &content, &mut visiting, &mut resolved_globally)?;
+        referenced_paths.extend(resolved_globally);
+        prepared.push((path, content, references));
+    }
+
+    for (path, content, references) in prepared {
+        // A stylesheet referenced by another entry composes without emission: emitting it
+        // again as a standalone entry would duplicate its rules into the output.
+        if referenced_paths.contains(&stable_path(&path)) {
+            continue;
+        }
         let source_id = source_id(&path);
         let output = transform_stylesheet(
             compiler,
-            StylesheetInput::new(SourceId::new(source_id.clone()), content).with_path(source_id),
+            StylesheetInput::new(SourceId::new(source_id.clone()), content)
+                .with_path(source_id)
+                .with_references(references),
         );
         if !css.is_empty() {
             css.push_str(separator);
@@ -1128,6 +1205,108 @@ mod tests {
         assert!(!css.contains("@plugin"));
         assert!(!css.contains("@source"));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn build_resolves_reference_stylesheets_for_cross_file_composition() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("utilitycss-cli-reference-{suffix}"));
+        fs::create_dir_all(&root).expect("directory is created");
+        fs::write(root.join("recipes.css"), ".btn { @apply flex hover:bg-red-500; }")
+            .expect("reference is written");
+        fs::write(root.join("app.css"), "@reference \"./recipes.css\";\n.primary { @apply btn; }")
+            .expect("stylesheet is written");
+        fs::write(root.join("empty.html"), "").expect("empty input is written");
+        let output = root.join("out.css");
+
+        run([
+            "build".to_owned(),
+            root.join("empty.html").to_string_lossy().into_owned(),
+            "--stylesheet".to_owned(),
+            root.join("app.css").to_string_lossy().into_owned(),
+            "--output".to_owned(),
+            output.to_string_lossy().into_owned(),
+        ])
+        .expect("build succeeds");
+
+        let css = fs::read_to_string(output).expect("output is readable");
+        assert!(css.contains(".primary{display:flex;}"), "{css}");
+        assert!(css.contains(".primary:hover"), "{css}");
+        assert!(!css.contains(".btn"), "{css}");
+        assert!(!css.contains("@reference"), "{css}");
+    }
+
+    #[test]
+    fn build_dedupes_shared_references_and_excludes_them_from_emission() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("utilitycss-cli-refdiamond-{suffix}"));
+        fs::create_dir_all(&root).expect("directory is created");
+        fs::write(root.join("base.css"), ".base { @apply flex; }").expect("base is written");
+        fs::write(root.join("left.css"), "@reference \"./base.css\";\n.left { @apply base; }")
+            .expect("left is written");
+        fs::write(root.join("right.css"), "@reference \"./base.css\";\n.right { @apply base; }")
+            .expect("right is written");
+        fs::write(
+            root.join("app.css"),
+            "@reference \"./left.css\";\n@reference \"./right.css\";\n.app { @apply base left right; }",
+        )
+        .expect("app is written");
+        fs::write(root.join("empty.html"), "").expect("empty input is written");
+        let output = root.join("out.css");
+
+        run([
+            "build".to_owned(),
+            root.join("empty.html").to_string_lossy().into_owned(),
+            "--stylesheet".to_owned(),
+            root.join("app.css").to_string_lossy().into_owned(),
+            "--output".to_owned(),
+            output.to_string_lossy().into_owned(),
+        ])
+        .expect("build succeeds");
+
+        let css = fs::read_to_string(output).expect("output is readable");
+        assert!(css.contains(".app{display:flex"), "{css}");
+        // reference-only stylesheets are never emitted as standalone entries
+        assert!(!css.contains(".base{"), "{css}");
+        assert!(!css.contains(".left{"), "{css}");
+    }
+
+    #[test]
+    fn build_rejects_excessively_deep_reference_chains() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("utilitycss-cli-refdeep-{suffix}"));
+        fs::create_dir_all(&root).expect("directory is created");
+        for depth in 0..40 {
+            let next = format!("chain{}.css", depth + 1);
+            fs::write(
+                root.join(format!("chain{depth}.css")),
+                format!("@reference \"./{next}\";\n.c{depth} {{ @apply flex; }}"),
+            )
+            .expect("chain link is written");
+        }
+        fs::write(root.join("chain40.css"), ".c40 { @apply flex; }").expect("tail is written");
+        fs::write(root.join("empty.html"), "").expect("empty input is written");
+        let output = root.join("out.css");
+
+        let result = run([
+            "build".to_owned(),
+            root.join("empty.html").to_string_lossy().into_owned(),
+            "--stylesheet".to_owned(),
+            root.join("chain0.css").to_string_lossy().into_owned(),
+            "--output".to_owned(),
+            output.to_string_lossy().into_owned(),
+        ]);
+
+        assert!(result.is_err(), "deep chains must error instead of overflowing the stack");
     }
 
     #[test]

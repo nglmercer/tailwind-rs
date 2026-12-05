@@ -1415,10 +1415,15 @@ fn expand_variant_custom(
             BodyItem::Apply { declarations: existing, .. } => {
                 declarations.extend(existing.iter().cloned());
             }
-            BodyItem::Statement(statement) => match statement_as_declaration(statement) {
-                Some(declaration) => declarations.push(declaration),
-                None => skipped_statements = true,
-            },
+            BodyItem::Statement(statement) => {
+                if css_without_comments(statement).trim().trim_end_matches(';').trim().is_empty() {
+                    continue;
+                }
+                match statement_as_declaration(statement) {
+                    Some(declaration) => declarations.push(declaration),
+                    None => skipped_statements = true,
+                }
+            }
             BodyItem::Nested(_) => skipped_statements = true,
         }
     }
@@ -1451,9 +1456,18 @@ fn expand_variant_custom(
     let theme = transformer.compiler.config().theme();
     let registry = transformer.compiler.config().variants();
     let variant_order = registry.order(&parsed, theme);
+    let width_order = utilitycss_variants::width_variant_ordering(&parsed, theme, registry);
+    let container_width_order =
+        utilitycss_variants::container_width_constraint_ordering(&parsed, theme);
     match utilitycss_variants::apply(&parsed, base, theme, registry) {
         Ok(rule) => {
-            generated.push(rule.with_order(OrderKey::new(0, variant_order, u16::MAX, 0)));
+            generated.push(
+                rule.with_order(
+                    OrderKey::new(0, variant_order, u16::MAX, 0)
+                        .with_width_order(width_order)
+                        .with_container_width_order(container_width_order),
+                ),
+            );
         }
         Err(error) => {
             transformer.diagnostics.push(
@@ -2085,6 +2099,14 @@ mod tests {
             "{:?}",
             output.diagnostics()
         );
+    }
+
+    #[test]
+    fn comments_in_custom_classes_do_not_block_variant_expansion() {
+        let output = transform(".btn { /* recipe */ @apply flex; } .x { @apply hover:btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x:hover"), "{}", output.css());
     }
 
     #[test]

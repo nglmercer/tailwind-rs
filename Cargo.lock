@@ -1978,6 +1978,7 @@ dependencies = [
  "utilitycss-diagnostics",
  "utilitycss-span",
  "utilitycss-utilities",
+ "utilitycss-variants",
 ]
 
 [[package]]

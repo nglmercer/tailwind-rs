@@ -1147,7 +1147,9 @@ fn transform_style_body(
                             items.push(BodyItem::Statement(leading.to_owned()));
                         }
                         let has_custom = parsed.candidates.iter().any(|candidate| {
-                            transformer.custom_classes.contains_key(candidate.raw())
+                            transformer
+                                .custom_classes
+                                .contains_key(custom_class_base(candidate.raw()))
                         });
                         if has_custom && parsed.important {
                             transformer.diagnostics.push(stylesheet_diagnostic(
@@ -1161,8 +1163,10 @@ fn transform_style_body(
                         } else if has_custom {
                             let mut batch: Vec<ApplyCandidate> = Vec::new();
                             for candidate in &parsed.candidates {
-                                if let Some(custom_items) =
-                                    transformer.custom_classes.get(candidate.raw()).cloned()
+                                if let Some(custom_items) = transformer
+                                    .custom_classes
+                                    .get(custom_class_base(candidate.raw()))
+                                    .cloned()
                                 {
                                     if !batch.is_empty() {
                                         let (declarations, rules) = compose_apply_batch(
@@ -1200,7 +1204,39 @@ fn transform_style_body(
                                         ));
                                     } else {
                                         transformer.expansion_budget -= cost;
-                                        items.extend(custom_items);
+                                        let variant_names = variant_prefixes(candidate.raw());
+                                        if variant_names.is_empty() {
+                                            items.extend(custom_items);
+                                        } else {
+                                            let definitions = variant_names
+                                                .iter()
+                                                .map(|name| {
+                                                    transformer
+                                                        .compiler
+                                                        .config()
+                                                        .variants()
+                                                        .get(name)
+                                                        .map(VariantShape::from_definition)
+                                                })
+                                                .collect::<Option<Vec<_>>>();
+                                            if let Some(definitions) = definitions {
+                                                items.extend(wrap_items_in_variants(
+                                                    custom_items,
+                                                    &definitions,
+                                                ));
+                                            } else {
+                                                transformer.diagnostics.push(stylesheet_diagnostic(
+                                                    "apply.unknown-utility",
+                                                    format!(
+                                                        "unknown variant in `{}`",
+                                                        candidate.raw()
+                                                    ),
+                                                    transformer.source.clone(),
+                                                    span_for_range(cursor, item_end),
+                                                    Some("remove the variant or register it before applying it"),
+                                                ));
+                                            }
+                                        }
                                     }
                                 } else {
                                     batch.push(candidate.clone());
@@ -1317,6 +1353,88 @@ fn compose_apply_batch(
         }
     }
     (declarations, generated)
+}
+
+/// Splits a composition candidate into its base name, ignoring variant prefixes.
+fn custom_class_base(raw: &str) -> &str {
+    split_variant_segments(raw).last().copied().unwrap_or(raw)
+}
+
+fn variant_prefixes(raw: &str) -> Vec<&str> {
+    let segments = split_variant_segments(raw);
+    let count = segments.len().saturating_sub(1);
+    segments.into_iter().take(count).collect()
+}
+
+/// Splits a candidate at top-level colons, ignoring separators inside brackets or strings.
+fn split_variant_segments(raw: &str) -> Vec<&str> {
+    let bytes = raw.as_bytes();
+    let mut segments = Vec::new();
+    let mut start = 0;
+    let mut depth = 0_u32;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'[' | b'(' => depth = depth.saturating_add(1),
+            b']' | b')' => depth = depth.saturating_sub(1),
+            b':' if depth == 0 => {
+                segments.push(&raw[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    segments.push(&raw[start..]);
+    segments
+}
+
+/// Owned variant data needed to wrap inlined custom-class items.
+enum VariantShape {
+    Pseudo(String),
+    Ancestor(String),
+    Selector(String),
+    AtRule { name: String, prelude: String },
+}
+
+impl VariantShape {
+    fn from_definition(definition: &utilitycss_variants::VariantDefinition) -> Self {
+        use utilitycss_variants::VariantDefinition as Definition;
+        match definition {
+            Definition::Pseudo { suffix, .. } => Self::Pseudo(suffix.clone()),
+            Definition::Ancestor { prefix, .. } => Self::Ancestor(prefix.clone()),
+            Definition::Selector { pattern, .. } => Self::Selector(pattern.clone()),
+            Definition::Media { name, prelude, .. } | Definition::AtRule { name, prelude, .. } => {
+                Self::AtRule { name: name.clone(), prelude: prelude.clone() }
+            }
+        }
+    }
+}
+
+/// Wraps inlined custom-class items in nested rules mirroring variant composition:
+/// author order is outer-to-inner, matching how utilities compose variants.
+fn wrap_items_in_variants(items: Vec<BodyItem>, definitions: &[VariantShape]) -> Vec<BodyItem> {
+    let mut current = items;
+    for definition in definitions.iter().rev() {
+        let prelude = match definition {
+            VariantShape::Pseudo(suffix) => format!("&{suffix}"),
+            VariantShape::Ancestor(prefix) => format!("{prefix}&"),
+            VariantShape::Selector(pattern) => pattern.clone(),
+            VariantShape::AtRule { name, prelude } => {
+                if prelude.is_empty() {
+                    format!("@{name}")
+                } else {
+                    format!("@{name} {prelude}")
+                }
+            }
+        };
+        current = vec![BodyItem::Nested(Node::Block {
+            prelude,
+            body: Body::Items(std::mem::take(&mut current)),
+            generated: Vec::new(),
+        })];
+    }
+    current
 }
 
 fn css_without_comments(text: &str) -> String {
@@ -1875,6 +1993,45 @@ mod tests {
 
         let separated = transform(".a{display:flex;} .x{ @apply [data-theme=dark/**/i]:flex; }");
         assert!(!separated.css().contains("darki"), "{}", separated.css());
+    }
+
+    #[test]
+    fn variant_prefixed_custom_classes_expand_into_nested_rules() {
+        let output = transform(".btn { @apply flex p-4; } .x { @apply hover:btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains("&:hover"), "{css}");
+        assert!(css.contains("display:flex"), "{css}");
+    }
+
+    #[test]
+    fn chained_variants_nest_outermost_first() {
+        let output = transform(".btn { padding: 1rem; } .x { @apply dark:hover:btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        let media = css.find("@media (prefers-color-scheme: dark)").expect(css);
+        let hover = css.find("&:hover").expect(css);
+        assert!(media < hover, "{css}");
+    }
+
+    #[test]
+    fn ancestor_variants_prefix_the_nested_selector() {
+        let output = transform(".btn { padding: 1rem; } .x { @apply group-hover:btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".group:hover &"), "{}", output.css());
+    }
+
+    #[test]
+    fn unknown_variant_on_custom_class_is_diagnostic() {
+        let output = transform(".btn { padding: 1rem; } .x { @apply nope:btn; }");
+
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "apply.unknown-utility"));
     }
 
     #[test]

@@ -26,8 +26,8 @@ use utilitycss_extractor::{extract_for_framework, Framework};
 use utilitycss_scanner::ExtractionMode;
 use utilitycss_span::{validate_source_len, SourceId};
 use utilitycss_stylesheet::{
-    extract_build_directives, transform_stylesheet, BuildDirectives, SourceDirective,
-    StylesheetInput,
+    extract_build_directives, transform_stylesheet, BuildDirectives, ReferenceStylesheet,
+    SourceDirective, StylesheetInput,
 };
 use utilitycss_swc::{extract as extract_swc, SourceKind as SwcSourceKind};
 use walkdir::WalkDir;
@@ -926,6 +926,49 @@ fn leading_charset_prefix_len(css: &str) -> usize {
     bom_len
 }
 
+/// Resolves `@reference` directives of one stylesheet into compile-time inputs, recursively.
+///
+/// Paths resolve relative to the referring file. Cycles and missing files are hard errors:
+/// silently ignoring either would compile a stylesheet missing the composition inputs its
+/// author declared, which is never correct.
+fn resolve_references(
+    path: &Path,
+    content: &str,
+    visiting: &mut Vec<PathBuf>,
+) -> Result<Vec<ReferenceStylesheet>, CliError> {
+    let mut references = Vec::new();
+    let directives = extract_build_directives(content).unwrap_or_default();
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    for reference_path in directives.references {
+        let resolved = stable_path(&base.join(&reference_path));
+        if visiting.contains(&resolved) || resolved == stable_path(path) {
+            return Err(CliError::Io {
+                path: resolved,
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "circular @reference chain",
+                ),
+            });
+        }
+        let reference_content = fs::read_to_string(&resolved)
+            .map_err(|source| CliError::Io { path: resolved.clone(), source })?;
+        if references.iter().any(|reference: &ReferenceStylesheet| {
+            reference.source.as_str() == source_id(&resolved)
+        }) {
+            continue;
+        }
+        visiting.push(resolved.clone());
+        let nested = resolve_references(&resolved, &reference_content, visiting)?;
+        visiting.pop();
+        references.extend(nested);
+        references.push(ReferenceStylesheet {
+            source: SourceId::new(source_id(&resolved)),
+            content: reference_content,
+        });
+    }
+    Ok(references)
+}
+
 fn transform_authored_stylesheets(
     compiler: &mut Compiler,
     options: &Options,
@@ -944,9 +987,13 @@ fn transform_authored_stylesheets(
         let content = fs::read_to_string(&path)
             .map_err(|source| CliError::Io { path: path.clone(), source })?;
         let source_id = source_id(&path);
+        let mut visiting = vec![stable_path(&path)];
+        let references = resolve_references(&path, &content, &mut visiting)?;
         let output = transform_stylesheet(
             compiler,
-            StylesheetInput::new(SourceId::new(source_id.clone()), content).with_path(source_id),
+            StylesheetInput::new(SourceId::new(source_id.clone()), content)
+                .with_path(source_id)
+                .with_references(references),
         );
         if !css.is_empty() {
             css.push_str(separator);
@@ -1128,6 +1175,38 @@ mod tests {
         assert!(!css.contains("@plugin"));
         assert!(!css.contains("@source"));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn build_resolves_reference_stylesheets_for_cross_file_composition() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("utilitycss-cli-reference-{suffix}"));
+        fs::create_dir_all(&root).expect("directory is created");
+        fs::write(root.join("recipes.css"), ".btn { @apply flex hover:bg-red-500; }")
+            .expect("reference is written");
+        fs::write(root.join("app.css"), "@reference \"./recipes.css\";\n.primary { @apply btn; }")
+            .expect("stylesheet is written");
+        fs::write(root.join("empty.html"), "").expect("empty input is written");
+        let output = root.join("out.css");
+
+        run([
+            "build".to_owned(),
+            root.join("empty.html").to_string_lossy().into_owned(),
+            "--stylesheet".to_owned(),
+            root.join("app.css").to_string_lossy().into_owned(),
+            "--output".to_owned(),
+            output.to_string_lossy().into_owned(),
+        ])
+        .expect("build succeeds");
+
+        let css = fs::read_to_string(output).expect("output is readable");
+        assert!(css.contains(".primary{display:flex;}"), "{css}");
+        assert!(css.contains(".primary:hover"), "{css}");
+        assert!(!css.contains(".btn"), "{css}");
+        assert!(!css.contains("@reference"), "{css}");
     }
 
     #[test]

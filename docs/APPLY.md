@@ -159,3 +159,30 @@ fixtures under `fixtures/apply/` document the cross-adapter semantic contract.
 `utilitycss` supports an `@apply`-compatible composition directive backed by its own utility grammar
 and semantic registry. Exact Tailwind CSS compatibility is not guaranteed unless covered by an
 explicit compatibility preset and conformance tests.
+
+## Cross-file composition with `@reference`
+
+`@reference "./recipes.css";` at stylesheet top level makes the referenced file's custom
+classes available for `@apply` composition **without emitting the referenced rules**. This is
+the multi-file counterpart of same-file composition: central recipe files can be shared across
+several entry stylesheets.
+
+```css
+/* recipes.css — never emitted by itself */
+.btn { @apply flex items-center hover:bg-red-500; }
+
+/* app.css */
+@reference "./recipes.css";
+.primary { @apply btn px-4; }
+```
+
+Semantics:
+
+- Paths are resolved **by the host adapter** relative to the referring file (the compiler
+  core never touches the filesystem). The native CLI resolves relative paths and errors on
+  missing files or circular reference chains.
+- References compose transitively: a referenced file MAY itself use `@reference`, and classes
+  defined in earlier references are visible to later ones.
+- Resolution freezes at each class's definition point in its own file, same as same-file
+  composition; variant prefixes chain the same way.
+- The expansion budget is shared across the whole compilation, references included.

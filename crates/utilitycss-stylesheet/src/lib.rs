@@ -23,13 +23,32 @@ pub struct StylesheetInput {
     source: SourceId,
     content: String,
     path: Option<String>,
+    references: Vec<ReferenceStylesheet>,
+}
+
+/// A stylesheet whose custom-class definitions are available for composition without
+/// emitting its rules — the resolved content of a `@reference` directive. Host adapters
+/// resolve paths to contents; the core never touches the filesystem.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReferenceStylesheet {
+    /// Source identity used by diagnostics.
+    pub source: SourceId,
+    /// Stylesheet text.
+    pub content: String,
 }
 
 impl StylesheetInput {
     /// Creates stylesheet input without optional path metadata.
     #[must_use]
     pub fn new(source: SourceId, content: impl Into<String>) -> Self {
-        Self { source, content: content.into(), path: None }
+        Self { source, content: content.into(), path: None, references: Vec::new() }
+    }
+
+    /// Adds resolved reference stylesheets whose custom classes compose without emission.
+    #[must_use]
+    pub fn with_references(mut self, references: Vec<ReferenceStylesheet>) -> Self {
+        self.references = references;
+        self
     }
 
     /// Adds optional path metadata for host adapters.
@@ -74,6 +93,8 @@ pub struct BuildDirectives {
     pub plugins: Vec<String>,
     /// Explicit source-discovery directives.
     pub sources: Vec<SourceDirective>,
+    /// Composition-only reference paths relative to the stylesheet (`@reference`).
+    pub references: Vec<String>,
 }
 
 /// An invalid `@plugin` or `@source` directive.
@@ -116,6 +137,12 @@ pub fn extract_build_directives(input: &str) -> Result<BuildDirectives, BuildDir
         let directive_offset = offset.saturating_add(trimmed_start);
         if let Some(body) = directive_body(trimmed, "@plugin") {
             directives.plugins.push(parse_string_argument(body, directive_offset, "@plugin")?);
+        } else if let Some(body) = directive_body(trimmed, "@reference") {
+            directives.references.push(parse_string_argument(
+                body,
+                directive_offset,
+                "@reference",
+            )?);
         } else if let Some(body) = directive_body(trimmed, "@source") {
             if body.starts_with("inline(") && body.ends_with(')') {
                 let inner = body["inline(".len()..body.len().saturating_sub(1)].trim();
@@ -317,6 +344,7 @@ impl StylesheetOutput {
 pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> StylesheetOutput {
     let source = input.source;
     let content = input.content;
+    let references = input.references;
     let mode = compiler.config().serialization_mode();
     let mut diagnostics = Vec::new();
 
@@ -334,7 +362,8 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
 
     let may_have_build_directives =
         content.as_bytes().windows("@plugin".len()).any(|window| window == b"@plugin")
-            || content.as_bytes().windows("@source".len()).any(|window| window == b"@source");
+            || content.as_bytes().windows("@source".len()).any(|window| window == b"@source")
+            || content.as_bytes().windows("@reference".len()).any(|window| window == b"@reference");
     let build_directives = if may_have_build_directives {
         match extract_build_directives(&content) {
             Ok(directives) => directives,
@@ -352,8 +381,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     } else {
         BuildDirectives::default()
     };
-    let has_build_directives =
-        !build_directives.plugins.is_empty() || !build_directives.sources.is_empty();
+    let has_build_directives = !build_directives.plugins.is_empty()
+        || !build_directives.sources.is_empty()
+        || !build_directives.references.is_empty();
 
     // Keep the common no-apply path allocation-free and preserve authored formatting exactly.
     if !content.as_bytes().windows("@apply".len()).any(|window| window == b"@apply")
@@ -373,15 +403,63 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         return StylesheetOutput::new(content, diagnostics);
     }
 
+    // Reference stylesheets compose without emission: parse each registration-only with a
+    // per-file transformer, threading the accumulated registry and remaining budget through
+    // in order so later references can compose against earlier ones. Their rules are dropped.
+    let mut inherited_classes = std::collections::BTreeMap::new();
+    let mut remaining_budget = MAX_CUSTOM_CLASS_EXPANSION_ITEMS;
+    for reference in &references {
+        let mut reference_transformer = Transformer {
+            compiler,
+            source: reference.source.clone(),
+            content: &reference.content,
+            diagnostics: Vec::new(),
+            custom_classes: inherited_classes,
+            conditional_depth: 0,
+            style_rule_depth: 0,
+            expansion_budget: remaining_budget,
+            uses_filter_custom_properties: false,
+            uses_transform_custom_properties: false,
+            uses_ring_custom_properties: false,
+            uses_mask_custom_properties: false,
+            uses_contain_custom_properties: false,
+            variant_authored_loss: false,
+        };
+        if validate_css_tokens(&reference.content).is_ok() {
+            if let Err(error) =
+                parse_nodes(&mut reference_transformer, 0, reference.content.len(), ScopeKind::Root)
+            {
+                diagnostics.push(stylesheet_diagnostic(
+                    "stylesheet.invalid-syntax",
+                    error.to_string(),
+                    reference_transformer.source.clone(),
+                    span_for_offset(&reference.content, error.offset()),
+                    Some("fix the referenced stylesheet syntax"),
+                ));
+            }
+        } else {
+            diagnostics.push(
+                Diagnostic::error(
+                    DiagnosticCode::new("stylesheet.invalid-syntax"),
+                    "referenced stylesheet contains invalid CSS syntax".to_owned(),
+                )
+                .with_source(reference.source.clone()),
+            );
+        }
+        diagnostics.extend(reference_transformer.diagnostics);
+        remaining_budget = reference_transformer.expansion_budget;
+        inherited_classes = reference_transformer.custom_classes;
+    }
+
     let mut transformer = Transformer {
         compiler,
         source,
         content: &content,
         diagnostics,
-        custom_classes: std::collections::BTreeMap::new(),
+        custom_classes: inherited_classes,
         conditional_depth: 0,
         style_rule_depth: 0,
-        expansion_budget: MAX_CUSTOM_CLASS_EXPANSION_ITEMS,
+        expansion_budget: remaining_budget,
         uses_filter_custom_properties: false,
         uses_transform_custom_properties: false,
         uses_ring_custom_properties: false,
@@ -752,7 +830,9 @@ fn parse_items(
 
 fn is_build_directive_statement(raw: &str) -> bool {
     let trimmed = trim_leading_css_trivia(raw);
-    directive_body(trimmed, "@plugin").is_some() || directive_body(trimmed, "@source").is_some()
+    directive_body(trimmed, "@plugin").is_some()
+        || directive_body(trimmed, "@source").is_some()
+        || directive_body(trimmed, "@reference").is_some()
 }
 
 fn transform_statement(
@@ -2105,6 +2185,57 @@ mod tests {
     fn transform(css: &str) -> super::StylesheetOutput {
         let mut compiler = Compiler::new(CompilerConfig::new());
         transform_stylesheet(&mut compiler, StylesheetInput::new(SourceId::new("styles.css"), css))
+    }
+
+    fn transform_with_references(css: &str, references: &[&str]) -> super::StylesheetOutput {
+        let mut compiler = Compiler::new(CompilerConfig::new());
+        let references = references
+            .iter()
+            .enumerate()
+            .map(|(index, content)| super::ReferenceStylesheet {
+                source: SourceId::new(format!("reference-{index}.css")),
+                content: (*content).to_owned(),
+            })
+            .collect();
+        transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(SourceId::new("styles.css"), css).with_references(references),
+        )
+    }
+
+    #[test]
+    fn reference_classes_compose_without_emission() {
+        let output = transform_with_references(
+            ".x { @apply btn; }",
+            &[".btn { @apply flex hover:bg-red-500; }"],
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".x{display:flex;}"), "{css}");
+        assert!(css.contains(".x:hover"), "{css}");
+        // the reference's own rules are not emitted
+        assert!(!css.contains(".btn"), "{css}");
+    }
+
+    #[test]
+    fn later_references_compose_against_earlier_ones() {
+        let output = transform_with_references(
+            ".x { @apply btn-primary; }",
+            &[".btn { @apply flex; }", ".btn-primary { @apply btn bg-blue-500; }"],
+        );
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains("display:flex"), "{css}");
+        assert!(!css.contains(".btn"), "{css}");
+    }
+
+    #[test]
+    fn reference_classes_do_not_leak_into_unrelated_output() {
+        let output = transform_with_references(".x { color: red; }", &[".btn { @apply flex; }"]);
+
+        assert!(!output.css().contains(".btn"), "{}", output.css());
     }
 
     #[test]

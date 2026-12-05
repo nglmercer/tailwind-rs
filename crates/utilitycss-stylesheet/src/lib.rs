@@ -351,7 +351,7 @@ fn extract_keyframes_blocks(css: &str) -> Vec<(String, String)> {
     while cursor < bytes.len() {
         let byte = bytes[cursor];
         if comment {
-            if css[cursor..].starts_with("*/") {
+            if bytes[cursor..].starts_with(b"*/") {
                 comment = false;
                 cursor += 2;
             } else {
@@ -369,7 +369,7 @@ fn extract_keyframes_blocks(css: &str) -> Vec<(String, String)> {
             cursor += 1;
             continue;
         }
-        if css[cursor..].starts_with("/*") {
+        if bytes[cursor..].starts_with(b"/*") {
             comment = true;
             cursor += 2;
             continue;
@@ -396,7 +396,7 @@ fn extract_keyframes_blocks(css: &str) -> Vec<(String, String)> {
             cursor += 1;
             continue;
         }
-        if depth == 0 && css[cursor..].starts_with("@keyframes") {
+        if depth == 0 && bytes[cursor..].starts_with(b"@keyframes") {
             let after = cursor + "@keyframes".len();
             let boundary = bytes.get(after);
             let is_boundary = boundary.is_none_or(|next| {
@@ -456,7 +456,13 @@ fn extract_keyframes_blocks(css: &str) -> Vec<(String, String)> {
 /// of each name.
 fn collect_keyframes(serialized: &str, keyframes: &mut Vec<(String, String)>) {
     for (name, text) in extract_keyframes_blocks(serialized) {
-        if !keyframes.iter().any(|(existing, _)| existing == &name) {
+        // Cascading semantics: a later definition of the same name wins, whether it is an
+        // authored redefinition inside one reference or a later reference in the chain.
+        if let Some((_, existing_text)) =
+            keyframes.iter_mut().find(|(existing, _)| existing == &name)
+        {
+            *existing_text = text;
+        } else {
             keyframes.push((name, text));
         }
     }
@@ -2418,6 +2424,28 @@ mod tests {
         let css = output.css();
         let occurrences = css.matches("@keyframes spin").count();
         assert_eq!(occurrences, 1, "{css}");
+    }
+
+    #[test]
+    fn reference_keyframes_scanning_never_panics_on_non_ascii_content() {
+        let output = transform_with_references(
+            ".x { @apply spinner; }",
+            &[".spinner { @apply animate-spin; content: \"café\"; }"],
+        );
+
+        assert!(output.css().contains("@keyframes spin"), "{}", output.css());
+    }
+
+    #[test]
+    fn authored_keyframes_redefinitions_in_references_win_over_generated_ones() {
+        let output = transform_with_references(
+            ".x { @apply spinner; }",
+            &[".spinner { @apply animate-spin; }\n@keyframes spin { to { transform: rotate(90deg); } }"],
+        );
+
+        let css = output.css();
+        assert!(css.contains("rotate(90deg)"), "{css}");
+        assert!(!css.contains("rotate(360deg)"), "{css}");
     }
 
     #[test]

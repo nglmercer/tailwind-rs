@@ -2204,18 +2204,14 @@ fn lower_candidate_rules(
     let order_key = if utility_order_key == candidate.utility().raw() {
         candidate.raw()
     } else {
-        canonical_order_key = String::new();
-        for (index, variant) in candidate.variants().iter().enumerate() {
-            if index > 0 {
-                canonical_order_key.push(':');
-            }
-            canonical_order_key.push_str(variant.raw());
-        }
-        if !candidate.variants().is_empty() {
-            canonical_order_key.push(':');
-        }
+        let trailing_important = usize::from(candidate.raw().ends_with('!'));
+        let prefix_len =
+            candidate.raw().len() - candidate.utility().raw().len() - trailing_important;
+        canonical_order_key =
+            String::with_capacity(prefix_len + utility_order_key.len() + trailing_important);
+        canonical_order_key.push_str(&candidate.raw()[..prefix_len]);
         canonical_order_key.push_str(utility_order_key);
-        if candidate.is_important() {
+        if trailing_important == 1 {
             canonical_order_key.push('!');
         }
         canonical_order_key.as_str()
@@ -2968,7 +2964,7 @@ mod tests {
         compiler
             .update_source(SourceInput::new(
                 SourceId::new("src/app.html"),
-                r#"<div class="wrap-normal overflow-wrap-anywhere wrap-anywhere hover:wrap-normal hover:overflow-wrap-anywhere hover:wrap-anywhere"></div>"#,
+                r#"<div class="wrap-normal overflow-wrap-anywhere wrap-anywhere hover:wrap-normal hover:overflow-wrap-anywhere hover:wrap-anywhere !hover:wrap-normal !hover:overflow-wrap-anywhere !hover:wrap-anywhere"></div>"#,
             ))
             .expect("source ID is valid");
         let css = compiler.build().css().to_owned();
@@ -2988,6 +2984,20 @@ mod tests {
             hover_canonical < hover_normal,
             hover_alias < hover_normal,
             "variant alias keeps the canonical side of the conflicting utility: {css}"
+        );
+        let important_canonical = css
+            .find(r".\!hover\:wrap-anywhere")
+            .expect("canonical leading-important utility is emitted");
+        let important_alias = css
+            .find(r".\!hover\:overflow-wrap-anywhere")
+            .expect("alias leading-important utility is emitted");
+        let important_normal = css
+            .find(r".\!hover\:wrap-normal")
+            .expect("conflicting leading-important utility is emitted");
+        assert_eq!(
+            important_canonical < important_normal,
+            important_alias < important_normal,
+            "leading-important alias keeps the canonical side of the conflict: {css}"
         );
     }
 

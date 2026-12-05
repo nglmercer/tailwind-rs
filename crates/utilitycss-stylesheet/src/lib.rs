@@ -1392,15 +1392,19 @@ fn count_rule_declarations(rules: &[CssRule]) -> usize {
         .sum()
 }
 
+/// Whether a raw statement carries declaration content: comments and stray semicolons do not
+/// count. Shared by eligibility, composability, and variant expansion so they agree exactly.
+fn is_meaningful_statement(raw: &str) -> bool {
+    !css_without_comments(raw).trim().trim_end_matches(';').trim().is_empty()
+}
+
 /// Whether a custom class body holds anything re-composable: a real authored declaration or
 /// an apply item. Comment-only statements do not count, so a class registered only for its
 /// generated rules cannot evade the transitive-generated diagnostic through trivia.
 fn has_composable_content(items: &[BodyItem]) -> bool {
     items.iter().any(|item| match item {
         BodyItem::Apply { .. } => true,
-        BodyItem::Statement(raw) => {
-            !css_without_comments(raw).trim().trim_end_matches(';').trim().is_empty()
-        }
+        BodyItem::Statement(raw) => is_meaningful_statement(raw),
         BodyItem::Nested(_) => false,
     })
 }
@@ -1630,7 +1634,7 @@ fn expand_variant_custom(
                 );
             }
             BodyItem::Statement(statement) => {
-                if css_without_comments(statement).trim().trim_end_matches(';').trim().is_empty() {
+                if !is_meaningful_statement(statement) {
                     continue;
                 }
                 match statement_as_declaration(statement) {
@@ -1764,7 +1768,7 @@ fn eligible_custom_items(body: &Body) -> Option<(&[BodyItem], bool)> {
                 has_declarations |= !declarations.is_empty();
             }
             BodyItem::Statement(raw) => {
-                has_declarations |= !css_without_comments(raw).trim().is_empty();
+                has_declarations |= is_meaningful_statement(raw);
             }
         }
     }
@@ -2267,6 +2271,17 @@ mod tests {
         assert!(output.diagnostics().iter().any(
             |diagnostic| diagnostic.code().as_str() == "apply.unsupported-transitive-generated"
         ));
+    }
+
+    #[test]
+    fn stray_semicolons_do_not_count_as_declarations() {
+        let output = transform(".btn { ; } .x { @apply btn; }");
+
+        // a degenerate body registers nothing, so `btn` stays an unknown utility
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
     }
 
     #[test]

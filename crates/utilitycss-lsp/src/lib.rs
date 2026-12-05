@@ -560,30 +560,7 @@ fn class_list_at_position(source: &str, position: Position) -> Option<String> {
     let offset = offset_at(source, position)?;
     let bytes = source.as_bytes();
     let mut index = 0;
-    let mut in_tag = false;
-    let mut quoted = None;
     while index < bytes.len() {
-        if let Some(quote) = quoted {
-            if bytes[index] == b'\\' {
-                index += 2;
-                continue;
-            }
-            if bytes[index] == quote {
-                quoted = None;
-            }
-            index += 1;
-            continue;
-        }
-        if in_tag && matches!(bytes[index], b'"' | b'\'' | b'`') {
-            quoted = Some(bytes[index]);
-            index += 1;
-            continue;
-        }
-        if bytes[index] == b'<' {
-            in_tag = true;
-        } else if bytes[index] == b'>' {
-            in_tag = false;
-        }
         for attribute in ["className", "v-bind:class", "class:list", ":class", "class"] {
             let Some(rest) = source.get(index..) else {
                 break;
@@ -592,7 +569,8 @@ fn class_list_at_position(source: &str, position: Position) -> Option<String> {
                 continue;
             }
             let end = index + attribute.len();
-            if !has_attribute_boundaries(source, index, end) {
+            if !has_attribute_boundaries(source, index, end) || !inside_tag_attribute(source, index)
+            {
                 break;
             }
             let Some((open, close, quote)) = quoted_attribute_value(source, end) else {
@@ -633,6 +611,24 @@ fn has_attribute_boundaries(source: &str, start: usize, end: usize) -> bool {
     let after = source.as_bytes().get(end);
     before.is_none_or(|byte| byte.is_ascii_whitespace() || matches!(byte, b'<' | b'('))
         && after.is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'=')
+}
+
+fn inside_tag_attribute(source: &str, attribute_start: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut index = attribute_start;
+    let mut quotes = [0_u32; 3];
+    while index > 0 {
+        index -= 1;
+        match bytes[index] {
+            b'>' => return false,
+            b'<' => return quotes.iter().all(|count| count % 2 == 0),
+            b'"' => quotes[0] += 1,
+            b'\'' => quotes[1] += 1,
+            b'`' => quotes[2] += 1,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn quoted_attribute_value(source: &str, mut index: usize) -> Option<(usize, usize, u8)> {
@@ -767,6 +763,11 @@ mod tests {
         for (source, expected) in [
             (r#"<div class="flex p-4"></div>"#, "flex p-4"),
             (r#"<p>Don't</p><div class="flex p-4"></div>"#, "flex p-4"),
+            (
+                r#"const x = "<";
+const view = <div className="flex p-4" />;"#,
+                "flex p-4",
+            ),
             (r#"const view = <div className={"flex p-4"} />;"#, "flex p-4"),
             (
                 r#"const view = <div className={`flex
@@ -786,6 +787,7 @@ p-4`} />;"#,
             r#"const view = <div className={"flex " + kind} />;"#,
             r#"<div class:list={'flex ' + kind}></div>"#,
             r#"<div title="class='flex p-4'"></div>"#,
+            r#"const html = 'class="flex p-4"';"#,
         ] {
             let offset = dynamic.find("flex").expect("class token exists") as u32;
             assert_eq!(class_list_at_position(dynamic, position_at(dynamic, offset)), None);

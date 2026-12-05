@@ -1230,8 +1230,18 @@ fn transform_style_body(
                                             if !custom_generated.is_empty() {
                                                 let original = format!(".{class_name}");
                                                 for rule in &custom_generated {
+                                                    // Keyframes are keyed on the animation name, not
+                                                    // the class subject, and the class's own output
+                                                    // already emitted them: copying would duplicate
+                                                    // them and could override an author redefinition.
+                                                    if rule.at_rule_name().is_some_and(|name| {
+                                                        name.to_ascii_lowercase()
+                                                            .ends_with("keyframes")
+                                                    }) {
+                                                        continue;
+                                                    }
                                                     generated.push(rule.map_selectors(|text| {
-                                                        replace_class_subject(
+                                                        retarget_generated_selector(
                                                             text, &original, selector,
                                                         )
                                                     }));
@@ -1410,28 +1420,61 @@ fn count_rule_declarations(rules: &[CssRule]) -> usize {
         .sum()
 }
 
-/// Replaces exact class-subject occurrences inside a composed selector, refusing partial
-/// identifier matches so `.btn` does not rewrite inside `.btn-primary`.
-fn replace_class_subject(selector: &str, original: &str, target: &str) -> String {
-    let mut output = String::with_capacity(selector.len());
-    let mut rest = selector;
-    while let Some(position) = rest.find(original) {
+/// Re-targets a generated rule selector onto the applying selector: the cross product of
+/// target and source selector-list items, replacing only the terminal class subject in each.
+fn retarget_generated_selector(selector: &str, original: &str, target: &str) -> String {
+    let mut items = Vec::new();
+    for target_item in split_selector_list(target) {
+        for source_item in split_selector_list(selector) {
+            items.push(replace_terminal_class_subject(source_item, original, target_item));
+        }
+    }
+    items.join(", ")
+}
+
+/// Splits a selector list on top-level commas, ignoring commas inside parentheses or brackets.
+fn split_selector_list(selector: &str) -> Vec<&str> {
+    let bytes = selector.as_bytes();
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut depth = 0_u32;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'[' | b'(' => depth = depth.saturating_add(1),
+            b']' | b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                items.push(selector[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    items.push(selector[start..].trim());
+    items
+}
+
+/// Replaces only the terminal (rightmost) occurrence of the class subject, so ancestor
+/// references such as the trigger in `.group:hover .group` are preserved while the subject
+/// is re-targeted. Refuses partial identifier matches: `.btn` never rewrites inside
+/// `.btn-primary`.
+fn replace_terminal_class_subject(selector: &str, original: &str, target: &str) -> String {
+    let bytes = selector.as_bytes();
+    let mut search_end = selector.len();
+    while let Some(position) = selector[..search_end].rfind(original) {
         let end = position + original.len();
-        let trailing = rest.as_bytes().get(end).copied();
+        let trailing = bytes.get(end).copied();
         let extends_identifier = trailing.is_some_and(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') || byte >= 0x80
         });
         if extends_identifier {
-            output.push_str(&rest[..end]);
-            rest = &rest[end..];
+            search_end = position;
             continue;
         }
-        output.push_str(&rest[..position]);
-        output.push_str(target);
-        rest = &rest[end..];
+        return format!("{}{}{}", &selector[..position], target, &selector[end..]);
     }
-    output.push_str(rest);
-    output
+    selector.to_owned()
 }
 
 /// Converts a raw custom-class statement into a typed declaration when possible.
@@ -2025,6 +2068,36 @@ mod tests {
         assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
         let css = output.css();
         assert!(css.contains(".btn-primary:hover"), "{css}");
+    }
+
+    #[test]
+    fn composition_retargets_every_selector_list_item() {
+        let output = transform(".btn { @apply hover:bg-red-500; } .x, .y { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".x:hover"), "{css}");
+        assert!(css.contains(".y:hover"), "{css}");
+        assert!(!css.contains(".x, .y:hover"), "{css}");
+    }
+
+    #[test]
+    fn composition_preserves_ancestor_trigger_references() {
+        let output = transform(".group { @apply group-hover:bg-red-500; } .item { @apply group; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".group:hover .item"), "{css}");
+        assert!(!css.contains(".item:hover .item"), "{css}");
+    }
+
+    #[test]
+    fn composition_does_not_duplicate_keyframes() {
+        let output = transform(".btn { @apply animate-spin; } .x { @apply btn; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert_eq!(css.matches("@keyframes spin").count(), 1, "{css}");
     }
 
     #[test]

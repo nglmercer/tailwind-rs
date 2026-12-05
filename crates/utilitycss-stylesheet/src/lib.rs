@@ -130,6 +130,9 @@ impl Error for BuildDirectiveError {}
 /// `@source inline("text");`. Paths are resolved by the host adapter; this parser never reads the
 /// filesystem or executes plugin code.
 pub fn extract_build_directives(input: &str) -> Result<BuildDirectives, BuildDirectiveError> {
+    // A single leading byte order mark is stripped before tokenization per the CSS
+    // specification; a U+FEFF anywhere else is ordinary ident text.
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut directives = BuildDirectives::default();
     for (offset, statement) in root_statements(input) {
         let trimmed_start = leading_css_trivia_end(statement);
@@ -485,7 +488,14 @@ fn defines_keyframes(css: &str, name: &str) -> bool {
 #[must_use]
 pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> StylesheetOutput {
     let source = input.source;
-    let content = input.content;
+    // A single leading byte order mark is stripped before tokenization per the CSS
+    // specification; a U+FEFF anywhere else is ordinary ident text. The mark is re-emitted
+    // in the output so byte-preserving round trips are unaffected.
+    let had_bom = input.content.starts_with('\u{feff}');
+    let content = match input.content.strip_prefix('\u{feff}') {
+        Some(stripped) => stripped.to_owned(),
+        None => input.content,
+    };
     let references = input.references;
     let mode = compiler.config().serialization_mode();
     let mut diagnostics = Vec::new();
@@ -499,6 +509,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             .with_source(source)
             .with_help("split the stylesheet into smaller source units"),
         );
+        if had_bom {
+            return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics);
+        }
         return StylesheetOutput::new(content, diagnostics);
     }
 
@@ -517,6 +530,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
                     span_for_offset(&content, error.offset()),
                     Some("use @plugin or @source with exactly one quoted string"),
                 ));
+                if had_bom {
+                    return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics);
+                }
                 return StylesheetOutput::new(content, diagnostics);
             }
         }
@@ -531,6 +547,10 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     if !content.as_bytes().windows("@apply".len()).any(|window| window == b"@apply")
         && !has_build_directives
     {
+        if had_bom {
+            return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics)
+                .with_build_directives(build_directives);
+        }
         return StylesheetOutput::new(content, diagnostics).with_build_directives(build_directives);
     }
 
@@ -542,6 +562,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             span_for_offset(&content, error.offset()),
             Some("fix the CSS syntax before using @apply"),
         ));
+        if had_bom {
+            return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics);
+        }
         return StylesheetOutput::new(content, diagnostics);
     }
 
@@ -636,6 +659,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             ));
             let diagnostics = std::mem::take(&mut transformer.diagnostics);
             drop(transformer);
+            if had_bom {
+                return StylesheetOutput::new(format!("\u{feff}{content}"), diagnostics);
+            }
             return StylesheetOutput::new(content, diagnostics);
         }
     };
@@ -666,6 +692,9 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             "{charset_prefix}@layer utilitycss-reset;{separator}{stylesheet_body}{separator}{}",
             reset_document.to_css(mode)
         );
+    }
+    if had_bom {
+        css = format!("\u{feff}{css}");
     }
     for (name, keyframes_text) in reference_keyframes {
         if !defines_keyframes(&css, &name) {
@@ -1211,9 +1240,7 @@ fn leading_css_trivia_end(input: &str) -> usize {
     loop {
         while cursor < input.len() {
             let character = input[cursor..].chars().next().expect("cursor is a UTF-8 boundary");
-            // A byte order mark is stripped before tokenization per the CSS specification, so it
-            // never blocks directive or statement recognition.
-            if !character.is_whitespace() && character != '\u{feff}' {
+            if !character.is_whitespace() {
                 break;
             }
             cursor += character.len_utf8();
@@ -2473,6 +2500,17 @@ mod tests {
         let output = transform_with_references(".x { color: red; }", &[".btn { @apply flex; }"]);
 
         assert!(!output.css().contains(".btn"), "{}", output.css());
+    }
+
+    #[test]
+    fn mid_stylesheet_byte_order_mark_is_ident_text_not_trivia() {
+        // A U+FEFF after the document start is ordinary identifier text: the selector
+        // `\u{feff}.flex` is NOT the `.flex` utility and must never shadow it.
+        let output =
+            transform(".a { color: red; }\n\u{feff}.flex { color: blue; }\n.b { @apply flex; }");
+
+        let css = output.css();
+        assert!(css.contains(".b{display:flex;}"), "{css}");
     }
 
     #[test]

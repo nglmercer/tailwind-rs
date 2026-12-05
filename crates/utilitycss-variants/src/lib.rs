@@ -958,7 +958,7 @@ fn apply_definition(
         }
         VariantDefinition::Ancestor { prefix, .. } => {
             let prefix = safe_selector(prefix, name)?;
-            Ok(rule.map_selectors(|selector| format!("{prefix}{selector}")))
+            Ok(rule.map_selectors(|selector| prefix_selector_list(selector, prefix)))
         }
         VariantDefinition::Selector { pattern, .. } => {
             let pattern = safe_selector(pattern, name)?;
@@ -1260,11 +1260,17 @@ pub fn validate_selector(selector: &str) -> Result<(), VariantError> {
 }
 
 fn apply_selector(selector: &str, base: &str) -> String {
-    if selector.contains('&') {
-        selector.replace('&', base)
-    } else {
-        format!("{selector} {base}")
-    }
+    selector_list_items(base)
+        .into_iter()
+        .map(|item| {
+            if selector.contains('&') {
+                selector.replace('&', item)
+            } else {
+                format!("{selector} {item}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Base ordering rank assigned to the narrowest configured breakpoint.

@@ -2110,6 +2110,15 @@ mod tests {
     }
 
     #[test]
+    fn selector_lists_receive_variant_per_item() {
+        let output = transform(".x, .y { @apply group-hover:flex; }");
+
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        let css = output.css();
+        assert!(css.contains(".group:hover .x,.group:hover .y"), "{css}");
+    }
+
+    #[test]
     fn important_apply_with_custom_classes_is_rejected() {
         let output = transform(".btn { @apply flex; } .x { @apply btn !important; }");
 

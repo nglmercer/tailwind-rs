@@ -280,7 +280,7 @@ The workspace is runtime-independent at the core:
 - [`utilitycss-cli`](./crates/utilitycss-cli/) — native build/watch adapter.
 - [`utilitycss-napi`](./crates/utilitycss-napi/) and [`utilitycss-wasm`](./crates/utilitycss-wasm/) — thin native/WASM bindings.
 - [`utilitycss-protocol`](./crates/utilitycss-protocol/) — versioned typed/JSON transport messages for external hosts.
-- [`utilitycss-lsp`](./crates/utilitycss-lsp/) — stdio Language Server Protocol adapter with diagnostics, completion, and hover.
+- [`utilitycss-lsp`](./crates/utilitycss-lsp/) — stdio Language Server Protocol adapter with diagnostics, completion, hover, and static class-list CSS previews.
 - [`utilitycss-bench`](./crates/utilitycss-bench/) — dependency-free scanner/parser benchmark harness.
 - [`@utilitycss/node`](./packages/utilitycss-node/) — generic JavaScript lifecycle/compiler adapter.
 - [`@utilitycss/bun`](./packages/utilitycss-bun/) — Bun bundler, fullstack, and HMR plugin.

@@ -928,6 +928,37 @@ impl Compiler {
         CompileOutput { css: document.to_css(self.config.serialization_mode()), diagnostics, stats }
     }
 
+    /// Builds deterministic CSS for one whitespace-separated class list without registering a
+    /// source in this compiler instance.
+    ///
+    /// The preview uses the same resolution, ordering, cache-independent lowering, and browser
+    /// diagnostics as a normal build. Syntactically invalid class tokens are represented in the
+    /// returned diagnostics rather than being silently omitted.
+    pub fn preview_class_list(&self, class_list: &str) -> Result<CompileOutput, CompilerError> {
+        validate_source_len(class_list.len()).map_err(source_size_error)?;
+        let mut candidates = Vec::new();
+        let mut start = None;
+        for (index, character) in class_list.char_indices() {
+            if character.is_whitespace() {
+                if let Some(token_start) = start.take() {
+                    push_preview_candidate(class_list, token_start, index, &mut candidates);
+                }
+            } else if start.is_none() {
+                start = Some(index);
+            }
+        }
+        if let Some(token_start) = start {
+            push_preview_candidate(class_list, token_start, class_list.len(), &mut candidates);
+        }
+
+        let mut preview = Compiler::new(self.config.clone());
+        preview.update_source_with_candidates(
+            SourceInput::new(SourceId::new("utilitycss-preview"), class_list),
+            candidates,
+        )?;
+        Ok(preview.build())
+    }
+
     /// Compiles one explicit composition candidate into a caller-owned selector.
     ///
     /// Unlike normal source scanning, an unknown utility is an error here because the caller has
@@ -2354,6 +2385,20 @@ fn apply_diagnostic(
         .with_span(span)
         .with_explanation("The explicit composition request could not be lowered safely.");
     help.map_or(diagnostic.clone(), |help| diagnostic.with_help(help))
+}
+
+fn push_preview_candidate(
+    source: &str,
+    start: usize,
+    end: usize,
+    candidates: &mut Vec<CandidateInput>,
+) {
+    let (Ok(start_u32), Ok(end_u32)) = (u32::try_from(start), u32::try_from(end)) else {
+        return;
+    };
+    if let Some(span) = Span::new(start_u32, end_u32) {
+        candidates.push(CandidateInput::new(&source[start..end], span));
+    }
 }
 
 fn validate_candidate(
@@ -3850,6 +3895,25 @@ mod tests {
         assert!(schema["required"]
             .as_array()
             .is_some_and(|fields| { fields.iter().any(|field| field == "browser_target") }));
+    }
+
+    #[test]
+    fn previews_class_lists_without_mutating_compiler_sources() {
+        let compiler = Compiler::new(
+            CompilerConfig::new().with_serialization_mode(CssSerializationMode::Minified),
+        );
+        let output = compiler
+            .preview_class_list("flex  p-4\np-4 p-[] hover:bg-red-500")
+            .expect("class list fits the source model");
+
+        assert!(output.css().contains(".flex{display:flex;}"));
+        assert_eq!(output.css().matches(".p-4{").count(), 1);
+        assert!(output.css().contains(".hover\\:bg-red-500:hover{"));
+        assert!(output
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "syntax.empty-arbitrary-value"));
+        assert_eq!(compiler.source_count(), 0);
     }
 
     #[test]

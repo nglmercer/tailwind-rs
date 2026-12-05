@@ -1349,8 +1349,12 @@ fn css_without_comments(text: &str) -> String {
             }
             b'/' if bytes.get(cursor + 1) == Some(&b'*') => {
                 let Some(end) = text.get(cursor + 2..).and_then(|rest| rest.find("*/")) else {
+                    output.push(b' ');
                     break;
                 };
+                // CSS comments are token separators: dropping them entirely would merge
+                // adjacent tokens (`dark/**/i` must not become `darki`).
+                output.push(b' ');
                 cursor += end + 4;
             }
             _ => {
@@ -1861,6 +1865,16 @@ mod tests {
             .diagnostics()
             .iter()
             .any(|diagnostic| diagnostic.code().as_str() == "apply.expansion-limit"));
+    }
+
+    #[test]
+    fn comments_in_selectors_act_as_token_separators() {
+        let output = transform(".base/*x*/{ @apply flex; } .x { @apply base; }");
+        assert_eq!(output.diagnostics().len(), 0, "{:?}", output.diagnostics());
+        assert!(output.css().contains(".x{display:flex;}"), "{}", output.css());
+
+        let separated = transform(".a{display:flex;} .x{ @apply [data-theme=dark/**/i]:flex; }");
+        assert!(!separated.css().contains("darki"), "{}", separated.css());
     }
 
     #[test]

@@ -554,6 +554,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     // Keep the common no-apply path allocation-free and preserve authored formatting exactly.
     if !content.as_bytes().windows("@apply".len()).any(|window| window == b"@apply")
         && !has_build_directives
+        && scope.is_none()
     {
         if had_bom {
             return StylesheetOutput::new(format!("\u{feff}{}", &content[3..]), diagnostics)
@@ -623,6 +624,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
                             mode,
                             scope: scope.clone(),
                             keyframes_depth: 0,
+                            style_depth: 0,
                         },
                     );
                     collect_keyframes(&serialized, &mut reference_keyframes);
@@ -689,7 +691,12 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
         &document,
         mode,
         0,
-        &mut CssSerializationContext { mode, scope: scope.clone(), keyframes_depth: 0 },
+        &mut CssSerializationContext {
+            mode,
+            scope: scope.clone(),
+            keyframes_depth: 0,
+            style_depth: 0,
+        },
     );
     if transformer.uses_filter_custom_properties
         || transformer.uses_transform_custom_properties
@@ -2144,6 +2151,7 @@ struct CssSerializationContext {
     mode: CssSerializationMode,
     scope: Option<String>,
     keyframes_depth: u32,
+    style_depth: u32,
 }
 
 fn serialize_node(
@@ -2162,8 +2170,12 @@ fn serialize_node(
                     .to_ascii_lowercase()
                     .replace("-webkit-", "")
                     .starts_with("keyframes");
+            let at_rule = prelude.trim_start().starts_with('@');
             if keyframes {
                 context.keyframes_depth += 1;
+            }
+            if !at_rule && context.scope.is_some() {
+                context.style_depth += 1;
             }
             let body_css = match body {
                 Body::Nodes(nodes) => serialize_nodes(nodes, mode, indent + 2, context),
@@ -2172,9 +2184,13 @@ fn serialize_node(
             if keyframes {
                 context.keyframes_depth -= 1;
             }
+            if !at_rule && context.scope.is_some() {
+                context.style_depth -= 1;
+            }
             let scoped_prelude = if prelude.trim_start().starts_with('@')
                 || context.scope.is_none()
                 || context.keyframes_depth > 0
+                || context.style_depth > 0
             {
                 prelude.trim().to_owned()
             } else {
@@ -2427,6 +2443,33 @@ fn span_for_offset(content: &str, offset: usize) -> Span {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scopes_plain_stylesheets_without_apply() {
+        let mut compiler =
+            Compiler::new(CompilerConfig::new().with_scope("[data-plugin-scope=\"a\"]"));
+        let output = transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(SourceId::new("styles.css"), ".button { color: red; }"),
+        );
+        assert!(output.css().contains("[data-plugin-scope=\"a\"] .button"), "{}", output.css());
+    }
+
+    #[test]
+    fn does_not_double_scope_nested_style_rules() {
+        let mut compiler =
+            Compiler::new(CompilerConfig::new().with_scope("[data-plugin-scope=\"a\"]"));
+        let output = transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(
+                SourceId::new("styles.css"),
+                ".parent { color: red; .child { color: blue; } }",
+            ),
+        );
+        let css = output.css().replace(['\n', ' '], "");
+        assert!(css.matches("[data-plugin-scope=").count() == 1, "{}", output.css());
+        assert!(output.css().contains(".child"), "{}", output.css());
+    }
+
     #[test]
     fn scopes_apply_authored_selectors_under_the_configured_scope() {
         let mut compiler =

@@ -789,7 +789,7 @@ fn scope_complex_selector(scope: &str, selector: &str) -> String {
                             // definition, so the rule can never match inside the scope. The
                             // original selector stays wrapped in :is() so the specificity it
                             // contributed (for example an id inside a nested & list) survives.
-                            return format!("{scope} :is({original})");
+                            return format!("{scope} :is({original}):not(*)");
                         }
                         consumed = true;
                         break;
@@ -799,7 +799,7 @@ fn scope_complex_selector(scope: &str, selector: &str) -> String {
                         // definition, so the rule can never match inside the scope. The
                         // original selector stays wrapped in :is() so the specificity it
                         // contributed (for example an id inside a nested & list) survives.
-                        return format!("{scope} :is({original})");
+                        return format!("{scope} :is({original}):not(*)");
                     }
                     (Some(c), None) if c == '>' => {
                         folded = Some(scope.to_owned());
@@ -1546,7 +1546,7 @@ mod scope_tests {
         let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
         assert!(!scoped.contains(".widget + .card"), "{scoped}");
         assert!(!scoped.contains(".widget ~ .card"), "{scoped}");
-        assert!(scoped.contains(".widget :is(body + .card)"), "{scoped}");
+        assert!(scoped.contains(".widget :is(body + .card):not(*)"), "{scoped}");
     }
 
     #[test]

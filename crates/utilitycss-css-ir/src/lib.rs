@@ -636,6 +636,194 @@ impl CssDocument {
     pub fn to_css(&self, mode: CssSerializationMode) -> String {
         render_rules(&self.rules, mode, 0)
     }
+
+    /// Returns a copy with every style selector scoped under `scope`.
+    ///
+    /// Scoping prefixes each complex selector in a selector list with the scope as a
+    /// descendant ancestor (`.flex` becomes `<scope> .flex`), so rules only match inside
+    /// the scoped subtree. Document-level selectors are folded onto the scope itself
+    /// because the scope element is the document root of the scoped subtree: `:root`,
+    /// `html` and `body` all become `<scope>`, and selectors combining them drop their
+    /// document-level part. `@keyframes` subtrees are left untouched: keyframe names are
+    /// global by specification and their `from`/`to`/percentage selectors must not be
+    /// rewritten.
+    #[must_use]
+    pub fn scoped(&self, scope: &str) -> Self {
+        Self { rules: self.rules.iter().map(|rule| scope_rule(rule, scope, true)).collect() }
+    }
+}
+
+fn scope_rule(rule: &CssRule, scope: &str, top_level: bool) -> CssRule {
+    match (rule.at_rule_name(), rule.children()) {
+        (Some(name), Some(_children))
+            if name.trim_start_matches("@").eq_ignore_ascii_case("keyframes")
+                || name
+                    .trim_start_matches("@")
+                    .strip_prefix("-webkit-")
+                    .is_some_and(|rest| rest.eq_ignore_ascii_case("keyframes")) =>
+        {
+            rule.clone()
+        }
+        (Some(_), Some(children)) => CssRule::at_rule(
+            rule.order(),
+            rule.at_rule_name().unwrap_or_default(),
+            rule.prelude().unwrap_or_default(),
+            children.iter().map(|child| scope_rule(child, scope, false)).collect(),
+        ),
+        _ => {
+            let _ = top_level;
+            match rule.selector() {
+                Some(selector) => rule
+                    .with_selector(scope_selector_list(scope, selector))
+                    .unwrap_or_else(|| rule.clone()),
+                None => rule.clone(),
+            }
+        }
+    }
+}
+
+/// Scopes one comma-separated selector list. Commas nested inside functional
+/// pseudo-classes (`:is()`, `:where()`, `:not()`) or attribute selectors do not split
+/// the list, so `.a:is(.x, .y)` is rewritten as one selector.
+/// Scopes one comma-separated selector list under `scope`, distributing scope lists.
+#[must_use]
+pub fn scope_selector_list(scope: &str, selector: &str) -> String {
+    let scopes = split_selector_list(scope);
+    let selectors = split_selector_list(selector);
+    let mut combined = Vec::new();
+    for scope_part in &scopes {
+        for selector_part in &selectors {
+            combined.push(scope_complex_selector(scope_part, selector_part));
+        }
+    }
+    combined.join(", ")
+}
+
+fn split_selector_list(selector: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut depth = 0_u32;
+    let mut quote: Option<char> = None;
+    let mut current = String::new();
+    for ch in selector.chars() {
+        match (quote, ch) {
+            (Some(active), c) => {
+                current.push(c);
+                if c == active {
+                    quote = None;
+                }
+            }
+            (None, '"' | '\'') => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            (None, '(' | '[') => {
+                depth += 1;
+                current.push(ch);
+            }
+            (None, ')' | ']') => {
+                depth = depth.saturating_sub(1);
+                current.push(ch);
+            }
+            (None, ',') if depth == 0 => {
+                parts.push(current.trim().to_owned());
+                current.clear();
+            }
+            (None, c) => current.push(c),
+        }
+    }
+    let tail = current.trim();
+    if !tail.is_empty() {
+        parts.push(tail.to_owned());
+    }
+    parts.into_iter().filter(|part| !part.is_empty()).collect()
+}
+
+fn scope_complex_selector(scope: &str, selector: &str) -> String {
+    let original = selector.trim();
+    let mut rest = original;
+    let mut folded: Option<String> = None;
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return folded.unwrap_or_else(|| scope.to_owned());
+        }
+        let lowered = rest.to_ascii_lowercase();
+        let mut consumed = false;
+        for document_part in [":root", "html", "body"] {
+            if let Some(after) = lowered.strip_prefix(document_part) {
+                let cut = rest.len() - after.len();
+                let delimiter = after.chars().next();
+                match (delimiter, &folded) {
+                    (None, None) => return scope.to_owned(),
+                    (None, Some(acc)) => return acc.clone(),
+                    (Some(c), None) if c == '.' || c == '#' || c == '[' || c == ':' => {
+                        let tail = &rest[cut..];
+                        let end = tail
+                            .find(|ch: char| {
+                                ch.is_whitespace() || ch == '>' || ch == '+' || ch == '~'
+                            })
+                            .unwrap_or(tail.len());
+                        folded = Some(format!("{scope}{}", &tail[..end]));
+                        rest = &rest[cut + end..];
+                        consumed = true;
+                        break;
+                    }
+                    (Some(c), Some(_)) if c == '.' || c == '#' || c == '[' || c == ':' => {
+                        let tail = &rest[cut..];
+                        let end = tail
+                            .find(|ch: char| {
+                                ch.is_whitespace() || ch == '>' || ch == '+' || ch == '~'
+                            })
+                            .unwrap_or(tail.len());
+                        rest = &rest[cut + end..];
+                        consumed = true;
+                        break;
+                    }
+                    (Some(c), _) if c.is_whitespace() => {
+                        rest = rest[cut..].trim_start();
+                        if folded.is_none() {
+                            folded = Some(scope.to_owned());
+                        }
+                        if rest.starts_with('+') || rest.starts_with('~') {
+                            // A sibling of the document element is outside its subtree by
+                            // definition, so the rule can never match inside the scope. The
+                            // original selector stays wrapped in :is() so the specificity it
+                            // contributed (for example an id inside a nested & list) survives.
+                            return format!("{scope} :is({original}):not(*)");
+                        }
+                        consumed = true;
+                        break;
+                    }
+                    (Some(c), _) if c == '+' || c == '~' => {
+                        // A sibling of the document element is outside its subtree by
+                        // definition, so the rule can never match inside the scope. The
+                        // original selector stays wrapped in :is() so the specificity it
+                        // contributed (for example an id inside a nested & list) survives.
+                        return format!("{scope} :is({original}):not(*)");
+                    }
+                    (Some(c), None) if c == '>' => {
+                        folded = Some(scope.to_owned());
+                        rest = &rest[cut..];
+                        consumed = true;
+                        break;
+                    }
+                    (Some(c), Some(_)) if c == '>' => {
+                        rest = &rest[cut..];
+                        consumed = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !consumed {
+            break;
+        }
+    }
+    match &folded {
+        Some(acc) => format!("{acc} {}", rest.trim_start()),
+        None => format!("{scope} {}", rest.trim_start()),
+    }
 }
 
 fn declaration_features(property: &str, value: &str) -> Vec<CssFeature> {
@@ -1128,10 +1316,9 @@ mod tests {
             ".box",
             vec![CssDeclaration::new("width", "calc(100vw + 100vh)")],
         );
-        assert!(classic_viewport_length
-            .browser_support(BrowserTarget::Safari15)
-            .unsupported
-            .is_empty());
+        assert!(
+            classic_viewport_length.browser_support(BrowserTarget::Safari15).unsupported.is_empty()
+        );
 
         let viewport_length = CssRule::style(
             OrderKey::default(),
@@ -1236,5 +1423,153 @@ mod tests {
             assert!(BrowserTarget::Evergreen.supports(feature));
             assert!(!BrowserTarget::Legacy.supports(feature));
         }
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn style(selector: &str) -> CssRule {
+        CssRule::style(
+            OrderKey::new(0, 0, 0, 0),
+            selector,
+            vec![CssDeclaration::new("display", "flex")],
+        )
+    }
+
+    #[test]
+    fn prefixes_complex_selectors_with_the_scope() {
+        let mut document = CssDocument::new();
+        document.push(style(".flex"));
+        document.push(style(".hover\\:bg-red-500:hover"));
+        let scoped =
+            document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains("[data-plugin-scope=\"a\"] .flex"), "{scoped}");
+        assert!(scoped.contains("[data-plugin-scope=\"a\"] .hover\\:bg-red-500:hover"), "{scoped}");
+    }
+
+    #[test]
+    fn folds_document_level_selectors_onto_the_scope() {
+        let mut document = CssDocument::new();
+        document.push(style(":root"));
+        document.push(style("html"));
+        let scoped =
+            document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
+        assert!(!scoped.contains(":root"), "{scoped}");
+        assert!(!scoped.contains(" html"), "{scoped}");
+        assert!(scoped.contains("[data-plugin-scope=\"a\"]{"), "{scoped}");
+    }
+
+    #[test]
+    fn keeps_comma_lists_inside_functional_pseudo_classes_atomic() {
+        let mut document = CssDocument::new();
+        document.push(style(".a:is(.x, .y), .b"));
+        let scoped =
+            document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
+        assert!(
+            scoped
+                .contains("[data-plugin-scope=\"a\"] .a:is(.x, .y), [data-plugin-scope=\"a\"] .b"),
+            "{scoped}"
+        );
+    }
+
+    #[test]
+    fn never_rewrites_keyframe_offsets() {
+        let keyframes = CssRule::at_rule(
+            OrderKey::new(0, 0, 0, 0),
+            "keyframes",
+            "spin",
+            vec![style("from"), style("to")],
+        );
+        let mut document = CssDocument::new();
+        document.push(keyframes);
+        let scoped =
+            document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains("from{"), "{scoped}");
+        assert!(!scoped.contains("[data-plugin-scope=\"a\"] from"), "{scoped}");
+    }
+
+    #[test]
+    fn distributes_scope_lists_over_every_selector() {
+        let mut document = CssDocument::new();
+        document.push(style(".flex"));
+        let scoped = document.scoped(".widget-a, .widget-b").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains(".widget-a .flex"), "{scoped}");
+        assert!(scoped.contains(".widget-b .flex"), "{scoped}");
+        assert!(!scoped.contains(".widget-a,"), "{scoped}");
+    }
+
+    #[test]
+    fn strips_chained_document_prefixes_from_compound_selectors() {
+        let mut document = CssDocument::new();
+        document.push(style("html body .flex"));
+        let scoped =
+            document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains("[data-plugin-scope=\"a\"] .flex"), "{scoped}");
+        assert!(!scoped.contains("body"), "{scoped}");
+    }
+
+    #[test]
+    fn folds_compound_document_selectors_onto_the_scope() {
+        let mut document = CssDocument::new();
+        document.push(style("html.dark .flex"));
+        let scoped =
+            document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains("[data-plugin-scope=\"a\"].dark .flex"), "{scoped}");
+    }
+
+    #[test]
+    fn strips_root_combinator_prefixes() {
+        let mut document = CssDocument::new();
+        document.push(style(":root .flex"));
+        let scoped =
+            document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains("[data-plugin-scope=\"a\"] .flex"), "{scoped}");
+        assert!(!scoped.contains(":root"), "{scoped}");
+    }
+
+    #[test]
+    fn keeps_child_combinators_after_document_prefixes() {
+        let mut document = CssDocument::new();
+        document.push(style("body > .card"));
+        let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains(".widget > .card"), "{scoped}");
+        assert!(!scoped.contains(".widget .card{"), "{scoped}");
+    }
+
+    #[test]
+    fn sibling_combinators_after_document_elements_never_match() {
+        let mut document = CssDocument::new();
+        document.push(style("body + .card"));
+        document.push(style("html body ~ .card"));
+        let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
+        assert!(!scoped.contains(".widget + .card"), "{scoped}");
+        assert!(!scoped.contains(".widget ~ .card"), "{scoped}");
+        assert!(scoped.contains(".widget :is(body + .card):not(*)"), "{scoped}");
+    }
+
+    #[test]
+    fn folds_trailing_document_elements_onto_compound_scope() {
+        let mut document = CssDocument::new();
+        document.push(style("html.dark body"));
+        let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains(".widget.dark{"), "{scoped}");
+        assert!(!scoped.contains(" body"), "{scoped}");
+    }
+
+    #[test]
+    fn scopes_selectors_inside_media_queries_but_not_offsets() {
+        let media = CssRule::at_rule(
+            OrderKey::new(0, 0, 0, 0),
+            "media",
+            "(min-width: 768px)",
+            vec![style(".md\\:flex")],
+        );
+        let mut document = CssDocument::new();
+        document.push(media);
+        let scoped =
+            document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains("[data-plugin-scope=\"a\"] .md\\:flex"), "{scoped}");
     }
 }

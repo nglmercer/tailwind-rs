@@ -11,11 +11,11 @@ use std::{error::Error, fmt};
 
 use cssparser::{Parser, ParserInput};
 use utilitycss_compiler::{
-    composable_custom_property_reset_rule_with_contain, ApplyCandidate, Compiler, CompositionInput,
+    ApplyCandidate, Compiler, CompositionInput, composable_custom_property_reset_rule_with_contain,
 };
 use utilitycss_css_ir::{CssDeclaration, CssDocument, CssRule, CssSerializationMode, OrderKey};
 use utilitycss_diagnostics::{Diagnostic, DiagnosticCode};
-use utilitycss_span::{validate_source_len, SourceId, Span};
+use utilitycss_span::{SourceId, Span, validate_source_len};
 
 /// Source content supplied to the stylesheet transformer.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -487,6 +487,7 @@ fn defines_keyframes(css: &str, name: &str) -> bool {
 /// arbitrary values. It never evaluates imports, URLs, or script-like content.
 #[must_use]
 pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> StylesheetOutput {
+    let scope = compiler.config().scope().map(str::to_owned);
     let source = input.source;
     // A leading byte order mark is removed before tokenization per the CSS specification,
     // but removing bytes would shift every diagnostic offset against the original text host
@@ -553,6 +554,7 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
     // Keep the common no-apply path allocation-free and preserve authored formatting exactly.
     if !content.as_bytes().windows("@apply".len()).any(|window| window == b"@apply")
         && !has_build_directives
+        && scope.is_none()
     {
         if had_bom {
             return StylesheetOutput::new(format!("\u{feff}{}", &content[3..]), diagnostics)
@@ -614,8 +616,17 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
                     // classes depend on would be lost when those classes compose into the
                     // main stylesheet. Capture them here; they are re-emitted below unless
                     // the main output already defines the same name.
-                    let serialized =
-                        serialize_nodes(&nodes, mode, 0, &mut CssSerializationContext { mode });
+                    let serialized = serialize_nodes(
+                        &nodes,
+                        mode,
+                        0,
+                        &mut CssSerializationContext {
+                            mode,
+                            scope: scope.clone(),
+                            keyframes_depth: 0,
+                            style_depth: 0,
+                        },
+                    );
                     collect_keyframes(&serialized, &mut reference_keyframes);
                 }
                 Err(error) => {
@@ -676,7 +687,17 @@ pub fn transform_stylesheet(compiler: &mut Compiler, input: StylesheetInput) -> 
             return StylesheetOutput::new(content, diagnostics);
         }
     };
-    let mut css = serialize_nodes(&document, mode, 0, &mut CssSerializationContext { mode });
+    let mut css = serialize_nodes(
+        &document,
+        mode,
+        0,
+        &mut CssSerializationContext {
+            mode,
+            scope: scope.clone(),
+            keyframes_depth: 0,
+            style_depth: 0,
+        },
+    );
     if transformer.uses_filter_custom_properties
         || transformer.uses_transform_custom_properties
         || transformer.uses_ring_custom_properties
@@ -2128,6 +2149,9 @@ fn serialize_nodes(
 
 struct CssSerializationContext {
     mode: CssSerializationMode,
+    scope: Option<String>,
+    keyframes_depth: u32,
+    style_depth: u32,
 }
 
 fn serialize_node(
@@ -2139,14 +2163,46 @@ fn serialize_node(
     match node {
         Node::Statement(raw) => canonical_statement(raw, mode, indent),
         Node::Block { prelude, body, generated } => {
+            let keyframes = prelude.trim_start().starts_with('@')
+                && prelude
+                    .trim_start()
+                    .trim_start_matches('@')
+                    .to_ascii_lowercase()
+                    .replace("-webkit-", "")
+                    .starts_with("keyframes");
+            let at_rule = prelude.trim_start().starts_with('@');
+            if keyframes {
+                context.keyframes_depth += 1;
+            }
+            if !at_rule && context.scope.is_some() {
+                context.style_depth += 1;
+            }
             let body_css = match body {
                 Body::Nodes(nodes) => serialize_nodes(nodes, mode, indent + 2, context),
                 Body::Items(items) => serialize_items(items, mode, indent + 2, context),
             };
-            let prefix = if mode == CssSerializationMode::Pretty {
-                format!("{}{}", indentation(indent), prelude.trim())
-            } else {
+            if keyframes {
+                context.keyframes_depth -= 1;
+            }
+            if !at_rule && context.scope.is_some() {
+                context.style_depth -= 1;
+            }
+            let scoped_prelude = if prelude.trim_start().starts_with('@')
+                || context.scope.is_none()
+                || context.keyframes_depth > 0
+                || context.style_depth > 0
+            {
                 prelude.trim().to_owned()
+            } else {
+                utilitycss_css_ir::scope_selector_list(
+                    context.scope.as_deref().unwrap_or_default(),
+                    prelude.trim(),
+                )
+            };
+            let prefix = if mode == CssSerializationMode::Pretty {
+                format!("{}{}", indentation(indent), scoped_prelude)
+            } else {
+                scoped_prelude
             };
             let mut output = if mode == CssSerializationMode::Pretty {
                 if body_css.is_empty() {
@@ -2165,7 +2221,10 @@ fn serialize_node(
                     {
                         document.push(rule.clone());
                     }
-                    document.to_css(context.mode)
+                    match &context.scope {
+                        Some(scope) => document.scoped(scope).to_css(context.mode),
+                        None => document.to_css(context.mode),
+                    }
                 };
                 let unvarianted_css = render_group(false);
                 if !unvarianted_css.is_empty() {
@@ -2384,11 +2443,49 @@ fn span_for_offset(content: &str, offset: usize) -> Span {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scopes_plain_stylesheets_without_apply() {
+        let mut compiler =
+            Compiler::new(CompilerConfig::new().with_scope("[data-plugin-scope=\"a\"]"));
+        let output = transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(SourceId::new("styles.css"), ".button { color: red; }"),
+        );
+        assert!(output.css().contains("[data-plugin-scope=\"a\"] .button"), "{}", output.css());
+    }
+
+    #[test]
+    fn does_not_double_scope_nested_style_rules() {
+        let mut compiler =
+            Compiler::new(CompilerConfig::new().with_scope("[data-plugin-scope=\"a\"]"));
+        let output = transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(
+                SourceId::new("styles.css"),
+                ".parent { color: red; .child { color: blue; } }",
+            ),
+        );
+        let css = output.css().replace(['\n', ' '], "");
+        assert!(css.matches("[data-plugin-scope=").count() == 1, "{}", output.css());
+        assert!(output.css().contains(".child"), "{}", output.css());
+    }
+
+    #[test]
+    fn scopes_apply_authored_selectors_under_the_configured_scope() {
+        let mut compiler =
+            Compiler::new(CompilerConfig::new().with_scope("[data-plugin-scope=\"a\"]"));
+        let output = transform_stylesheet(
+            &mut compiler,
+            StylesheetInput::new(SourceId::new("styles.css"), ".button { @apply flex; }"),
+        );
+        assert!(output.css().contains("[data-plugin-scope=\"a\"] .button"), "{}", output.css());
+    }
+
     use proptest::prelude::*;
     use utilitycss_compiler::{BrowserTarget, Compiler, CompilerConfig};
     use utilitycss_span::{SourceId, Span};
 
-    use super::{extract_build_directives, transform_stylesheet, SourceDirective, StylesheetInput};
+    use super::{SourceDirective, StylesheetInput, extract_build_directives, transform_stylesheet};
 
     fn transform(css: &str) -> super::StylesheetOutput {
         let mut compiler = Compiler::new(CompilerConfig::new());
@@ -2489,7 +2586,9 @@ mod tests {
     fn authored_keyframes_redefinitions_in_references_win_over_generated_ones() {
         let output = transform_with_references(
             ".x { @apply spinner; }",
-            &[".spinner { @apply animate-spin; }\n@keyframes spin { to { transform: rotate(90deg); } }"],
+            &[
+                ".spinner { @apply animate-spin; }\n@keyframes spin { to { transform: rotate(90deg); } }",
+            ],
         );
 
         let css = output.css();
@@ -2501,7 +2600,9 @@ mod tests {
     fn unicode_keyframes_names_never_collide_with_ascii_prefixes() {
         let output = transform_with_references(
             ".x { @apply spinner; }",
-            &[".spinner { @apply animate-spin; }\n@keyframes spin出 { to { transform: rotate(90deg); } }"],
+            &[
+                ".spinner { @apply animate-spin; }\n@keyframes spin出 { to { transform: rotate(90deg); } }",
+            ],
         );
 
         let css = output.css();
@@ -2761,10 +2862,12 @@ mod tests {
         let output = transform(".btn { ; } .x { @apply btn; }");
 
         // a degenerate body registers nothing, so `btn` stays an unknown utility
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+        assert!(
+            output
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code().as_str().contains("unknown"))
+        );
     }
 
     #[test]
@@ -2826,10 +2929,12 @@ mod tests {
         let output =
             transform("@media (min-width: 768px) { .btn { @apply flex; } } .x { @apply btn; }");
 
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+        assert!(
+            output
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code().as_str().contains("unknown"))
+        );
     }
 
     #[test]
@@ -2846,10 +2951,12 @@ mod tests {
             ".parent { @media (min-width: 1px) { .btn { color: red; } } } .x { @apply btn; }",
         );
 
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str().contains("unknown")));
+        assert!(
+            output
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code().as_str().contains("unknown"))
+        );
     }
 
     #[test]
@@ -2902,10 +3009,12 @@ mod tests {
         chain.push_str(".x { @apply c13; }");
         let output = transform(&chain);
 
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str() == "apply.expansion-limit"));
+        assert!(
+            output
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code().as_str() == "apply.expansion-limit")
+        );
     }
 
     #[test]
@@ -3029,10 +3138,11 @@ mod tests {
     fn important_apply_with_custom_classes_is_rejected() {
         let output = transform(".btn { @apply flex; } .x { @apply btn !important; }");
 
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str() == "apply.unsupported-important-custom"));
+        assert!(
+            output.diagnostics().iter().any(
+                |diagnostic| diagnostic.code().as_str() == "apply.unsupported-important-custom"
+            )
+        );
     }
 
     #[test]
@@ -3052,9 +3162,11 @@ mod tests {
         );
 
         assert!(output.diagnostics().is_empty());
-        assert!(output
-            .css()
-            .contains("@media (prefers-color-scheme: dark){.item{background-color:#000;}}"));
+        assert!(
+            output
+                .css()
+                .contains("@media (prefers-color-scheme: dark){.item{background-color:#000;}}")
+        );
         assert!(output.css().contains(".group:hover .item{color:#fff;}"));
         assert!(output.css().contains(".item[data-state=open]{padding:1rem;}"));
         assert!(output.css().contains(".item>*{border-radius:0.25rem;}"));
@@ -3139,10 +3251,12 @@ mod tests {
             StylesheetInput::new(SourceId::new("styles.css"), ".button { @apply translate-x-4; }"),
         );
 
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str() == "browser.unsupported-feature"));
+        assert!(
+            output
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code().as_str() == "browser.unsupported-feature")
+        );
     }
 
     #[test]
@@ -3236,11 +3350,13 @@ mod tests {
         let output = transform(".card { @apply w-[calc(100% - 2rem); }");
 
         assert!(!output.diagnostics().is_empty());
-        assert!(output
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().as_str() == "stylesheet.invalid-syntax"
-                || diagnostic.code().as_str() == "apply.invalid-syntax"));
+        assert!(
+            output
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code().as_str() == "stylesheet.invalid-syntax"
+                    || diagnostic.code().as_str() == "apply.invalid-syntax")
+        );
     }
 
     #[test]
@@ -3270,7 +3386,8 @@ mod tests {
     }
 
     proptest! {
-        #[test]
+            #[test]
+
         fn arbitrary_utf8_stylesheets_never_panic(input in any::<String>()) {
             let _ = transform(&input);
         }

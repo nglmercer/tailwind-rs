@@ -783,16 +783,26 @@ fn scope_complex_selector(scope: &str, selector: &str) -> String {
                         if folded.is_none() {
                             folded = Some(scope.to_owned());
                         }
+                        if rest.starts_with('+') || rest.starts_with('~') {
+                            // A sibling of the document element is outside its subtree by
+                            // definition, so the rule can never match inside the scope.
+                            return format!("{scope} :not(*)");
+                        }
                         consumed = true;
                         break;
                     }
-                    (Some(c), None) if c == '>' || c == '+' || c == '~' => {
+                    (Some(c), _) if c == '+' || c == '~' => {
+                        // A sibling of the document element is outside its subtree by
+                        // definition, so the rule can never match inside the scope.
+                        return format!("{scope} :not(*)");
+                    }
+                    (Some(c), None) if c == '>' => {
                         folded = Some(scope.to_owned());
                         rest = &rest[cut..];
                         consumed = true;
                         break;
                     }
-                    (Some(c), Some(_)) if c == '>' || c == '+' || c == '~' => {
+                    (Some(c), Some(_)) if c == '>' => {
                         rest = &rest[cut..];
                         consumed = true;
                         break;
@@ -1521,6 +1531,17 @@ mod scope_tests {
         let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
         assert!(scoped.contains(".widget > .card"), "{scoped}");
         assert!(!scoped.contains(".widget .card{"), "{scoped}");
+    }
+
+    #[test]
+    fn sibling_combinators_after_document_elements_never_match() {
+        let mut document = CssDocument::new();
+        document.push(style("body + .card"));
+        document.push(style("html body ~ .card"));
+        let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
+        assert!(!scoped.contains(".widget + .card"), "{scoped}");
+        assert!(!scoped.contains(".widget ~ .card"), "{scoped}");
+        assert!(scoped.contains(".widget :not(*)"), "{scoped}");
     }
 
     #[test]

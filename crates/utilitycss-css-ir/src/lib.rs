@@ -739,7 +739,8 @@ fn split_selector_list(selector: &str) -> Vec<String> {
 }
 
 fn scope_complex_selector(scope: &str, selector: &str) -> String {
-    let mut rest = selector.trim();
+    let original = selector.trim();
+    let mut rest = original;
     let mut folded: Option<String> = None;
     loop {
         rest = rest.trim_start();
@@ -785,16 +786,20 @@ fn scope_complex_selector(scope: &str, selector: &str) -> String {
                         }
                         if rest.starts_with('+') || rest.starts_with('~') {
                             // A sibling of the document element is outside its subtree by
-                            // definition, so the rule can never match inside the scope.
-                            return format!("{scope} :not(*)");
+                            // definition, so the rule can never match inside the scope. The
+                            // original selector stays wrapped in :is() so the specificity it
+                            // contributed (for example an id inside a nested & list) survives.
+                            return format!("{scope} :is({original})");
                         }
                         consumed = true;
                         break;
                     }
                     (Some(c), _) if c == '+' || c == '~' => {
                         // A sibling of the document element is outside its subtree by
-                        // definition, so the rule can never match inside the scope.
-                        return format!("{scope} :not(*)");
+                        // definition, so the rule can never match inside the scope. The
+                        // original selector stays wrapped in :is() so the specificity it
+                        // contributed (for example an id inside a nested & list) survives.
+                        return format!("{scope} :is({original})");
                     }
                     (Some(c), None) if c == '>' => {
                         folded = Some(scope.to_owned());
@@ -1541,7 +1546,7 @@ mod scope_tests {
         let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
         assert!(!scoped.contains(".widget + .card"), "{scoped}");
         assert!(!scoped.contains(".widget ~ .card"), "{scoped}");
-        assert!(scoped.contains(".widget :not(*)"), "{scoped}");
+        assert!(scoped.contains(".widget :is(body + .card)"), "{scoped}");
     }
 
     #[test]

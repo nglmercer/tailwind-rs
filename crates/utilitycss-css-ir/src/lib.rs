@@ -739,43 +739,75 @@ fn split_selector_list(selector: &str) -> Vec<String> {
 }
 
 fn scope_complex_selector(scope: &str, selector: &str) -> String {
-    let trimmed = selector.trim();
-    let mut rest = trimmed;
+    let mut rest = selector.trim();
+    let mut folded: Option<String> = None;
     loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return folded.unwrap_or_else(|| scope.to_owned());
+        }
         let lowered = rest.to_ascii_lowercase();
-        let mut matched = false;
+        let mut consumed = false;
         for document_part in [":root", "html", "body"] {
             if let Some(after) = lowered.strip_prefix(document_part) {
+                let cut = rest.len() - after.len();
                 let delimiter = after.chars().next();
-                match delimiter {
-                    None => return scope.to_owned(),
-                    Some(c) if c.is_whitespace() || c == '>' || c == '+' || c == '~' => {
-                        let cut = rest.len() - after.len();
-                        rest = rest[cut..].trim_start_matches([' ', '>', '+', '~']).trim_start();
-                        if rest.is_empty() {
-                            return scope.to_owned();
-                        }
-                        matched = true;
+                match (delimiter, &folded) {
+                    (None, None) => return scope.to_owned(),
+                    (None, Some(acc)) => return acc.clone(),
+                    (Some(c), None) if c == '.' || c == '#' || c == '[' || c == ':' => {
+                        let tail = &rest[cut..];
+                        let end = tail
+                            .find(|ch: char| {
+                                ch.is_whitespace() || ch == '>' || ch == '+' || ch == '~'
+                            })
+                            .unwrap_or(tail.len());
+                        folded = Some(format!("{scope}{}", &tail[..end]));
+                        rest = &rest[cut + end..];
+                        consumed = true;
                         break;
                     }
-                    Some(c) if c == '.' || c == '#' || c == '[' || c == ':' => {
-                        let cut = rest.len() - after.len();
-                        return format!("{scope}{}", &rest[cut..]);
+                    (Some(c), Some(_)) if c == '.' || c == '#' || c == '[' || c == ':' => {
+                        let tail = &rest[cut..];
+                        let end = tail
+                            .find(|ch: char| {
+                                ch.is_whitespace() || ch == '>' || ch == '+' || ch == '~'
+                            })
+                            .unwrap_or(tail.len());
+                        rest = &rest[cut + end..];
+                        consumed = true;
+                        break;
+                    }
+                    (Some(c), _) if c.is_whitespace() => {
+                        rest = rest[cut..].trim_start();
+                        if folded.is_none() {
+                            folded = Some(scope.to_owned());
+                        }
+                        consumed = true;
+                        break;
+                    }
+                    (Some(c), None) if c == '>' || c == '+' || c == '~' => {
+                        folded = Some(scope.to_owned());
+                        rest = &rest[cut..];
+                        consumed = true;
+                        break;
+                    }
+                    (Some(c), Some(_)) if c == '>' || c == '+' || c == '~' => {
+                        rest = &rest[cut..];
+                        consumed = true;
+                        break;
                     }
                     _ => {}
                 }
             }
         }
-        if !matched {
+        if !consumed {
             break;
         }
     }
-    if rest.len() == trimmed.len() {
-        format!("{scope} {trimmed}")
-    } else if rest.is_empty() {
-        scope.to_owned()
-    } else {
-        format!("{scope} {rest}")
+    match &folded {
+        Some(acc) => format!("{acc} {}", rest.trim_start()),
+        None => format!("{scope} {}", rest.trim_start()),
     }
 }
 
@@ -1480,6 +1512,24 @@ mod scope_tests {
             document.scoped("[data-plugin-scope=\"a\"]").to_css(CssSerializationMode::Minified);
         assert!(scoped.contains("[data-plugin-scope=\"a\"] .flex"), "{scoped}");
         assert!(!scoped.contains(":root"), "{scoped}");
+    }
+
+    #[test]
+    fn keeps_child_combinators_after_document_prefixes() {
+        let mut document = CssDocument::new();
+        document.push(style("body > .card"));
+        let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains(".widget > .card"), "{scoped}");
+        assert!(!scoped.contains(".widget .card{"), "{scoped}");
+    }
+
+    #[test]
+    fn folds_trailing_document_elements_onto_compound_scope() {
+        let mut document = CssDocument::new();
+        document.push(style("html.dark body"));
+        let scoped = document.scoped(".widget").to_css(CssSerializationMode::Minified);
+        assert!(scoped.contains(".widget.dark{"), "{scoped}");
+        assert!(!scoped.contains(" body"), "{scoped}");
     }
 
     #[test]
